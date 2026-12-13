@@ -83,6 +83,7 @@ const KNOWN_DIRECTIVE_PREFIXES: &[&str] = &[
     "BbhEntrance",
     "BigBoo",
     "BigBully",
+    "BitFS",
     "Block",
     "BlueCoinSwitch",
     "Bobomb",

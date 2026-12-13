@@ -4428,6 +4428,9 @@ mod v113_ssl_pokey_blue_coin_tests {
 /// Nearest BitFS pyramid, four magnitude tiers by four tilt quadrants.
 #[derive(Debug, Clone, Deserialize)]
 pub struct BitFSPyramidTilt {
+    /// Reserve all four tiers for the approach to PyramidOscillate's 0.52 goal.
+    #[serde(default)]
+    pub extreme_only: bool,
     #[serde(default = "default_pyramid_range")]
     pub max_dist: f32,
     #[serde(default)]
@@ -4463,7 +4466,14 @@ impl Objective for BitFSPyramidTilt {
         if !magnitude.is_finite() || magnitude < 0.05 {
             return;
         }
-        let tier = (magnitude / 0.12).floor().min(3.) as i32;
+        let tier = if self.extreme_only {
+            if magnitude < 0.30 {
+                return;
+            }
+            [0.40, 0.48, 0.52].partition_point(|&edge| magnitude >= edge) as i32
+        } else {
+            (magnitude / 0.12).floor().min(3.) as i32
+        };
         cx.put(0, tier * 4 + 2 * i32::from(x >= 0.) + i32::from(z >= 0.));
         cx.all_children();
     }
@@ -4473,6 +4483,19 @@ impl Objective for BitFSPyramidTilt {
 mod pyramid_tests {
     use crate::objective::Tree;
     use crate::testutil::{obj, st, with_objects};
+
+    #[test]
+    fn bitfs_extreme_tiers_separate_the_oscillation_goal() {
+        let tree = Tree::load(r#"{"kind":"Root","params":{},"children":[{"kind":"BitFSPyramidTilt","params":{"extreme_only":true}}]}"#).unwrap();
+        let key = |x| {
+            let mut p = obj("bhvBitfsTiltingInvertedPyramid", 84, [0.; 3]);
+            p.pyramid_normal = [x, 1., 0.];
+            let s = with_objects(st([0.; 3], 0., 19, 1, 0), vec![p]);
+            tree.key(&s).iter().find(|e| e.0 == 1).map(|e| e.2)
+        };
+        assert_eq!(key(0.29), None);
+        assert_eq!([0.30, 0.40, 0.48, 0.52].map(key), [Some(3), Some(7), Some(11), Some(15)]);
+    }
 
     #[test]
     fn bitfs_pyramid_tilt_scope_and_all_sixteen_values() {
@@ -4499,4 +4522,86 @@ mod pyramid_tests {
         }
         assert_eq!(seen, (0..16).collect::<std::collections::HashSet<_>>());
     }
+}
+
+/// Key the actual platform crossing, including the 50u wall clearance,
+/// instead of a timer that keeps ticking even after a track reset.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BitFSTrackTransfer {}
+
+impl Objective for BitFSTrackTransfer {
+    fn fields(&self) -> &[&'static str] {
+        &["contact"]
+    }
+
+    fn needs_objects(&self) -> bool {
+        true
+    }
+
+    fn eval(&self, st: &St, cx: &mut Cx) {
+        if st.zone() != (19, 1) || !st.alive() {
+            return;
+        }
+        let Some(track) = bhv_addr("bhvPlatformOnTrack") else { return };
+        let Some(p) = st.objects().iter().find(|o| {
+            o.bhv == track && o.action == 2 && dist(st.pos, o.pos) <= 600.
+        }) else { return };
+        let [x, y, z] = st.pos;
+        let [px, py, pz] = p.pos;
+        let height = y - py;
+        let contact = if st.floor_obj == Some(p.slot)
+            && st.action & obrrt_core::layout::ACT_FLAG_AIR == 0
+            && (height - 205.).abs() <= 10.
+        {
+            4 // riding
+        } else if (-2550. ..= -1350.).contains(&x)
+            && (x - px).abs() <= 357.
+            && (-420. ..= -256.).contains(&(z - pz))
+        {
+            if st.action == obrrt_core::ACT_SQUISHED {
+                2
+            } else if st.prev_action == obrrt_core::ACT_SQUISHED && st.squish_timer == 0 {
+                3
+            } else if height >= 205. {
+                1 // above the lip
+            } else {
+                0 // beside or under the lip
+            }
+        } else {
+            return;
+        };
+        cx.put(0, contact);
+        cx.all_children();
+    }
+}
+
+#[test]
+fn bitfs_transfer_requires_live_crossing_or_ride() {
+    use crate::objective::Tree;
+    use crate::testutil::{obj, st, with_objects};
+    let tree = Tree::load(r#"{"kind":"Root","params":{},"children":[{"kind":"BitFSTrackTransfer","params":{}}]}"#).unwrap();
+    assert!(tree.objects);
+    let mut p = obj("bhvPlatformOnTrack", 93, [-1880., -3210., 0.]);
+    p.action = 2;
+    let key = |s: &St| tree.key(s).iter().find(|e| e.0 == 1).map(|e| e.2);
+    let mut s = with_objects(st([-1703., -3071., -356.], 0., 19, 1, 0), vec![p.clone()]);
+    assert_eq!(key(&s), Some(0));
+    s.action = obrrt_core::ACT_SQUISHED;
+    assert_eq!(key(&s), Some(2));
+    s.prev_action = s.action;
+    s.action = 0x0c40_0201;
+    assert_eq!(key(&s), Some(3));
+    s.squish_timer = 30;
+    s.pos[1] = -3005.;
+    assert_eq!(key(&s), Some(1));
+    s.pos[2] = 0.;
+    assert_eq!(key(&s), None);
+    s.floor_obj = Some(93);
+    assert_eq!(key(&s), Some(4));
+    s.area = 2;
+    assert_eq!(key(&s), None);
+    s.area = 1;
+    p.action = 0;
+    assert_eq!(key(&with_objects(s, vec![p])), None);
 }

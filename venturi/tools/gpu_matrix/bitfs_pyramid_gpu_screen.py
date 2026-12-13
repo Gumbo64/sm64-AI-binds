@@ -51,6 +51,75 @@ def trace(movie, steer=False):
         print(json.dumps(rows))
 
 
+def check_transfer(movie, start, steps, approach):
+    """Replay a fixed GPU shortlist, reporting observations without feedback."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "jp_port"))
+    import jp_core as j
+
+    wasm = Path("/workspaces/sm64-combined/sm64-binds-jp/WASM/sm64_headless.jp.wasm")
+    gen = j.SM64GameGenerator(wasm.read_bytes())
+    game = gen.create_game()
+    s = j.FastState(game, j.JP)
+    pads = j.load_m64(movie)[1][:start]
+    if approach:
+        if start != 3480 or len(pads) < 3314:
+            raise ValueError("Approach requires f3314 of the v3 track/squish prefix and start 3480")
+        pads = pads[:3314] + [j.NEUTRAL_PAD] * 145 + [j.GamePad(0, -80, 0)] * 21
+    if len(pads) != start or start < 2960 or any(p.button & 0x8000 for p in pads[2960:]):
+        raise ValueError("Need an intact zero-A prefix from f2960")
+    for pad in pads:
+        game.step_game(pad)
+    pivot = (-1945, -3225, -715)
+    pyramid, = [o for o in j.scan_jp_objects(s, [0x7f5ae0]) if o["pos"] == pivot]
+    pool = j.JP["gObjectPool"]
+    m = j.JP["gMarioStates"]
+    obj = pool + pyramid["slot"] * j.OBJECT_SIZE
+    mario = j.read_u32(s.base, m + j.MARIO_marioObj)
+    if ((s.level, s.area, s.lakitu_yaw) != (19, 1, -16384)
+            or j.read_u32(s.base, mario + 0x214) != obj or s.action & 0x800):
+        raise ValueError("Expected grounded Pyramid 2 with camera yaw -16384")
+    normal = [j.read_f32(s.base, obj + i) for i in (244, 248, 252)]
+    initial = [a - b for a, b in zip(s.pos, pivot)] + list(s.vel) + normal + [1]
+    snap = j.dump_mutable(gen, game)
+    for _ in range(steps):
+        game.step_game(j.NEUTRAL_PAD)
+    track, = j.scan_jp_objects(s, [0x7f9810])
+    if track["action"] != 2:
+        raise ValueError("Track must be moving at the target frame")
+    print(json.dumps([initial, track["pos"]]), flush=True)
+    for pair in json.loads(input()):
+        j.restore_mutable(gen, game, snap)
+        squish = release = ride = boost = None
+        peak = -10000.
+        for i in range(steps + 60):
+            pad = j.GamePad(0, *pair[int(i >= steps // 2)]) if i < steps else j.NEUTRAL_PAD
+            game.step_game(pad)
+            f = start + i + 1
+            if s.health < 256 or (s.level, s.area) != (19, 1):
+                break
+            if s.action == 0x20339:
+                squish = squish or f
+            elif (squish and not release and j.read_u32(s.base, m + 16) == 0x20339
+                  and j.read_i8(s.base, m + 180) == 0):
+                release = [f, hex(s.action), s.fvel]
+            if s.action == 0x10208b7:
+                boost = boost or f
+            if i >= steps - 1:
+                peak = max(peak, s.pos[1])
+            platform = j.read_u32(s.base, mario + 0x214)
+            if (platform and not s.action & 0x800
+                    and j.read_u32(s.base, platform + j.OBJ_behavior) == 0x7f9810):
+                ride = ride or f
+        print(json.dumps(dict(pair=pair, squish=squish, release=release, ride=ride,
+                              boost=boost, peak=peak, frame=f, pos=s.pos, health=s.health,
+                              action=hex(s.action), fv=s.fvel)))
+
+
+if __name__ == "__main__" and sys.argv[1:2] == ["--check-transfer"]:
+    check_transfer(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), sys.argv[5] == "1")
+    sys.exit()
+
+
 # WASM and CUDA have separate project environments.
 if __name__ == "__main__" and sys.argv[1:2] in (["--trace"], ["--steer"]):
     trace(sys.argv[2], sys.argv[1] == "--steer")
@@ -190,6 +259,43 @@ def screen(initial, controls):
     return result
 
 
+def transfer(movie, start, steps, top, approach):
+    """One Cartesian batch of two raw stick holds. No A or other buttons."""
+    if not (2 <= steps <= 80 and 1 <= top <= 4096):
+        raise ValueError("Use 2..80 frames and 1..4096 checks")
+    python = "/workspaces/sm64-combined/sm64-binds/python/.venv/bin/python"
+    with subprocess.Popen([python, __file__, "--check-transfer", movie, str(start), str(steps),
+                           str(int(approach))],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
+        line = proc.stdout.readline()
+        if not line:
+            raise RuntimeError("JP prefix replay failed")
+        initial, track = json.loads(line)
+        # At yaw -0x4000, world (x,z) is adjusted stick (y,x).
+        raw = torch.arange(-80, 80, 5, device="cuda")
+        holds = torch.cartesian_prod(raw[16:], raw)
+        pairs = torch.cartesian_prod(*(torch.arange(len(holds), device="cuda"),) * 2)
+        sticks = holds[pairs]
+        eff = torch.where(sticks.abs() < 8, 0, sticks - sticks.sign() * 6).float()
+        drive = eff.flip(2) / eff.norm(dim=2, keepdim=True).clamp_min(64)
+        cmd = drive.new_zeros((steps, len(pairs), 3))
+        cmd[:steps // 2, :, :2] = drive[:, 0]
+        cmd[steps // 2:, :, :2] = drive[:, 1]
+        out = screen(cmd.new_tensor(initial).expand(len(pairs), -1), cmd)
+        # The approximate model has no walls. Rank proximity to the track's
+        # near wall with slight predicted penetration, then check actual contact in JP.
+        dx = out[:, 0] - 1945 - (track[0] + 175)
+        dz = out[:, 2] - 715 - (track[2] - 350)
+        cost = dz.abs() + (dx.abs() - 260).clamp_min(0) + dx.abs()
+        shortlist = sticks[cost.argsort(stable=True)[:top]].tolist()
+        print(f"{torch.cuda.get_device_name()} lanes={len(pairs)} checks={top} "
+              f"initial={initial} track={track}", file=sys.stderr)
+        data, _ = proc.communicate(json.dumps(shortlist) + "\n")
+        if proc.returncode or len(data.splitlines()) != top:
+            raise RuntimeError("Incomplete JP replay batch")
+        sys.stdout.write(data)
+
+
 def benchmark():
     n, steps = 16387, 96
     states = torch.zeros((n, 10), device="cuda", dtype=torch.float32)
@@ -227,7 +333,16 @@ def benchmark():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verify", type=Path, metavar="MOVIE")
+    parser.add_argument("--transfer", type=Path, help="JP track movie. Emit JSONL observations.")
+    parser.add_argument("--approach", action="store_true",
+                        help="Replace inputs after f3314 with 145 neutral and 21 reverse frames")
+    parser.add_argument("--start", type=int, default=3480)
+    parser.add_argument("--steps", type=int, default=45)
+    parser.add_argument("--top", type=int, default=1024)
     args = parser.parse_args()
+    if args.transfer:
+        transfer(args.transfer, args.start, args.steps, args.top, args.approach)
+        sys.exit()
     if args.verify:
         verify(args.verify)
     benchmark()
