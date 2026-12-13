@@ -1317,6 +1317,46 @@ mod tests {
     }
 
     #[test]
+    fn abc_trials_bind_all_ascents_and_prioritize_no_a_approaches() {
+        let raw = include_str!("../atlases/abc_trials_0xa.json");
+        let tree = crate::objective::Tree::load(raw).unwrap();
+        let mut st = obrrt_core::St { level: 9, area: 1, ..Default::default() };
+        let atlas: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let trials = atlas["atlas"]["children"].as_array().unwrap().iter()
+            .find(|stage| stage["name"] == "Trials").unwrap();
+        for i in 1..=64 {
+            let name = format!("Ascent{i:02}");
+            let lens = trials["children"].as_array().unwrap().iter()
+                .find(|c| c["name"] == name).unwrap();
+            let p = &lens["params"];
+            for field in ["grid_log2", "yaw_sectors", "speed_step"] {
+                assert_eq!(p[field], 0, "{name}");
+            }
+            let tiers = p["y_tiers"].as_array().unwrap().len() + 1;
+            assert!(tiers * p["phase_bins"].as_u64().unwrap_or(1) as usize <= 16);
+            assert!(p["bound_directives"].as_array().unwrap().iter()
+                .any(|b| b["kind"] == "Inverse::GoTo"), "{name}");
+        }
+        for kind in ["WallKick::Chain", "Star::Collect", "RedCoin::Next", "Rng::Toggle", "Mission::ReachBox"] {
+            assert_eq!(tree.directive_weight(&st, kind), Some(0.), "{kind}");
+        }
+        let opening = tree.directive_weight(&st, "Inverse::Arc").unwrap();
+        st.pos = [-7056., 225., 6199.];
+        let key = tree.key(&st);
+        let active: Vec<_> = tree.active_bindings(&st, tree.group(&st) as usize, None, &key)
+            .map(|b| b.kind.name()).collect();
+        for kind in ["Inverse::Arc", "Inverse::SpeedBuild", "Inverse::GoTo"] {
+            assert!(active.contains(&kind), "{kind}");
+        }
+        st.pos[1] = 11000.;
+        assert_eq!(tree.directive_weight(&st, "Platform::ApexJump"), Some(0.));
+        assert_eq!(tree.directive_weight(&st, "Platform::Board"), Some(10.));
+        st.pos[1] = 24000.;
+        assert!(tree.directive_weight(&st, "Inverse::Arc").unwrap() < opening);
+        assert!(tree.directive_weight(&st, "Shell::Ride").unwrap() > 4.);
+    }
+
+    #[test]
     fn validate_wallkick_climb_bound_directive_and_eligibility() {
         use rand::SeedableRng;
         use rand::rngs::SmallRng;

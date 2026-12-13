@@ -5,20 +5,9 @@
   "atlas": {
     "kind": "Root",
     "name": "ABCTrials",
-    "params": {
-      "grid_log2": 11,
-      "key_holding": true,
-      "key_red_coins": false
-    },
+    "params": {"grid_log2": 11, "key_holding": true, "key_red_coins": false},
     "children": [
-      {
-        "kind": "Stage",
-        "name": "Boot",
-        "params": {
-          "level": 1,
-          "grid_log2": 11
-        }
-      },
+      {"kind": "Stage", "name": "Boot", "params": {"level": 1, "grid_log2": 11}},
       {
         "kind": "Stage",
         "name": "Trials",
@@ -26,330 +15,132 @@
           "level": 9,
           "area": 1,
           "grid_log2": 11,
-          "y_grid_log2": 9,
+          "y_grid_log2": 10,
           "progress": {
             "kind": "thresholds",
             "steps": [
-              {
-                "min_y": 28553,
-                "bonus": 64
-              },
-              {
-                "min_y": 28345,
-                "bonus": 63
-              },
-              {
-                "min_y": 27818,
-                "bonus": 62
-              },
-              {
-                "min_y": 27613,
-                "bonus": 61
-              },
-              {
-                "min_y": 27384,
-                "bonus": 60
-              },
-              {
-                "min_y": 26541,
-                "bonus": 59
-              },
-              {
-                "min_y": 25814,
-                "bonus": 58
-              },
-              {
-                "min_y": 25187,
-                "bonus": 57
-              },
-              {
-                "min_y": 24743,
-                "bonus": 56
-              },
-              {
-                "min_y": 24345,
-                "bonus": 55
-              },
-              {
-                "min_y": 23853,
-                "bonus": 54
-              },
-              {
-                "min_y": 23453,
-                "bonus": 53
-              },
-              {
-                "min_y": 22853,
-                "bonus": 52
-              },
-              {
-                "min_y": 22153,
-                "bonus": 51
-              },
-              {
-                "min_y": 21819,
-                "bonus": 50
-              },
-              {
-                "min_y": 21527,
-                "bonus": 49
-              },
-              {
-                "min_y": 20599,
-                "bonus": 48
-              },
-              {
-                "min_y": 19283,
-                "bonus": 47
-              },
-              {
-                "min_y": 19045,
-                "bonus": 46
-              },
-              {
-                "min_y": 17753,
-                "bonus": 45
-              },
-              {
-                "min_y": 16028,
-                "bonus": 44
-              },
-              {
-                "min_y": 15836,
-                "bonus": 43
-              },
-              {
-                "min_y": 15572,
-                "bonus": 42
-              },
-              {
-                "min_y": 15376,
-                "bonus": 41
-              },
-              {
-                "min_y": 14937,
-                "bonus": 40
-              },
-              {
-                "min_y": 14690,
-                "bonus": 39
-              },
-              {
-                "min_y": 13656,
-                "bonus": 38
-              },
-              {
-                "min_y": 13448,
-                "bonus": 37
-              },
-              {
-                "min_y": 13201,
-                "bonus": 36
-              },
-              {
-                "min_y": 13047,
-                "bonus": 35
-              },
-              {
-                "min_y": 12893,
-                "bonus": 34
-              },
-              {
-                "min_y": 12739,
-                "bonus": 33
-              },
-              {
-                "min_y": 12533,
-                "bonus": 32
-              },
-              {
-                "min_y": 12283,
-                "bonus": 31
-              },
-              {
-                "min_y": 12063,
-                "bonus": 30
-              },
-              {
-                "min_y": 11716,
-                "bonus": 29
-              },
-              {
-                "min_y": 11317,
-                "bonus": 28
-              },
-              {
-                "min_y": 10777,
-                "bonus": 27
-              },
-              {
-                "min_y": 10477,
-                "bonus": 26
-              },
-              {
-                "min_y": 10327,
-                "bonus": 25
-              },
-              {
-                "min_y": 10177,
-                "bonus": 24
-              },
-              {
-                "min_y": 9577,
-                "bonus": 23
-              },
-              {
-                "min_y": 9087,
-                "bonus": 22
-              },
-              {
-                "min_y": 8612,
-                "bonus": 21
-              },
-              {
-                "min_y": 7322,
-                "bonus": 20
-              },
-              {
-                "min_y": 6876,
-                "bonus": 19
-              },
-              {
-                "min_y": 6588,
-                "bonus": 18
-              },
-              {
-                "min_y": 6359,
-                "bonus": 17
-              },
-              {
-                "min_y": 6079,
-                "bonus": 16
-              },
-              {
-                "min_y": 5706,
-                "bonus": 15
-              },
-              {
-                "min_y": 5442,
-                "bonus": 14
-              },
-              {
-                "min_y": 5213,
-                "bonus": 13
-              },
-              {
-                "min_y": 5059,
-                "bonus": 12
-              },
-              {
-                "min_y": 4629,
-                "bonus": 11,
-                "min_x": 4444
-              },
-              {
-                "min_y": 4279,
-                "bonus": 10,
-                "min_x": 2844
-              },
-              {
-                "min_y": 3984,
-                "bonus": 9,
-                "min_x": 1244
-              },
-              {
-                "min_y": 3038,
-                "bonus": 8,
-                "min_x": -356
-              },
-              {
-                "min_y": 2809,
-                "bonus": 7,
-                "min_x": -2956
-              },
-              {
-                "min_y": 2555,
-                "bonus": 6,
-                "min_x": -4556
-              },
-              {
-                "min_y": 1186,
-                "bonus": 5
-              },
-              {
-                "min_y": 980,
-                "bonus": 4
-              },
-              {
-                "min_y": 381,
-                "bonus": 3
-              },
-              {
-                "min_y": 225,
-                "bonus": 2
-              },
-              {
-                "min_y": 0,
-                "bonus": 1
-              }
+              {"min_y": 28553, "bonus": 64},
+              {"min_y": 28345, "bonus": 63},
+              {"min_y": 27818, "bonus": 62},
+              {"min_y": 27613, "bonus": 61},
+              {"min_y": 27384, "bonus": 60},
+              {"min_y": 26541, "bonus": 59},
+              {"min_y": 25814, "bonus": 58},
+              {"min_y": 25187, "bonus": 57},
+              {"min_y": 24743, "bonus": 56},
+              {"min_y": 24345, "bonus": 55},
+              {"min_y": 23853, "bonus": 54},
+              {"min_y": 23453, "bonus": 53},
+              {"min_y": 22853, "bonus": 52},
+              {"min_y": 22153, "bonus": 51},
+              {"min_y": 21819, "bonus": 50},
+              {"min_y": 21527, "bonus": 49},
+              {"min_y": 20599, "bonus": 48},
+              {"min_y": 19283, "bonus": 47},
+              {"min_y": 19045, "bonus": 46},
+              {"min_y": 17753, "bonus": 45},
+              {"min_y": 16028, "bonus": 44},
+              {"min_y": 15836, "bonus": 43},
+              {"min_y": 15572, "bonus": 42},
+              {"min_y": 15376, "bonus": 41},
+              {"min_y": 14937, "bonus": 40},
+              {"min_y": 14690, "bonus": 39},
+              {"min_y": 13656, "bonus": 38},
+              {"min_y": 13448, "bonus": 37},
+              {"min_y": 13201, "bonus": 36},
+              {"min_y": 13047, "bonus": 35},
+              {"min_y": 12893, "bonus": 34},
+              {"min_y": 12739, "bonus": 33},
+              {"min_y": 12533, "bonus": 32},
+              {"min_y": 12283, "bonus": 31},
+              {"min_y": 12063, "bonus": 30},
+              {"min_y": 11716, "bonus": 29},
+              {"min_y": 11317, "bonus": 28},
+              {"min_y": 10777, "bonus": 27},
+              {"min_y": 10477, "bonus": 26},
+              {"min_y": 10327, "bonus": 25},
+              {"min_y": 10177, "bonus": 24},
+              {"min_y": 9577, "bonus": 23},
+              {"min_y": 9087, "bonus": 22},
+              {"min_y": 8612, "bonus": 21},
+              {"min_y": 7322, "bonus": 20},
+              {"min_y": 6876, "bonus": 19},
+              {"min_y": 6588, "bonus": 18},
+              {"min_y": 6359, "bonus": 17},
+              {"min_y": 6079, "bonus": 16},
+              {"min_y": 5706, "bonus": 15},
+              {"min_y": 5442, "bonus": 14},
+              {"min_y": 5213, "bonus": 13},
+              {"min_y": 5059, "bonus": 12},
+              {"min_y": 4629, "bonus": 11, "min_x": 4444},
+              {"min_y": 4279, "bonus": 10, "min_x": 2844},
+              {"min_y": 3984, "bonus": 9, "min_x": 1244},
+              {"min_y": 3038, "bonus": 8, "min_x": -356},
+              {"min_y": 2809, "bonus": 7, "min_x": -2956},
+              {"min_y": 2555, "bonus": 6, "min_x": -4556},
+              {"min_y": 1186, "bonus": 5},
+              {"min_y": 980, "bonus": 4},
+              {"min_y": 381, "bonus": 3},
+              {"min_y": 225, "bonus": 2},
+              {"min_y": 0, "bonus": 1}
             ],
             "lane_bin": true,
             "no_lava": false
-          }
+          },
+          "directive_weights": {
+            "*": 0,
+            "Inverse::GoTo": 14,
+            "Inverse::Arc": 12,
+            "Inverse::SpeedBuild": 10,
+            "Inverse::Wallclip": 8,
+            "Inverse::PusherClip": 10,
+            "Inverse::EnemyLure": 10,
+            "Inverse::DynGeo": 12,
+            "Inverse::RngSteer": 3,
+            "Platform::*": 3,
+            "Enemy::*": 3,
+            "Object::*": 3,
+            "Seesaw::*": 4,
+            "Pole::*": 3,
+            "Shell::*": 4,
+            "Tech::SlideKick": 2,
+            "Tech::DiveRollout": 2,
+            "Tech::SafeLand": 2,
+            "Tech::BrakingHsg": 2,
+            "Tech::SlopeCarryRedirect": 2,
+            "Tech::HyperWalk": 2,
+            "Tech::HyperHoldWalk": 2,
+            "Tech::HyperShell": 2,
+            "Tech::BombClip": 2,
+            "Tech::MipsClip": 2,
+            "Platform::ApexJump": 0
+          },
+          "directive_rules": [
+            {"min_y": -500, "max_y": 981, "weights": {"Inverse::Arc": 28, "Inverse::GoTo": 24, "Inverse::SpeedBuild": 18, "Tech::DiveRollout": 7}},
+            {"min_y": 2450, "max_y": 8612, "weights": {"Enemy::*": 8, "Inverse::EnemyLure": 18, "Inverse::PusherClip": 18}},
+            {"min_y": 9300, "max_y": 14100, "weights": {"Platform::Board": 10, "Platform::Ride": 10, "Seesaw::*": 12, "Inverse::DynGeo": 18}},
+            {"min_y": 14100, "max_y": 16120, "weights": {"Pole::*": 10, "Object::*": 9}},
+            {"min_y": 18900, "max_y": 23460, "weights": {"Platform::Board": 9, "Platform::Ride": 9, "Object::*": 10}},
+            {"min_y": 23460, "max_y": 24750, "weights": {"Shell::*": 14, "Pole::*": 12, "Inverse::SpeedBuild": 16}},
+            {"min_y": 24750, "max_y": 27820, "weights": {"Object::*": 12, "Pole::*": 8, "Seesaw::*": 12, "Inverse::DynGeo": 16}},
+            {"min_y": 27820, "max_y": 29000, "weights": {"Inverse::Arc": 24, "Inverse::GoTo": 20}}
+          ]
         },
         "children": [
           {
             "kind": "Lens",
             "name": "Ascent01",
             "params": {
-              "center": [
-                -7006,
-                0,
-                7756
-              ],
+              "center": [-7006, 0, 7756],
               "radius": 850,
               "actions": [],
-              "y_tiers": [
-                236
-              ],
+              "y_tiers": [110, 225],
               "grid_log2": 0,
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
-                {
-                  "kind": "Inverse::GoTo",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      -7144,
-                      224,
-                      7207
-                    ],
-                    "max": [
-                      -6952,
-                      356,
-                      7399
-                    ]
-                  },
-                  "weight": 2
-                },
-                {
-                  "kind": "Inverse::Arc",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      -7144,
-                      224,
-                      7207
-                    ],
-                    "max": [
-                      -6952,
-                      356,
-                      7399
-                    ]
-                  },
-                  "weight": 2
-                }
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-7144, 224, 7207], "max": [-6952, 356, 7399]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-7144, 224, 7207], "max": [-6952, 356, 7399]}, "weight": 2}
               ]
             }
           },
@@ -357,109 +148,35 @@
             "kind": "Lens",
             "name": "Ascent02",
             "params": {
-              "center": [
-                -7048,
-                236,
-                7303
-              ],
-              "radius": 850,
               "actions": [],
-              "y_tiers": [
-                381
-              ],
+              "y_tiers": [365],
               "grid_log2": 0,
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
-                {
-                  "kind": "Inverse::GoTo",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      -7152,
-                      369,
-                      5198
-                    ],
-                    "max": [
-                      -6960,
-                      501,
-                      5390
-                    ]
-                  },
-                  "weight": 2
-                },
-                {
-                  "kind": "Inverse::Arc",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      -7152,
-                      369,
-                      5198
-                    ],
-                    "max": [
-                      -6960,
-                      501,
-                      5390
-                    ]
-                  },
-                  "weight": 2
-                }
-              ]
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-7152, 369, 5198], "max": [-6960, 501, 5390]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-7152, 369, 5198], "max": [-6960, 501, 5390]}, "weight": 2},
+                {"kind": "Inverse::SpeedBuild", "target": {"kind": "Box", "min": [-7152, 369, 5198], "max": [-6960, 501, 5390]}, "min_speed": 32, "weight": 2}
+              ],
+              "min": [-7316, 140, 5046],
+              "max": [-6788, 417, 7563]
             }
           },
           {
             "kind": "Lens",
             "name": "Ascent03",
             "params": {
-              "center": [
-                -7056,
-                381,
-                5294
-              ],
+              "center": [-7056, 381, 5294],
               "radius": 850,
               "actions": [],
-              "y_tiers": [
-                980
-              ],
+              "y_tiers": [980],
               "grid_log2": 0,
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
-                {
-                  "kind": "Inverse::GoTo",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      -6346,
-                      968,
-                      3605
-                    ],
-                    "max": [
-                      -6154,
-                      1100,
-                      3797
-                    ]
-                  },
-                  "weight": 2
-                },
-                {
-                  "kind": "Inverse::Arc",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      -6346,
-                      968,
-                      3605
-                    ],
-                    "max": [
-                      -6154,
-                      1100,
-                      3797
-                    ]
-                  },
-                  "weight": 2
-                }
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-6346, 968, 3605], "max": [-6154, 1100, 3797]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-6346, 968, 3605], "max": [-6154, 1100, 3797]}, "weight": 2},
+                {"kind": "Inverse::SpeedBuild", "target": {"kind": "Box", "min": [-6346, 968, 3605], "max": [-6154, 1100, 3797]}, "min_speed": 32, "weight": 2}
               ]
             }
           },
@@ -467,54 +184,17 @@
             "kind": "Lens",
             "name": "Ascent04",
             "params": {
-              "center": [
-                -6250,
-                980,
-                3701
-              ],
+              "center": [-6250, 980, 3701],
               "radius": 850,
               "actions": [],
-              "y_tiers": [
-                1186
-              ],
+              "y_tiers": [1186],
               "grid_log2": 0,
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
-                {
-                  "kind": "Inverse::GoTo",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      -7896,
-                      1174,
-                      642
-                    ],
-                    "max": [
-                      -7704,
-                      1306,
-                      834
-                    ]
-                  },
-                  "weight": 2
-                },
-                {
-                  "kind": "Inverse::Arc",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      -7896,
-                      1174,
-                      642
-                    ],
-                    "max": [
-                      -7704,
-                      1306,
-                      834
-                    ]
-                  },
-                  "weight": 2
-                }
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-7896, 1174, 642], "max": [-7704, 1306, 834]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-7896, 1174, 642], "max": [-7704, 1306, 834]}, "weight": 2},
+                {"kind": "Inverse::SpeedBuild", "target": {"kind": "Box", "min": [-7896, 1174, 642], "max": [-7704, 1306, 834]}, "min_speed": 32, "weight": 2}
               ]
             }
           },
@@ -522,54 +202,17 @@
             "kind": "Lens",
             "name": "Ascent05",
             "params": {
-              "center": [
-                -7800,
-                1186,
-                738
-              ],
+              "center": [-7800, 1186, 738],
               "radius": 850,
               "actions": [],
-              "y_tiers": [
-                2578
-              ],
+              "y_tiers": [2578],
               "grid_log2": 0,
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
-                {
-                  "kind": "Inverse::GoTo",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      -4605,
-                      2566,
-                      -6768
-                    ],
-                    "max": [
-                      -4413,
-                      2698,
-                      -6576
-                    ]
-                  },
-                  "weight": 2
-                },
-                {
-                  "kind": "Inverse::Arc",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      -4605,
-                      2566,
-                      -6768
-                    ],
-                    "max": [
-                      -4413,
-                      2698,
-                      -6576
-                    ]
-                  },
-                  "weight": 2
-                }
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-4605, 2566, -6768], "max": [-4413, 2698, -6576]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-4605, 2566, -6768], "max": [-4413, 2698, -6576]}, "weight": 2},
+                {"kind": "Inverse::SpeedBuild", "target": {"kind": "Box", "min": [-4605, 2566, -6768], "max": [-4413, 2698, -6576]}, "min_speed": 32, "weight": 2}
               ]
             }
           },
@@ -577,54 +220,16 @@
             "kind": "Lens",
             "name": "Ascent06",
             "params": {
-              "center": [
-                -4509,
-                2578,
-                -6672
-              ],
+              "center": [-4509, 2578, -6672],
               "radius": 850,
               "actions": [],
-              "y_tiers": [
-                2809
-              ],
+              "y_tiers": [2809],
               "grid_log2": 0,
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
-                {
-                  "kind": "Inverse::GoTo",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      -3048,
-                      2797,
-                      -5838
-                    ],
-                    "max": [
-                      -2856,
-                      2929,
-                      -5646
-                    ]
-                  },
-                  "weight": 2
-                },
-                {
-                  "kind": "Inverse::Arc",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      -3048,
-                      2797,
-                      -5838
-                    ],
-                    "max": [
-                      -2856,
-                      2929,
-                      -5646
-                    ]
-                  },
-                  "weight": 2
-                }
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-3048, 2797, -5838], "max": [-2856, 2929, -5646]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-3048, 2797, -5838], "max": [-2856, 2929, -5646]}, "weight": 2}
               ]
             }
           },
@@ -632,54 +237,16 @@
             "kind": "Lens",
             "name": "Ascent07",
             "params": {
-              "center": [
-                -2952,
-                2809,
-                -5742
-              ],
+              "center": [-2952, 2809, -5742],
               "radius": 850,
               "actions": [],
-              "y_tiers": [
-                3038
-              ],
+              "y_tiers": [3038],
               "grid_log2": 0,
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
-                {
-                  "kind": "Inverse::GoTo",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      -449,
-                      3026,
-                      -6424
-                    ],
-                    "max": [
-                      -257,
-                      3158,
-                      -6232
-                    ]
-                  },
-                  "weight": 2
-                },
-                {
-                  "kind": "Inverse::Arc",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      -449,
-                      3026,
-                      -6424
-                    ],
-                    "max": [
-                      -257,
-                      3158,
-                      -6232
-                    ]
-                  },
-                  "weight": 2
-                }
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-449, 3026, -6424], "max": [-257, 3158, -6232]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-449, 3026, -6424], "max": [-257, 3158, -6232]}, "weight": 2}
               ]
             }
           },
@@ -687,54 +254,16 @@
             "kind": "Lens",
             "name": "Ascent08",
             "params": {
-              "center": [
-                -353,
-                3038,
-                -6328
-              ],
+              "center": [-353, 3038, -6328],
               "radius": 1200,
               "actions": [],
-              "y_tiers": [
-                3984
-              ],
+              "y_tiers": [3984],
               "grid_log2": 0,
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
-                {
-                  "kind": "Inverse::GoTo",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      1153,
-                      3972,
-                      -6315
-                    ],
-                    "max": [
-                      1345,
-                      4104,
-                      -6123
-                    ]
-                  },
-                  "weight": 2
-                },
-                {
-                  "kind": "Inverse::Arc",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      1153,
-                      3972,
-                      -6315
-                    ],
-                    "max": [
-                      1345,
-                      4104,
-                      -6123
-                    ]
-                  },
-                  "weight": 2
-                }
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [1153, 3972, -6315], "max": [1345, 4104, -6123]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [1153, 3972, -6315], "max": [1345, 4104, -6123]}, "weight": 2}
               ]
             }
           },
@@ -742,54 +271,16 @@
             "kind": "Lens",
             "name": "Ascent09",
             "params": {
-              "center": [
-                1249,
-                3984,
-                -6219
-              ],
+              "center": [1249, 3984, -6219],
               "radius": 850,
               "actions": [],
-              "y_tiers": [
-                4279
-              ],
+              "y_tiers": [4279],
               "grid_log2": 0,
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
-                {
-                  "kind": "Inverse::GoTo",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      2759,
-                      4267,
-                      -6348
-                    ],
-                    "max": [
-                      2951,
-                      4399,
-                      -6156
-                    ]
-                  },
-                  "weight": 2
-                },
-                {
-                  "kind": "Inverse::Arc",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      2759,
-                      4267,
-                      -6348
-                    ],
-                    "max": [
-                      2951,
-                      4399,
-                      -6156
-                    ]
-                  },
-                  "weight": 2
-                }
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [2759, 4267, -6348], "max": [2951, 4399, -6156]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [2759, 4267, -6348], "max": [2951, 4399, -6156]}, "weight": 2}
               ]
             }
           },
@@ -797,54 +288,16 @@
             "kind": "Lens",
             "name": "Ascent10",
             "params": {
-              "center": [
-                2855,
-                4279,
-                -6252
-              ],
+              "center": [2855, 4279, -6252],
               "radius": 850,
               "actions": [],
-              "y_tiers": [
-                4629
-              ],
+              "y_tiers": [4629],
               "grid_log2": 0,
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
-                {
-                  "kind": "Inverse::GoTo",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      4350,
-                      4617,
-                      -6508
-                    ],
-                    "max": [
-                      4542,
-                      4749,
-                      -6316
-                    ]
-                  },
-                  "weight": 2
-                },
-                {
-                  "kind": "Inverse::Arc",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      4350,
-                      4617,
-                      -6508
-                    ],
-                    "max": [
-                      4542,
-                      4749,
-                      -6316
-                    ]
-                  },
-                  "weight": 2
-                }
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [4350, 4617, -6508], "max": [4542, 4749, -6316]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [4350, 4617, -6508], "max": [4542, 4749, -6316]}, "weight": 2}
               ]
             }
           },
@@ -852,54 +305,16 @@
             "kind": "Lens",
             "name": "Ascent11",
             "params": {
-              "center": [
-                4446,
-                4629,
-                -6412
-              ],
+              "center": [4446, 4629, -6412],
               "radius": 850,
               "actions": [],
-              "y_tiers": [
-                5059
-              ],
+              "y_tiers": [5059],
               "grid_log2": 0,
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
-                {
-                  "kind": "Inverse::GoTo",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      5259,
-                      5047,
-                      -6451
-                    ],
-                    "max": [
-                      5451,
-                      5179,
-                      -6259
-                    ]
-                  },
-                  "weight": 2
-                },
-                {
-                  "kind": "Inverse::Arc",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      5259,
-                      5047,
-                      -6451
-                    ],
-                    "max": [
-                      5451,
-                      5179,
-                      -6259
-                    ]
-                  },
-                  "weight": 2
-                }
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [5259, 5047, -6451], "max": [5451, 5179, -6259]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [5259, 5047, -6451], "max": [5451, 5179, -6259]}, "weight": 2}
               ]
             }
           },
@@ -907,54 +322,16 @@
             "kind": "Lens",
             "name": "Ascent12",
             "params": {
-              "center": [
-                5355,
-                5059,
-                -6355
-              ],
+              "center": [5355, 5059, -6355],
               "radius": 850,
               "actions": [],
-              "y_tiers": [
-                5213
-              ],
+              "y_tiers": [5213],
               "grid_log2": 0,
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
-                {
-                  "kind": "Inverse::GoTo",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      5960,
-                      5201,
-                      -6294
-                    ],
-                    "max": [
-                      6152,
-                      5333,
-                      -6102
-                    ]
-                  },
-                  "weight": 2
-                },
-                {
-                  "kind": "Inverse::Arc",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      5960,
-                      5201,
-                      -6294
-                    ],
-                    "max": [
-                      6152,
-                      5333,
-                      -6102
-                    ]
-                  },
-                  "weight": 2
-                }
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [5960, 5201, -6294], "max": [6152, 5333, -6102]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [5960, 5201, -6294], "max": [6152, 5333, -6102]}, "weight": 2}
               ]
             }
           },
@@ -962,54 +339,16 @@
             "kind": "Lens",
             "name": "Ascent13",
             "params": {
-              "center": [
-                6056,
-                5213,
-                -6198
-              ],
+              "center": [6056, 5213, -6198],
               "radius": 850,
               "actions": [],
-              "y_tiers": [
-                5442
-              ],
+              "y_tiers": [5442],
               "grid_log2": 0,
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
-                {
-                  "kind": "Inverse::GoTo",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      6360,
-                      5430,
-                      -4085
-                    ],
-                    "max": [
-                      6552,
-                      5562,
-                      -3893
-                    ]
-                  },
-                  "weight": 2
-                },
-                {
-                  "kind": "Inverse::Arc",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      6360,
-                      5430,
-                      -4085
-                    ],
-                    "max": [
-                      6552,
-                      5562,
-                      -3893
-                    ]
-                  },
-                  "weight": 2
-                }
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6360, 5430, -4085], "max": [6552, 5562, -3893]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [6360, 5430, -4085], "max": [6552, 5562, -3893]}, "weight": 2}
               ]
             }
           },
@@ -1017,54 +356,16 @@
             "kind": "Lens",
             "name": "Ascent14",
             "params": {
-              "center": [
-                6456,
-                5442,
-                -3989
-              ],
+              "center": [6456, 5442, -3989],
               "radius": 850,
               "actions": [],
-              "y_tiers": [
-                5706
-              ],
+              "y_tiers": [5706],
               "grid_log2": 0,
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
-                {
-                  "kind": "Inverse::GoTo",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      6993,
-                      5694,
-                      -92
-                    ],
-                    "max": [
-                      7185,
-                      5826,
-                      100
-                    ]
-                  },
-                  "weight": 2
-                },
-                {
-                  "kind": "Inverse::Arc",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      6993,
-                      5694,
-                      -92
-                    ],
-                    "max": [
-                      7185,
-                      5826,
-                      100
-                    ]
-                  },
-                  "weight": 2
-                }
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6993, 5694, -92], "max": [7185, 5826, 100]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [6993, 5694, -92], "max": [7185, 5826, 100]}, "weight": 2}
               ]
             }
           },
@@ -1072,54 +373,16 @@
             "kind": "Lens",
             "name": "Ascent15",
             "params": {
-              "center": [
-                7089,
-                5706,
-                4
-              ],
+              "center": [7089, 5706, 4],
               "radius": 850,
               "actions": [],
-              "y_tiers": [
-                6079
-              ],
+              "y_tiers": [6079],
               "grid_log2": 0,
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
-                {
-                  "kind": "Inverse::GoTo",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      6823,
-                      6067,
-                      5913
-                    ],
-                    "max": [
-                      7015,
-                      6199,
-                      6105
-                    ]
-                  },
-                  "weight": 2
-                },
-                {
-                  "kind": "Inverse::Arc",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      6823,
-                      6067,
-                      5913
-                    ],
-                    "max": [
-                      7015,
-                      6199,
-                      6105
-                    ]
-                  },
-                  "weight": 2
-                }
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6823, 6067, 5913], "max": [7015, 6199, 6105]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [6823, 6067, 5913], "max": [7015, 6199, 6105]}, "weight": 2}
               ]
             }
           },
@@ -1127,54 +390,16 @@
             "kind": "Lens",
             "name": "Ascent16",
             "params": {
-              "center": [
-                6919,
-                6079,
-                6009
-              ],
+              "center": [6919, 6079, 6009],
               "radius": 1200,
               "actions": [],
-              "y_tiers": [
-                6359
-              ],
+              "y_tiers": [6359],
               "grid_log2": 0,
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
-                {
-                  "kind": "Inverse::GoTo",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      5672,
-                      6347,
-                      6392
-                    ],
-                    "max": [
-                      5864,
-                      6479,
-                      6584
-                    ]
-                  },
-                  "weight": 2
-                },
-                {
-                  "kind": "Inverse::Arc",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      5672,
-                      6347,
-                      6392
-                    ],
-                    "max": [
-                      5864,
-                      6479,
-                      6584
-                    ]
-                  },
-                  "weight": 2
-                }
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [5672, 6347, 6392], "max": [5864, 6479, 6584]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [5672, 6347, 6392], "max": [5864, 6479, 6584]}, "weight": 2}
               ]
             }
           },
@@ -1182,54 +407,16 @@
             "kind": "Lens",
             "name": "Ascent17",
             "params": {
-              "center": [
-                5768,
-                6359,
-                6488
-              ],
+              "center": [5768, 6359, 6488],
               "radius": 850,
               "actions": [],
-              "y_tiers": [
-                6588
-              ],
+              "y_tiers": [6588],
               "grid_log2": 0,
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
-                {
-                  "kind": "Inverse::GoTo",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      -2437,
-                      6576,
-                      6437
-                    ],
-                    "max": [
-                      -2245,
-                      6708,
-                      6629
-                    ]
-                  },
-                  "weight": 2
-                },
-                {
-                  "kind": "Inverse::Arc",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      -2437,
-                      6576,
-                      6437
-                    ],
-                    "max": [
-                      -2245,
-                      6708,
-                      6629
-                    ]
-                  },
-                  "weight": 2
-                }
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-2437, 6576, 6437], "max": [-2245, 6708, 6629]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-2437, 6576, 6437], "max": [-2245, 6708, 6629]}, "weight": 2}
               ]
             }
           },
@@ -1237,54 +424,16 @@
             "kind": "Lens",
             "name": "Ascent18",
             "params": {
-              "center": [
-                -2341,
-                6588,
-                6533
-              ],
+              "center": [-2341, 6588, 6533],
               "radius": 850,
               "actions": [],
-              "y_tiers": [
-                7119
-              ],
+              "y_tiers": [7119],
               "grid_log2": 0,
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
-                {
-                  "kind": "Inverse::GoTo",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      -4123,
-                      7107,
-                      7345
-                    ],
-                    "max": [
-                      -3931,
-                      7239,
-                      7537
-                    ]
-                  },
-                  "weight": 2
-                },
-                {
-                  "kind": "Inverse::Arc",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      -4123,
-                      7107,
-                      7345
-                    ],
-                    "max": [
-                      -3931,
-                      7239,
-                      7537
-                    ]
-                  },
-                  "weight": 2
-                }
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-4123, 7107, 7345], "max": [-3931, 7239, 7537]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-4123, 7107, 7345], "max": [-3931, 7239, 7537]}, "weight": 2}
               ]
             }
           },
@@ -1292,54 +441,16 @@
             "kind": "Lens",
             "name": "Ascent19",
             "params": {
-              "center": [
-                -4027,
-                7119,
-                7441
-              ],
+              "center": [-4027, 7119, 7441],
               "radius": 850,
               "actions": [],
-              "y_tiers": [
-                7566
-              ],
+              "y_tiers": [7566],
               "grid_log2": 0,
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
-                {
-                  "kind": "Inverse::GoTo",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      -7064,
-                      7554,
-                      5862
-                    ],
-                    "max": [
-                      -6872,
-                      7686,
-                      6054
-                    ]
-                  },
-                  "weight": 2
-                },
-                {
-                  "kind": "Inverse::Arc",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      -7064,
-                      7554,
-                      5862
-                    ],
-                    "max": [
-                      -6872,
-                      7686,
-                      6054
-                    ]
-                  },
-                  "weight": 2
-                }
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-7064, 7554, 5862], "max": [-6872, 7686, 6054]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-7064, 7554, 5862], "max": [-6872, 7686, 6054]}, "weight": 2}
               ]
             }
           },
@@ -1347,54 +458,16 @@
             "kind": "Lens",
             "name": "Ascent20",
             "params": {
-              "center": [
-                -6968,
-                7566,
-                5958
-              ],
+              "center": [-6968, 7566, 5958],
               "radius": 850,
               "actions": [],
-              "y_tiers": [
-                8612
-              ],
+              "y_tiers": [8612],
               "grid_log2": 0,
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
-                {
-                  "kind": "Inverse::GoTo",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      -7165,
-                      8600,
-                      1206
-                    ],
-                    "max": [
-                      -6973,
-                      8732,
-                      1398
-                    ]
-                  },
-                  "weight": 2
-                },
-                {
-                  "kind": "Inverse::Arc",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      -7165,
-                      8600,
-                      1206
-                    ],
-                    "max": [
-                      -6973,
-                      8732,
-                      1398
-                    ]
-                  },
-                  "weight": 2
-                }
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-7165, 8600, 1206], "max": [-6973, 8732, 1398]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-7165, 8600, 1206], "max": [-6973, 8732, 1398]}, "weight": 2}
               ]
             }
           },
@@ -1402,89 +475,806 @@
             "kind": "Lens",
             "name": "Ascent21",
             "params": {
-              "center": [
-                -7069,
-                8612,
-                1302
-              ],
+              "center": [-7069, 8612, 1302],
               "radius": 850,
               "actions": [],
-              "y_tiers": [
-                9100
-              ],
+              "y_tiers": [9100],
               "grid_log2": 0,
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
-                {
-                  "kind": "Inverse::GoTo",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      -7452,
-                      9088,
-                      -342
-                    ],
-                    "max": [
-                      -7260,
-                      9220,
-                      -150
-                    ]
-                  },
-                  "weight": 2
-                },
-                {
-                  "kind": "Inverse::Arc",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      -7452,
-                      9088,
-                      -342
-                    ],
-                    "max": [
-                      -7260,
-                      9220,
-                      -150
-                    ]
-                  },
-                  "weight": 2
-                }
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-7452, 9088, -342], "max": [-7260, 9220, -150]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-7452, 9088, -342], "max": [-7260, 9220, -150]}, "weight": 2}
               ]
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent22",
+            "params": {
+              "actions": [],
+              "y_tiers": [9577],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-7240, 9565, -1997], "max": [-7048, 9697, -1805]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-7240, 9565, -1997], "max": [-7048, 9697, -1805]}, "weight": 2},
+                {"kind": "Inverse::RngSteer", "target": {"kind": "RuntimeRng"}, "weight": 2}
+              ],
+              "center": [-7356, 9100, -246],
+              "radius": 850
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent23",
+            "params": {
+              "actions": [],
+              "y_tiers": [10177],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-3639, 10165, -6679], "max": [-3447, 10297, -6487]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-3639, 10165, -6679], "max": [-3447, 10297, -6487]}, "weight": 2},
+                {"kind": "Inverse::RngSteer", "target": {"kind": "RuntimeRng"}, "weight": 2}
+              ],
+              "center": [-7144, 9577, -1901],
+              "radius": 850
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent24",
+            "params": {
+              "actions": [],
+              "y_tiers": [10327],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-2088, 10315, -7244], "max": [-1896, 10447, -7052]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-2088, 10315, -7244], "max": [-1896, 10447, -7052]}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "Platform", "beh_hint": "TTCMovingBar"}, "weight": 2}
+              ],
+              "center": [-3543, 10177, -6583],
+              "radius": 850
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent25",
+            "params": {
+              "actions": [],
+              "y_tiers": [10477],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-1731, 10465, -7204], "max": [-1539, 10597, -7012]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-1731, 10465, -7204], "max": [-1539, 10597, -7012]}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "Platform", "beh_hint": "TTCMovingBar"}, "weight": 2}
+              ],
+              "center": [-1992, 10327, -7148],
+              "radius": 850,
+              "phase_step": 120,
+              "phase_bins": 8
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent26",
+            "params": {
+              "actions": [],
+              "y_tiers": [10777],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-1030, 10765, -7022], "max": [-838, 10897, -6830]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-1030, 10765, -7022], "max": [-838, 10897, -6830]}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "Platform", "beh_hint": "TTCMovingBar"}, "weight": 2}
+              ],
+              "center": [-1635, 10477, -7108],
+              "radius": 850
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent27",
+            "params": {
+              "actions": [],
+              "y_tiers": [11317],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [652, 11305, -6063], "max": [844, 11437, -5871]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [652, 11305, -6063], "max": [844, 11437, -5871]}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "Platform", "beh_hint": "TTCRotatingSolid"}, "weight": 2}
+              ],
+              "center": [-934, 10777, -6926],
+              "radius": 850
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent28",
+            "params": {
+              "actions": [],
+              "y_tiers": [11716],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [830, 11704, -7436], "max": [1022, 11836, -7244]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [830, 11704, -7436], "max": [1022, 11836, -7244]}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "Platform", "beh_hint": "TTCRotatingSolid"}, "weight": 2}
+              ],
+              "center": [748, 11317, -5967],
+              "radius": 850,
+              "phase_step": 120,
+              "phase_bins": 8
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent29",
+            "params": {
+              "actions": [],
+              "y_tiers": [12092],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [1074, 12080, -7544], "max": [1266, 12212, -7352]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [1074, 12080, -7544], "max": [1266, 12212, -7352]}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "Platform", "beh_hint": "TTCRotatingSolid"}, "weight": 2}
+              ],
+              "center": [926, 11716, -7340],
+              "radius": 850
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent30",
+            "params": {
+              "actions": [],
+              "y_tiers": [12283],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [1576, 12271, -7330], "max": [1768, 12403, -7138]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [1576, 12271, -7330], "max": [1768, 12403, -7138]}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "Platform", "beh_hint": "TTCRotatingSolid"}, "weight": 2}
+              ],
+              "center": [1170, 12092, -7448],
+              "radius": 850
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent31",
+            "params": {
+              "actions": [],
+              "y_tiers": [12533],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [5879, 12521, -7008], "max": [6071, 12653, -6816]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [5879, 12521, -7008], "max": [6071, 12653, -6816]}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "Platform", "beh_hint": "TTCPendulum"}, "weight": 2}
+              ],
+              "center": [1672, 12283, -7234],
+              "radius": 850,
+              "phase_step": 120,
+              "phase_bins": 8
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent32",
+            "params": {
+              "actions": [],
+              "y_tiers": [12739],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6666, 12727, -6575], "max": [6858, 12859, -6383]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [6666, 12727, -6575], "max": [6858, 12859, -6383]}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "Platform", "beh_hint": "TTCPendulum"}, "weight": 2}
+              ],
+              "center": [5975, 12533, -6912],
+              "radius": 850
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent33",
+            "params": {
+              "actions": [],
+              "y_tiers": [12893],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6486, 12881, -5968], "max": [6678, 13013, -5776]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [6486, 12881, -5968], "max": [6678, 13013, -5776]}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "Platform", "beh_hint": "TTCCog"}, "weight": 2}
+              ],
+              "center": [6762, 12739, -6479],
+              "radius": 850
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent34",
+            "params": {
+              "actions": [],
+              "y_tiers": [13047],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6655, 13035, -6176], "max": [6847, 13167, -5984]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [6655, 13035, -6176], "max": [6847, 13167, -5984]}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "Platform", "beh_hint": "TTCCog"}, "weight": 2}
+              ],
+              "center": [6582, 12893, -5872],
+              "radius": 850,
+              "phase_step": 120,
+              "phase_bins": 8
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent35",
+            "params": {
+              "actions": [],
+              "y_tiers": [13201],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6769, 13189, -5588], "max": [6961, 13321, -5396]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [6769, 13189, -5588], "max": [6961, 13321, -5396]}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "Platform", "beh_hint": "TTCCog"}, "weight": 2}
+              ],
+              "center": [6751, 13047, -6080],
+              "radius": 850
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent36",
+            "params": {
+              "actions": [],
+              "y_tiers": [13448],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6685, 13436, -3865], "max": [6877, 13568, -3673]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [6685, 13436, -3865], "max": [6877, 13568, -3673]}, "weight": 2}
+              ],
+              "center": [6865, 13201, -5492],
+              "radius": 850
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent37",
+            "params": {
+              "actions": [],
+              "y_tiers": [13656],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [7359, 13644, -2475], "max": [7551, 13776, -2283]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [7359, 13644, -2475], "max": [7551, 13776, -2283]}, "weight": 2},
+                {"kind": "Inverse::SpeedBuild", "target": {"kind": "Box", "min": [7359, 13644, -2475], "max": [7551, 13776, -2283]}, "min_speed": 32, "weight": 2}
+              ],
+              "center": [6781, 13448, -3769],
+              "radius": 850
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent38",
+            "params": {
+              "actions": [],
+              "y_tiers": [14691],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6845, 14679, -53], "max": [7037, 14811, 139]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [6845, 14679, -53], "max": [7037, 14811, 139]}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "Platform", "beh_hint": "SeesawPlatform"}, "weight": 2}
+              ],
+              "center": [7455, 13656, -2379],
+              "radius": 850,
+              "phase_step": 120,
+              "phase_bins": 8
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent39",
+            "params": {
+              "actions": [],
+              "y_tiers": [14937],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6644, 14925, 1084], "max": [6836, 15057, 1276]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [6644, 14925, 1084], "max": [6836, 15057, 1276]}, "weight": 2}
+              ],
+              "center": [6941, 14691, 43],
+              "radius": 440
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent40",
+            "params": {
+              "actions": [],
+              "y_tiers": [15387],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6669, 15375, 3806], "max": [6861, 15507, 3998]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [6669, 15375, 3806], "max": [6861, 15507, 3998]}, "weight": 2}
+              ],
+              "center": [6740, 14937, 1180],
+              "radius": 850
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent41",
+            "params": {
+              "actions": [],
+              "y_tiers": [15572],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [7008, 15560, 3861], "max": [7200, 15692, 4053]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [7008, 15560, 3861], "max": [7200, 15692, 4053]}, "weight": 2}
+              ],
+              "center": [6765, 15387, 3902],
+              "radius": 850
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent42",
+            "params": {
+              "actions": [],
+              "y_tiers": [15852],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [7008, 15840, 3861], "max": [7200, 15972, 4053]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [7008, 15840, 3861], "max": [7200, 15972, 4053]}, "weight": 2}
+              ],
+              "center": [7104, 15572, 3957],
+              "radius": 850
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent43",
+            "params": {
+              "actions": [],
+              "y_tiers": [16113],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [7463, 16101, 5832], "max": [7655, 16233, 6024]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [7463, 16101, 5832], "max": [7655, 16233, 6024]}, "weight": 2}
+              ],
+              "center": [7104, 15852, 3957],
+              "radius": 850
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent44",
+            "params": {
+              "actions": [],
+              "y_tiers": [17761],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6669, 17749, 6774], "max": [6861, 17881, 6966]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [6669, 17749, 6774], "max": [6861, 17881, 6966]}, "weight": 2},
+                {"kind": "Inverse::SpeedBuild", "target": {"kind": "Box", "min": [6669, 17749, 6774], "max": [6861, 17881, 6966]}, "min_speed": 32, "weight": 2}
+              ],
+              "center": [7559, 16113, 5928],
+              "radius": 850
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent45",
+            "params": {
+              "actions": [],
+              "y_tiers": [19045],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [4699, 19033, 6899], "max": [4891, 19165, 7091]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [4699, 19033, 6899], "max": [4891, 19165, 7091]}, "weight": 2},
+                {"kind": "Inverse::SpeedBuild", "target": {"kind": "Box", "min": [4699, 19033, 6899], "max": [4891, 19165, 7091]}, "min_speed": 32, "weight": 2}
+              ],
+              "center": [6765, 17761, 6870],
+              "radius": 850
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent46",
+            "params": {
+              "actions": [],
+              "y_tiers": [19283],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-541, 19271, 7418], "max": [-349, 19403, 7610]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-541, 19271, 7418], "max": [-349, 19403, 7610]}, "weight": 2},
+                {"kind": "Inverse::RngSteer", "target": {"kind": "RuntimeRng"}, "weight": 2}
+              ],
+              "center": [4795, 19045, 6995],
+              "radius": 850
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent47",
+            "params": {
+              "actions": [],
+              "y_tiers": [20614],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-1429, 20602, 6096], "max": [-1237, 20734, 6288]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-1429, 20602, 6096], "max": [-1237, 20734, 6288]}, "weight": 2},
+                {"kind": "Inverse::RngSteer", "target": {"kind": "RuntimeRng"}, "weight": 2}
+              ],
+              "center": [-445, 19283, 7514],
+              "radius": 540
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent48",
+            "params": {
+              "actions": [],
+              "y_tiers": [21528],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-2431, 21516, 7455], "max": [-2239, 21648, 7647]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-2431, 21516, 7455], "max": [-2239, 21648, 7647]}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "Platform", "beh_hint": "TTCSpinner"}, "weight": 2}
+              ],
+              "center": [-1333, 20614, 6192],
+              "radius": 850
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent49",
+            "params": {
+              "actions": [],
+              "y_tiers": [21819],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-2412, 21807, 7526], "max": [-2220, 21939, 7718]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-2412, 21807, 7526], "max": [-2220, 21939, 7718]}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "Platform", "beh_hint": "TTCSpinner"}, "weight": 2}
+              ],
+              "center": [-2335, 21528, 7551],
+              "radius": 160
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent50",
+            "params": {
+              "actions": [],
+              "y_tiers": [22153],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-2651, 22141, 6873], "max": [-2459, 22273, 7065]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-2651, 22141, 6873], "max": [-2459, 22273, 7065]}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "Platform", "beh_hint": "TTCSpinner"}, "weight": 2}
+              ],
+              "center": [-2316, 21819, 7622],
+              "radius": 850
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent51",
+            "params": {
+              "actions": [],
+              "y_tiers": [22853],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-6447, 22841, 2197], "max": [-6255, 22973, 2389]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-6447, 22841, 2197], "max": [-6255, 22973, 2389]}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "Platform", "beh_hint": "TtmRollingLog"}, "weight": 2}
+              ],
+              "center": [-2555, 22153, 6969],
+              "radius": 850
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent52",
+            "params": {
+              "actions": [],
+              "y_tiers": [23453],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-3941, 23441, -4117], "max": [-3749, 23573, -3925]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-3941, 23441, -4117], "max": [-3749, 23573, -3925]}, "weight": 2}
+              ],
+              "center": [-6351, 22853, 2293],
+              "radius": 850
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent53",
+            "params": {
+              "actions": [],
+              "y_tiers": [23853],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-809, 23841, -4967], "max": [-617, 23973, -4775]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-809, 23841, -4967], "max": [-617, 23973, -4775]}, "weight": 2}
+              ],
+              "center": [-3845, 23453, -4021],
+              "radius": 850
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent54",
+            "params": {
+              "actions": [],
+              "y_tiers": [24353],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-808, 24341, -4968], "max": [-616, 24473, -4776]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-808, 24341, -4968], "max": [-616, 24473, -4776]}, "weight": 2}
+              ],
+              "center": [-713, 23853, -4871],
+              "radius": 850
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent55",
+            "params": {
+              "actions": [],
+              "y_tiers": [24743],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [5404, 24731, -8169], "max": [5596, 24863, -7977]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [5404, 24731, -8169], "max": [5596, 24863, -7977]}, "weight": 2},
+                {"kind": "Inverse::SpeedBuild", "target": {"kind": "Box", "min": [5404, 24731, -8169], "max": [5596, 24863, -7977]}, "min_speed": 32, "weight": 2}
+              ],
+              "center": [-712, 24353, -4872],
+              "radius": 850
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent56",
+            "params": {
+              "actions": [],
+              "y_tiers": [25187],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [7205, 25175, -8066], "max": [7397, 25307, -7874]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [7205, 25175, -8066], "max": [7397, 25307, -7874]}, "weight": 2}
+              ],
+              "center": [5500, 24743, -8073],
+              "radius": 850
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent57",
+            "params": {
+              "actions": [],
+              "y_tiers": [25823],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [5911, 25811, -1613], "max": [6103, 25943, -1421]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [5911, 25811, -1613], "max": [6103, 25943, -1421]}, "weight": 2},
+                {"kind": "Inverse::RngSteer", "target": {"kind": "RuntimeRng"}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "Platform", "beh_hint": "Thwomp"}, "weight": 2}
+              ],
+              "center": [7301, 25187, -7970],
+              "radius": 850
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent58",
+            "params": {
+              "actions": [],
+              "y_tiers": [26541],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6705, 26529, -2099], "max": [6897, 26661, -1907]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [6705, 26529, -2099], "max": [6897, 26661, -1907]}, "weight": 2}
+              ],
+              "center": [6007, 25823, -1517],
+              "radius": 850
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent59",
+            "params": {
+              "actions": [],
+              "y_tiers": [27385],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6705, 27373, 1196], "max": [6897, 27505, 1388]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [6705, 27373, 1196], "max": [6897, 27505, 1388]}, "weight": 2}
+              ],
+              "center": [6801, 26541, -2003],
+              "radius": 850
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent60",
+            "params": {
+              "actions": [],
+              "y_tiers": [27613],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-299, 27601, 2012], "max": [-107, 27733, 2204]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-299, 27601, 2012], "max": [-107, 27733, 2204]}, "weight": 2},
+                {"kind": "Inverse::RngSteer", "target": {"kind": "RuntimeRng"}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "Platform", "beh_hint": "SeesawPlatform"}, "weight": 2}
+              ],
+              "center": [6801, 27385, 1292],
+              "radius": 650
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent61",
+            "params": {
+              "actions": [],
+              "y_tiers": [27818],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-2445, 27806, -6569], "max": [-2253, 27938, -6377]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-2445, 27806, -6569], "max": [-2253, 27938, -6377]}, "weight": 2},
+                {"kind": "Inverse::RngSteer", "target": {"kind": "RuntimeRng"}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "NearestCoin"}, "weight": 2}
+              ],
+              "center": [-203, 27613, 2108],
+              "radius": 700
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent62",
+            "params": {
+              "actions": [],
+              "y_tiers": [28345],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [554, 28333, -7108], "max": [746, 28465, -6916]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [554, 28333, -7108], "max": [746, 28465, -6916]}, "weight": 2},
+                {"kind": "Inverse::RngSteer", "target": {"kind": "RuntimeRng"}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "NearestCoin"}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "ActiveStar"}, "weight": 2}
+              ],
+              "center": [-2349, 27818, -6473],
+              "radius": 850
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent63",
+            "params": {
+              "actions": [],
+              "y_tiers": [28553],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [1795, 28541, -6806], "max": [1987, 28673, -6614]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [1795, 28541, -6806], "max": [1987, 28673, -6614]}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "ActiveStar"}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "Platform", "beh_hint": "DonutPlatform"}, "weight": 2}
+              ],
+              "center": [650, 28345, -7012],
+              "radius": 850
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Ascent64",
+            "params": {
+              "actions": [],
+              "y_tiers": [28713],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "bound_directives": [{"kind": "Inverse::GoTo", "target": {"kind": "ActiveStar"}, "weight": 2}],
+              "center": [1891, 28553, -6710],
+              "radius": 220
             }
           },
           {
             "kind": "PhaseLens",
             "name": "OpeningSlide",
             "params": {
-              "center": [
-                -7000,
-                0,
-                7750
-              ],
+              "center": [-7000, 0, 7750],
               "radius": 420,
-              "phase_step": 120,
-              "phase_bins": 16,
+              "phase_step": 60,
+              "phase_bins": 4,
               "actions": [],
               "bound_directives": [
-                {
-                  "kind": "Inverse::SpeedBuild",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      -7096,
-                      213,
-                      6704
-                    ],
-                    "max": [
-                      -6904,
-                      345,
-                      6896
-                    ]
-                  },
-                  "weight": 2,
-                  "min_speed": 32
-                }
+                {"kind": "Inverse::SpeedBuild", "target": {"kind": "Box", "min": [-7096, 213, 6704], "max": [-6904, 345, 6896]}, "weight": 2, "min_speed": 32},
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-7140, -48, 7840], "max": [-7060, -8, 7890]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-7130, 115, 7500], "max": [-6970, 175, 7620]}, "weight": 3}
               ]
             }
           },
@@ -1492,61 +1282,14 @@
             "kind": "PhaseLens",
             "name": "SkeeterStep",
             "params": {
-              "center": [
-                -3756,
-                2555,
-                -6399
-              ],
+              "center": [-3756, 2555, -6399],
               "radius": 880,
               "phase_step": 120,
               "phase_bins": 16,
               "actions": [],
               "bound_directives": [
-                {
-                  "kind": "Inverse::Wallclip",
-                  "target": {
-                    "kind": "Slab",
-                    "center": [
-                      -3006,
-                      2675,
-                      -6399
-                    ],
-                    "normal": [
-                      1,
-                      0,
-                      0
-                    ],
-                    "half_extents": [
-                      800,
-                      120,
-                      5
-                    ]
-                  },
-                  "weight": 2
-                },
-                {
-                  "kind": "Inverse::PusherClip",
-                  "target": {
-                    "kind": "Slab",
-                    "center": [
-                      -3006,
-                      2675,
-                      -6399
-                    ],
-                    "normal": [
-                      1,
-                      0,
-                      0
-                    ],
-                    "half_extents": [
-                      800,
-                      120,
-                      5
-                    ]
-                  },
-                  "weight": 2,
-                  "actor_slot": 142
-                }
+                {"kind": "Inverse::Wallclip", "target": {"kind": "Slab", "center": [-3006, 2675, -6399], "normal": [1, 0, 0], "half_extents": [800, 120, 5]}, "weight": 2},
+                {"kind": "Inverse::PusherClip", "target": {"kind": "Slab", "center": [-3006, 2675, -6399], "normal": [1, 0, 0], "half_extents": [800, 120, 5]}, "weight": 2, "actor_slot": 142}
               ]
             }
           },
@@ -1554,39 +1297,14 @@
             "kind": "PhaseLens",
             "name": "GoombaApproach",
             "params": {
-              "center": [
-                -2656,
-                2809,
-                -6399
-              ],
+              "center": [-2656, 2809, -6399],
               "radius": 950,
               "phase_step": 120,
               "phase_bins": 16,
               "actions": [],
               "bound_directives": [
-                {
-                  "kind": "Inverse::EnemyLure",
-                  "target": {
-                    "kind": "EnemyPose",
-                    "behavior": "bhvGoomba",
-                    "pos": [
-                      -1500,
-                      2809,
-                      -6190
-                    ],
-                    "yaw": 16384,
-                    "frames": 60
-                  },
-                  "weight": 2,
-                  "actor_slot": 141
-                },
-                {
-                  "kind": "Inverse::RngSteer",
-                  "target": {
-                    "kind": "RuntimeRng"
-                  },
-                  "weight": 2
-                }
+                {"kind": "Inverse::EnemyLure", "target": {"kind": "EnemyPose", "behavior": "bhvGoomba", "pos": [-1500, 2809, -6190], "yaw": 16384, "frames": 60}, "weight": 2, "actor_slot": 141},
+                {"kind": "Inverse::RngSteer", "target": {"kind": "RuntimeRng"}, "weight": 2}
               ]
             }
           },
@@ -1594,229 +1312,96 @@
             "kind": "PhaseLens",
             "name": "Balance",
             "params": {
-              "center": [
-                6765,
-                13760,
-                -423
-              ],
+              "center": [6765, 13760, -423],
               "radius": 820,
               "phase_step": 120,
               "phase_bins": 16,
               "actions": [],
-              "bound_directives": [
-                {
-                  "kind": "Inverse::DynGeo",
-                  "target": {
-                    "kind": "SeesawPitch",
-                    "slot": 93,
-                    "pitch": 4096
-                  },
-                  "weight": 2
-                }
-              ]
+              "bound_directives": [{"kind": "Inverse::DynGeo", "target": {"kind": "SeesawPitch", "slot": 93, "pitch": 4096}, "weight": 2}]
             }
           },
           {
             "kind": "PhaseLens",
             "name": "UpperBalance",
             "params": {
-              "center": [
-                6801,
-                26097,
-                4249
-              ],
+              "center": [6801, 26097, 4249],
               "radius": 820,
               "phase_step": 120,
               "phase_bins": 16,
               "actions": [],
-              "bound_directives": [
-                {
-                  "kind": "Inverse::DynGeo",
-                  "target": {
-                    "kind": "SeesawPitch",
-                    "slot": 53,
-                    "pitch": 4096
-                  },
-                  "weight": 2
-                }
-              ]
+              "bound_directives": [{"kind": "Inverse::DynGeo", "target": {"kind": "SeesawPitch", "slot": 53, "pitch": 4096}, "weight": 2}]
             }
           },
           {
             "kind": "PhaseLens",
             "name": "SpinnerChain",
             "params": {
-              "center": [
-                -2349,
-                21514,
-                7638
-              ],
+              "center": [-2349, 21514, 7638],
               "radius": 950,
               "phase_step": 120,
               "phase_bins": 16,
               "actions": [],
-              "bound_directives": [
-                {
-                  "kind": "Inverse::RngSteer",
-                  "target": {
-                    "kind": "RuntimeRng"
-                  },
-                  "weight": 2
-                }
-              ]
+              "bound_directives": [{"kind": "Inverse::RngSteer", "target": {"kind": "RuntimeRng"}, "weight": 2}]
             }
           },
           {
             "kind": "PhaseLens",
             "name": "Finish",
             "params": {
-              "center": [
-                650,
-                28345,
-                -7011
-              ],
+              "center": [650, 28345, -7011],
               "radius": 1350,
               "phase_step": 120,
               "phase_bins": 16,
               "actions": [],
               "bound_directives": [
-                {
-                  "kind": "Inverse::Arc",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      1744,
-                      28541,
-                      -6848
-                    ],
-                    "max": [
-                      1936,
-                      28673,
-                      -6656
-                    ]
-                  },
-                  "weight": 2
-                },
-                {
-                  "kind": "Inverse::GoTo",
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      1744,
-                      28541,
-                      -6848
-                    ],
-                    "max": [
-                      1936,
-                      28673,
-                      -6656
-                    ]
-                  },
-                  "weight": 2
-                }
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [1744, 28541, -6848], "max": [1936, 28673, -6656]}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [1744, 28541, -6848], "max": [1936, 28673, -6656]}, "weight": 2}
               ]
             }
           },
           {
             "kind": "Near",
             "name": "ThwompRange",
-            "params": {
-              "bhv": [
-                "bhvThwomp"
-              ],
-              "radius": 800
-            },
-            "children": [
-              {
-                "kind": "ObjSlotLens",
-                "name": "ThwompCycle",
-                "params": {
-                  "slot": 61,
-                  "key_active_state": true
-                }
-              }
-            ]
+            "params": {"bhv": ["bhvThwomp"], "radius": 800},
+            "children": [{"kind": "ObjSlotLens", "name": "ThwompCycle", "params": {"slot": 61, "key_active_state": true}}]
           },
           {
-            "kind": "SquishState",
+            "kind": "PhaseLens",
             "name": "Compression",
             "params": {
-              "center": [
-                6500,
-                24767,
-                -3222
-              ],
+              "center": [6500, 24767, -3222],
               "radius": 750,
-              "level": 9,
-              "area": 1
+              "phase_step": 120,
+              "phase_bins": 8,
+              "actions": [],
+              "bound_directives": [{"kind": "Inverse::GoTo", "target": {"kind": "Platform", "beh_hint": "Thwomp"}, "weight": 2}]
             }
           },
           {
             "kind": "HolpLens",
             "name": "UpperRelease",
-            "params": {
-              "level": 9,
-              "min_stars": 0,
-              "max_stars": 0,
-              "target_box": [
-                [
-                  -1600,
-                  27500,
-                  4500
-                ],
-                [
-                  -500,
-                  28000,
-                  5500
-                ]
-              ]
-            }
+            "params": {"level": 9, "min_stars": 0, "max_stars": 0, "target_box": [[-1600, 27500, 4500], [-500, 28000, 5500]]}
           },
           {
             "kind": "Near",
             "name": "BoxRange",
-            "params": {
-              "bhv": [
-                "bhvBreakableBoxSmall"
-              ],
-              "radius": 700
-            },
-            "children": [
-              {
-                "kind": "CloneHoldLens",
-                "name": "BoxHold",
-                "params": {
-                  "level": 9,
-                  "area": 1,
-                  "bhv": "bhvBreakableBoxSmall"
-                }
-              }
-            ]
+            "params": {"bhv": ["bhvBreakableBoxSmall"], "radius": 700},
+            "children": [{"kind": "CloneHoldLens", "name": "BoxHold", "params": {"level": 9, "area": 1, "bhv": "bhvBreakableBoxSmall"}}]
           },
           {
             "kind": "CorkBoxDupeLens",
             "name": "UpperBox",
             "params": {
-              "pos": [
-                -1100,
-                27613,
-                4928
-              ],
+              "pos": [-1100, 27613, 4928],
               "radius": 650,
               "level": 9,
-              "area": 1
+              "area": 1,
+              "bound_directives": [{"kind": "Inverse::GoTo", "target": {"kind": "NearestCoin"}, "weight": 2}]
             }
           }
         ]
       },
-      {
-        "kind": "Stage",
-        "name": "Ending",
-        "params": {
-          "level": 25,
-          "grid_log2": 9
-        }
-      }
+      {"kind": "Stage", "name": "Ending", "params": {"level": 25, "grid_log2": 9}}
     ]
   }
 }

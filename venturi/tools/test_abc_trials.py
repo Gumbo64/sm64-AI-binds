@@ -60,14 +60,22 @@ class Trials(unittest.TestCase):
             for directive in node["params"].get("bound_directives", []):
                 yield directive["kind"]
 
-        actual = set(kinds(json.loads(ATLAS.read_text())["atlas"]))
+        atlas = json.loads(ATLAS.read_text())["atlas"]
+        trials = next(c for c in atlas["children"] if c["name"] == "Trials")
+        compression = next(c for c in trials["children"] if c["name"] == "Compression")
+        self.assertEqual(compression["kind"], "PhaseLens")
+        self.assertLessEqual(compression["params"]["phase_bins"], 16)
+        self.assertIn(
+            {"kind": "Platform", "beh_hint": "Thwomp"},
+            [d["target"] for d in compression["params"]["bound_directives"]],
+        )
+        actual = set(kinds(atlas))
         for name in [
             "HolpLens",
             "CloneHoldLens",
             "CorkBoxDupeLens",
             "ObjSlotLens",
             "PhaseLens",
-            "SquishState",
         ]:
             self.assertIn(name, actual)
         for name in [
