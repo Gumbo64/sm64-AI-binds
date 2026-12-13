@@ -42,6 +42,7 @@ fn ttc_s3_analytical_seeds_collect_the_live_star() -> anyhow::Result<()> {
             next_target: None,
             min_speed: None,
             target_yaw: None,
+            actor_slot: None,
             required_action: None,
         };
         let obj = source

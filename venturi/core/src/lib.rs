@@ -983,13 +983,24 @@ pub trait Objective: Send + Sync {
     fn gen0_seeds(&self, _start: &St) -> Vec<Vec<GamePad>> { Vec::new() }
 
     /// Give planners the input constraints before producing raw seeds.
-    fn gen0_seeds_with_buttons(&self, start: &St, _buttons: ButtonConstraints) -> Vec<Vec<GamePad>> {
-        self.gen0_seeds(start)
+    fn gen0_seeds_with_buttons(&self, start: &St, buttons: ButtonConstraints) -> Vec<Vec<GamePad>> {
+        let mut seeds = self.gen0_seeds(start);
+        for pad in seeds.iter_mut().flatten() { *pad = buttons.apply(*pad); }
+        seeds
     }
 
     /// Analytic proposals whose world-space stick needs the live camera or
     /// contact state. Replay them once to record raw first-generation inputs.
     fn gen0_policies(&self, _start: &St) -> Vec<(usize, PadPolicy)> { Vec::new() }
+
+    /// Apply constraints before a policy's output reaches a replay or caller.
+    fn gen0_policies_with_buttons(&self, start: &St, buttons: ButtonConstraints) -> Vec<(usize, PadPolicy)> {
+        let policies = self.gen0_policies(start);
+        if buttons.is_empty() { return policies; }
+        policies.into_iter().map(|(n, policy)| {
+            (n, PadPolicy::new(move |states, pads| buttons.apply(policy.pad(states, pads))))
+        }).collect()
+    }
 
     /// A fixed way to play it (menus, macros) instead of the controller.
     fn fixed(&self) -> Option<Budget> {

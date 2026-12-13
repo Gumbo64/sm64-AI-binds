@@ -386,13 +386,13 @@ fn read_objects(m: &Mem) -> Vec<Obj> {
             // (0xFC, always a multiple of the accel) and `oTTCPendulumDelay` (0x104, 0 or 5..=34).
             // `|value| % 100` is still the accel; the angle itself is `pitch_roll[1]` (oFaceAngleRoll).
             ValueRule::TtcPendulum => {
-                let accel = m.f32(o + 0x100).round() as i32;
+                let accel = (m.f32(o + 0x100).round() as i32).clamp(0, 99);
                 if accel == 0 {
                     0
                 } else {
                     let vel = m.f32(o + 0xFC);
                     let n = (vel / accel as f32).round() as i32;
-                    let mag = accel + 100 * m.i32(o + 0x104).clamp(0, 99) + 10_000 * n.abs().min(99);
+                    let mag = accel + 100 * m.i32(o + 0x104).clamp(0, 99) + 10_000 * n.saturating_abs().min(99);
                     if n < 0 { -mag } else { mag }
                 }
             }
@@ -535,13 +535,13 @@ mod read_objects_tests {
                         // The TTC pendulum's swing accel (`oTTCPendulumAngleAccel`, f32 at 0x100,
                         // ttc_pendulum.inc.c), rounded: 13 (slow draw) / 42 (fast draw) / 0 (stopped).
                         // The 2026 TTC ILs dive onto a pendulum that drew 42.0 (`TTCPendulumAccel` lens).
-                        let accel = m.f32(o + 0x100).round() as i32;
+                        let accel = (m.f32(o + 0x100).round() as i32).clamp(0, 99);
                         if accel == 0 {
                             0
                         } else {
                             let vel = m.f32(o + 0xFC);
                             let n = (vel / accel as f32).round() as i32;
-                            let mag = accel + 100 * m.i32(o + 0x104).clamp(0, 99) + 10_000 * n.abs().min(99);
+                            let mag = accel + 100 * m.i32(o + 0x104).clamp(0, 99) + 10_000 * n.saturating_abs().min(99);
                             if n < 0 { -mag } else { mag }
                         }
                     } else if name == Some("bhvClockMinuteHand") {

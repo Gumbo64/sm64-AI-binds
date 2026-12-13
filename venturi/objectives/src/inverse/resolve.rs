@@ -42,9 +42,9 @@ fn motion(mem: &[u8], o: &Obj, platform: bool, ttc_speed: u8) -> Option<Motion> 
         pendulum: if o.bhv_name() == "bhvTTCPendulum" {
             Some(Pendulum {
                 angle: f(0xf8)?,
-                velocity: f(0xfc)?,
+                vel: f(0xfc)?,
                 accel: f(0x100)?,
-                direction: f(0xf4)?,
+                accel_dir: f(0xf4)?,
                 delay: word(mem, addr + 0x104)? as i32,
                 setting: ttc_speed,
             })
@@ -54,7 +54,7 @@ fn motion(mem: &[u8], o: &Obj, platform: bool, ttc_speed: u8) -> Option<Motion> 
     })
 }
 
-fn platform_translation(mem: &[u8], o: &Obj, setting: u8) -> Option<Translation> {
+pub(super) fn platform_translation(mem: &[u8], o: &Obj, setting: u8) -> Option<Translation> {
     let base = object_address(o);
     let f = |k| word(mem, base + k).map(f32::from_bits);
     match o.bhv_name() {
@@ -73,26 +73,31 @@ fn platform_translation(mem: &[u8], o: &Obj, setting: u8) -> Option<Translation>
                 timer: word(mem, base + OBJ_oTimer)? as i32,
             })
         }
+        "bhvActivatedBackAndForthPlatform" if word(mem, base + 0x108)? != 0 => {
+            Some(Translation::Activated(dyngeo::BackAndForth {
+                max_offset: f(0xf4)?, offset: f(0xf8)?, vel: f(0xfc)?,
+                countdown: word(mem, base + 0x100)? as i32,
+            }))
+        }
         "bhvPlatformOnTrack" if o.action == 2 => {
-            let mut waypoint = pointer(mem, base + 0x100)? + 8;
-            let speed = f(0xb8)?;
-            let mut points = Vec::new();
-            // The finite horizon needs at most the remaining path to a pause.
-            // Stop at a flagged waypoint rather than predicting through a branch.
-            for _ in 0..256 {
-                let w = mem.get(waypoint..waypoint + 8)?;
-                let short = |i| i16::from_le_bytes([w[i], w[i + 1]]);
+            let start = pointer(mem, base + 0xfc)?;
+            let offset = pointer(mem, base + 0x100)?.checked_sub(start)?;
+            if offset % 8 != 0 { return None; }
+            let mut waypoints = Vec::new();
+            for i in 0..256 {
+                let w = mem.get(start + i * 8..start + i * 8 + 8)?;
+                let short = |j| i16::from_le_bytes([w[j], w[j + 1]]);
                 let flags = short(0);
-                if flags == -1 {
-                    break;
-                }
-                points.push([short(2) as f32, short(4) as f32, short(6) as f32]);
-                if flags != 0 {
-                    break;
-                }
-                waypoint += 8;
+                waypoints.push(dyngeo::Waypoint { flags, pos: [2,4,6].map(|j| short(j) as f32) });
+                if flags == -1 { break; }
             }
-            Some(Translation::Track { points, speed })
+            if waypoints.last()?.flags != -1 || offset / 8 >= waypoints.len() - 1 { return None; }
+            Some(Translation::Track(dyngeo::TrackPlatform {
+                pos: o.pos, speed: f(0xb8)?, waypoints, prev: offset / 8,
+                prev_flags: word(mem, base + 0x104)? as i32,
+                return_to_start: o.beh_params & (1 << 24) != 0,
+                ski_lift: o.raw_1ac[0] == 0,
+            }))
         }
         _ => None,
     }
@@ -174,6 +179,8 @@ pub fn bind_for_search(
 ) -> Option<Box<dyn Objective>> {
     binding.validate().ok()?;
     match binding.kind {
+        BoundKind::RngSteer => return rng_inv::bind(st, binding),
+        BoundKind::DynGeo => return dynamic::bind(st, mem, binding),
         BoundKind::Wallclip | BoundKind::PusherClip => return clip::bind(st, mem, binding),
         BoundKind::EnemyLure => return enemy::bind(st, mem, binding),
         BoundKind::SpeedBuild => return speedbuild::bind(st, mem, binding, guide, coin_star_only),

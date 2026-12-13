@@ -490,7 +490,7 @@ pub fn materialize_gen0_policies_with_buttons(
     buttons: obrrt_core::ButtonConstraints,
 ) -> Result<Vec<Vec<GamePad>>> {
     let mut seeds = Vec::new();
-    for (limit, policy) in obj.gen0_policies(start) {
+    for (limit, policy) in obj.gen0_policies_with_buttons(start, buttons) {
         probe.sync_from(source)?;
         let mut inputs = Vec::with_capacity(limit);
         let mut states = vec![start.clone()];
@@ -3393,6 +3393,7 @@ mod tests {
             next_target: None,
             min_speed: None,
             target_yaw: None,
+            actor_slot: None,
             required_action: None,
             target: TargetVolume::Box { min: [-20., -10., 440.], max: [20., 10., 480.] },
         };
@@ -3422,6 +3423,7 @@ mod tests {
             next_target: None,
             min_speed: None,
             target_yaw: None,
+            actor_slot: None,
             required_action: None,
             target: TargetVolume::Box {
                 min: [-20., 175., 115.],

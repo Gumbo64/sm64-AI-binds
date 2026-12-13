@@ -804,9 +804,26 @@ pub(super) fn arc_without_a(
             plans.push(slide);
         }
     }
+    // Walking off an edge remains available even with B and Z forbidden.
+    plans.push(vec![push; (s.hdist(target) / 24.).ceil().clamp(1., 60.) as usize]);
     for p in plans.iter_mut().flatten() {
         *p = buttons.apply(*p);
     }
+    plans
+}
+
+pub(super) fn constrained(s: &St, target: Point, geometry: &super::Collision, kind: BoundKind,
+    buttons: obrrt_core::ButtonConstraints) -> Vec<Vec<GamePad>> {
+    if buttons.forbid & A_BUTTON != 0 {
+        if s.action == ACT_IN_CANNON || matches!(kind, BoundKind::Cannon | BoundKind::Wallkick) {
+            return vec![];
+        }
+        if s.action != ACT_FLYING {
+            return arc_without_a(s, target, buttons);
+        }
+    }
+    let mut plans = solve(s, target, geometry, kind);
+    for p in plans.iter_mut().flatten() { *p = buttons.apply(*p); }
     plans
 }
 
@@ -933,6 +950,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn constrained_routes_omit_jump_only_actions_and_keep_walk() {
+        let mask = obrrt_core::ButtonConstraints::new(A_BUTTON | B_BUTTON | Z_TRIG, R_TRIG).unwrap();
+        let s = St::default();
+        let collision = super::super::Collision::default();
+        for kind in [BoundKind::InverseGoTo, BoundKind::Arc, BoundKind::Wallkick, BoundKind::Cannon] {
+            let plans = constrained(&s, [400., 0., 100.], &collision, kind, mask);
+            assert_eq!(plans.is_empty(), matches!(kind, BoundKind::Wallkick | BoundKind::Cannon));
+            assert!(plans.iter().flatten().all(|p| p.button == R_TRIG));
+        }
+    }
+
+    #[test]
     fn arc_without_a_dives_rolls_slides_and_redirects_lava() {
         let buttons = obrrt_core::ButtonConstraints::new(A_BUTTON, 0).unwrap();
         let target = [0., 0., 500.];
@@ -945,7 +974,8 @@ mod tests {
         assert_ne!(plans[1][0].stick_x, plans[1][1].stick_x);
         let no_b = obrrt_core::ButtonConstraints::new(A_BUTTON | B_BUTTON, 0).unwrap();
         let slides = arc_without_a(&s, target, no_b);
-        assert_eq!(slides.len(), 1);
+        assert_eq!(slides.len(), 2);
+        assert!(slides[1].iter().all(|p| p.button == 0));
         assert_eq!(slides[0][0].button, Z_TRIG);
         s.action = 0x0088_0456;
         let rolls = arc_without_a(&s, target, buttons);
