@@ -814,8 +814,7 @@ pub enum ShellBrake {
 const SHELL_AIR_CLOSE_FRAMES: f32 = 8.0;
 /// The same for the strafe, which has no inertia (10 u/f at once).
 const SHELL_AIR_STRAFE_FRAMES: f32 = 3.0;
-/// A jump is held while the stack's lowest bag in contact is still this far
-/// above Mario's feet: the bag's 60u box then sits inside Mario's 160u one.
+/// Align the centres of the 60u bag and 160u Mario hitboxes.
 const SHELL_HOLD_MARGIN: f32 = 50.0;
 
 /// `Coins::ShellMeadowSweep`: route-independent shell-riding harvest of a dense
@@ -850,7 +849,7 @@ const SHELL_HOLD_MARGIN: f32 = 50.0;
 ///
 /// Every rewritten stick lands under the `Auto` band, so replaying the
 /// played pads through the overlay changes nothing. In a shell jump's ascent
-/// A is held while the stack in contact is still above Mario's hitbox middle.
+/// A is held to intercept the rising stack at its predicted apex.
 /// An `Auto` stick also hops (rising-edge A) inside the disc of a stack of
 /// five or more once the shell is past 15.4 u/f: the ground cannot brake
 /// under 24, the air can, and that hop, brake, land, spiral cycle is how the
@@ -1037,13 +1036,13 @@ impl ShellMeadowSweep {
         Some((near.pos, n, near.slot))
     }
 
-    /// The (x, z) step the bag in `slot` made since `prev`: hopping bags
+    /// The (x, y, z) step the bag in `slot` made since `prev`: hopping bags
     /// travel, and a shell that only brakes to a stop is left behind.
-    fn bag_step(s: &St, prev: Option<&St>, slot: u16) -> [f32; 2] {
+    fn bag_step(s: &St, prev: Option<&St>, slot: u16) -> [f32; 3] {
         let find = |st: &St| st.objects().iter().find(|o| o.slot == slot && Self::awake_bag(o)).map(|o| o.pos);
         match (find(s), prev.and_then(find)) {
-            (Some(a), Some(b)) if prev.is_some_and(|p| p.frame + 1 == s.frame) => [a[0] - b[0], a[2] - b[2]],
-            _ => [0.0; 2],
+            (Some(a), Some(b)) if prev.is_some_and(|p| p.frame + 1 == s.frame) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]],
+            _ => [0.0; 3],
         }
     }
 
@@ -1071,7 +1070,7 @@ impl ShellMeadowSweep {
     /// along the facing plus the gap over [`SHELL_AIR_CLOSE_FRAMES`] (through
     /// `update_air_without_turn`'s `v' = v - 0.35 + 1.5 fwd`), and the strafe
     /// (`10 side` a frame) to the stack's sideways speed plus the offset over
-    /// [`SHELL_AIR_STRAFE_FRAMES`].
+    /// [`SHELL_AIR_STRAFE_FRAMES`]. A rising target caps both times at its apex.
     pub fn brake_tracking(s: &St, prev: Option<&St>) -> ShellBrake {
         if !Self::riding(s) || (s.coins as usize) + Self::live_coins(s).len() >= 105 {
             return ShellBrake::None;
@@ -1091,11 +1090,15 @@ impl ShellMeadowSweep {
             let frame = |x: f32, z: f32| (x * a.sin() + z * a.cos(), x * a.cos() - z * a.sin());
             let (along, lateral) = frame(dx, dz);
             let step = Self::bag_step(s, prev, slot);
-            let (u_along, u_side) = frame(step[0], step[1]);
-            let want = (u_along + along / SHELL_AIR_CLOSE_FRAMES).clamp(-16.0, 32.0);
+            let (u_along, u_side) = frame(step[0], step[2]);
+            // Lead the moving stack by its measured step, closing the
+            // residual gap no later than the apex when the stick permits.
+            let (frames, _) = shell_kin::bag_apex(near[1], step[1]);
+            let horizon = if frames > 0 { frames as f32 } else { f32::INFINITY };
+            let want = (u_along + along / SHELL_AIR_CLOSE_FRAMES.min(horizon)).clamp(-16.0, 32.0);
             let drag = if v > 0.35 { 0.35 } else if v < -0.35 { -0.35 } else { v };
             let fwd = ((want - v + drag) / 1.5).clamp(-1.0, 1.0);
-            let side = ((u_side + lateral / SHELL_AIR_STRAFE_FRAMES) / 10.0).clamp(-1.0, 1.0);
+            let side = ((u_side + lateral / SHELL_AIR_STRAFE_FRAMES.min(horizon)) / 10.0).clamp(-1.0, 1.0);
             return ShellBrake::Air { fwd, side };
         }
         if v <= shell_kin::MIN_TARGET || s.floor_normal[1] < 0.95 {
@@ -1134,21 +1137,20 @@ impl ShellMeadowSweep {
             && Self::speed(s) > shell_kin::PURSUIT_SPEED
     }
 
-    /// Whether to hold A through a shell jump's ascent: releasing it above
-    /// `vel.y = 20` quarters the rise. Held while a stack of awake bags in
-    /// horizontal contact is still above the middle of Mario's hitbox (its
-    /// lowest bag more than [`SHELL_HOLD_MARGIN`] over his feet): the bags
-    /// hop ~250u, and a tapped jump tops out ~100u up and falls away under them.
-    fn hold_jump(s: &St) -> bool {
+    /// A missing previous slot or a grounded bag gives no future apex.
+    /// In that case retain the height rule for the current contact.
+    fn hold_jump(s: &St, prev: Option<&St>) -> Option<bool> {
         if s.action != ACT_RIDING_SHELL_JUMP || s.vel[1] <= 20.0 || (s.coins as usize) + Self::live_coins(s).len() >= 105 {
-            return false;
+            return None;
         }
-        let over: Vec<f32> = Self::live_bags(s)
-            .iter()
-            .filter(|b| (b[0] - s.pos[0]).hypot(b[2] - s.pos[2]) <= shell_kin::BAG_CONTACT)
-            .map(|b| b[1])
-            .collect();
-        over.len() >= 2 && over.iter().fold(f32::INFINITY, |a, &b| a.min(b)) > s.pos[1] + SHELL_HOLD_MARGIN
+        let (near, n, slot) = Self::nearest_stack_slot(s)?;
+        let step = Self::bag_step(s, prev, slot);
+        let (frames, y) = shell_kin::bag_apex(near[1], step[1]);
+        if n < 2 || (near[0] - s.pos[0]).hypot(near[2] - s.pos[2]) > shell_kin::BAG_CONTACT {
+            return None;
+        }
+        let goal = y - s.pos[1] - SHELL_HOLD_MARGIN;
+        Some(if frames > 0 { shell_kin::apex_hold(s.vel[1], frames, goal) > 0 } else { goal > 0.0 })
     }
 
     /// The overlay's stick: the genome's, rewritten per [`Self::brake_tracking`]
@@ -1272,8 +1274,9 @@ impl Objective for ShellMeadowSweep {
             let prev = traj.len().checked_sub(2).map(|i| &traj[i]);
             let (stick_x, stick_y, braked) = Self::brake_stick(s, prev, g);
             keyed |= braked;
-            if Self::hold_jump(s) {
-                btn |= A_BUTTON;
+            if let Some(hold) = Self::hold_jump(s, prev) {
+                btn = if hold { btn | A_BUTTON } else { btn & !A_BUTTON };
+                keyed |= btn != g.button;
             }
             if (s.action & obrrt_core::layout::ACT_FLAG_AIR) == 0 {
                 let live_coins = Self::live_coins(s).len();
@@ -2456,6 +2459,27 @@ mod tests {
         s.action = action;
         s
     }
+    #[test]
+    fn rising_stack_needs_a_even_when_already_in_contact() {
+        // First hop in the US trace, relative to Mario at frame 12.
+        let mut now = shell_state(10.0, ACT_RIDING_SHELL_JUMP, &[[0.0, 43.0, 51.0]; 3]);
+        let mut prev = shell_state(10.0, ACT_RIDING_SHELL_JUMP, &[[0.0, 18.0, 51.0]; 3]);
+        now.frame = 12;
+        prev.frame = 11;
+        now.vel[1] = 33.0;
+        assert_eq!(ShellMeadowSweep::hold_jump(&now, None), Some(false));
+        assert_eq!(ShellMeadowSweep::hold_jump(&now, Some(&prev)), Some(true));
+        prev.frame = 10;
+        assert_eq!(ShellMeadowSweep::hold_jump(&now, Some(&prev)), Some(false));
+
+        // Two frames to apex. The lateral gap needs 9 u/f instead of 6.
+        let mut now = shell_state(10.0, ACT_RIDING_SHELL_JUMP, &[[18.0, 43.0, 0.0]; 3]);
+        let prev = shell_state(10.0, ACT_RIDING_SHELL_JUMP, &[[18.0, 36.0, 0.0]; 3]);
+        now.frame = prev.frame + 1;
+        let ShellBrake::Air { side, .. } = ShellMeadowSweep::brake_tracking(&now, Some(&prev)) else { panic!() };
+        assert_eq!(side, 0.9);
+    }
+
     const RIDE_GROUND: u32 = 0x2081_0446;
     const RIDE_FALL: u32 = 0x0081_089B;
 
