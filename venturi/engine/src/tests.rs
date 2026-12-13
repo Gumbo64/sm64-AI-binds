@@ -3697,16 +3697,22 @@ fn v113_wdw_debloat_purple_switch_sl_shell_handoff_and_ssl_pokey_coin() {
         );
         // v116: shell + Mario east of the meadow box (`x > -800`): SLShell's own turf.
         let shell = obj("bhvKoopaShell", 1, [-400.0, 1150.0, -3900.0]);
-        let ride = |coins: i16| {
-            let mut s = with_objects(st([-300.0, 1177.0, -4200.0], 40.0, 10, 1, 2), vec![shell.clone()]);
+        // v142: a live yellow coin within 600u keeps the ride harvest-capable
+        // (US `silent_empty_ride` drops coin-less transit rides).
+        let coin = obj("bhvYellowCoin", 2, [-200.0, 1177.0, -4200.0]);
+        let ride_with = |coins: i16, objs: Vec<obrrt_core::Obj>| {
+            let mut s = with_objects(st([-300.0, 1177.0, -4200.0], 40.0, 10, 1, 2), objs);
             s.course = 10;
             s.stars = 94;
             s.action = 0x20C0_0000 | ACT_FLAG_RIDING_SHELL | 0x0400_0000;
             s.coins = coins;
             s
         };
+        let ride = |coins: i16| ride_with(coins, vec![shell.clone(), coin.clone()]);
         let (sh, lc) = (id("SLShell"), id("SLMeadowLastCoin"));
         assert!(!vals(&ride(60), sh).is_empty(), "{rom}: SLShell live at 60c");
+        let empty = ride_with(60, vec![shell.clone()]);
+        assert_eq!(vals(&empty, sh).is_empty(), rom == "us", "{rom}: SLShell empty ride silent only on US (v142)");
         assert!(!vals(&ride(84), sh).is_empty(), "{rom}: SLShell live at 84c");
         assert!(vals(&ride(84), lc).is_empty(), "{rom}: SLMeadowLastCoin silent at 84c");
         // v116: riding inside the meadow box -> SLShell silent at every coin count.

@@ -1,8 +1,20 @@
-"""Offline Op 10 handler latency. Optionally pass a trusted baseline sidecar .py."""
+"""Offline Op 10 handler latency. Optionally pass a trusted baseline sidecar .py.
+
+v142 adds two scenarios built from `runs/us_k42_2stage_red6_95c` (v141
+`--ts-frontier --ts-arrivals`): `live`, a fresh sidecar process (warmup=True,
+like `serve`) replaying 145 refills while the archive grows 6k -> 98.5k cells
+with 618 lanes and ~1,072 dirty rows per refill (optionally beside 12 Op 9 GA
+threads), and `steady`, a 100k archive with a 65,536-cell window. `live` mean
+is exactly what Rust logs as `gpu_op10=<calls>calls/<mean>us`.
+"""
 import importlib.util
+import json
+import os
 import statistics
 import struct
+import subprocess
 import sys
+import threading
 import time
 
 import numpy as np
@@ -89,8 +101,131 @@ def growing(engine):
     captures = engine._ts_sessions[138].get("captures")
     if captures is not None:
         print(f"growth captures {captures}")
-        assert 1 <= captures <= 4, captures
+        # v142 graphs are shared across sessions, so an earlier session (or
+        # the startup warmup) may already own every graph this one needs.
+        assert captures <= 4, captures
     return median, p95
+
+
+def _lane_words(rng, lanes):
+    # v141 `lane_gain_word` with --ts-arrivals: 0x5140 tag + Q14 gain in [.6, 1.4].
+    return (0x51400000 | rng.integers(9830, 22938, lanes)).astype("<u4")
+
+
+def live_traffic(mod, calls=145, n0=6000, n1=98536, lanes=618, dirty=1072, seed=142):
+    """us_k42_2stage_red6_95c-shaped refill stream: growth, revisits, 3 trial-cap tightenings."""
+    rng = np.random.default_rng(seed)
+    rows = np.zeros(n1, dtype=mod.OP10_DELTA_DTYPE)
+    ids = np.arange(n1)
+    rows["cell_id"] = ids
+    rows["frames"] = 101628 + rng.integers(0, 700, n1)
+    rows["a"] = rows["b"] = 1
+    rows["flags"] = 1 | (rng.integers(0, 2, n1) << 1).astype("<u4")
+    # New lanes open as the archive grows; half the rows revisit older lanes.
+    newest = np.minimum((ids / n1 * lanes * 1.3).astype(int), lanes - 1)
+    lane = np.where(rng.random(n1) < .5, rng.integers(0, newest + 1), newest)
+    rows["lane_hash"] = (263 << 16) ^ lane
+    words = _lane_words(rng, lanes)
+    rows["prog"].view("<u4")[:] = words[lane]
+    reqs, n, hi = [], n0, 0xFFFFFFFF
+    reqs.append(struct.pack(mod.OP10_HDR_FMT, 142, 1, n, n, 101628, hi, 64, 0, 0) + rows[:n].tobytes())
+    new = (n1 - n0) // calls
+    for i in range(1, calls):
+        old = rng.choice(n, max(0, dirty - new), replace=False)
+        rows["visits"][old] += 1
+        rows["a"][old] += rng.random(old.size) < .4
+        rows["b"][old] += 1
+        samples = np.minimum(rows["visits"][old], 31).astype("<u4")
+        rows["flags"][old] = (rows["flags"][old] & 3) | (samples << 2) | (rng.integers(300, 2000, old.size).astype("<u4") << 7)
+        words = _lane_words(rng, lanes)
+        delta = np.concatenate((rows[old], rows[n:n + new]))
+        delta.sort(order="cell_id")
+        delta["prog"].view("<u4")[:] = words[delta["lane_hash"] & 0xFFFF]
+        n += new
+        if i in (40, 75, 104):
+            hi = 102328 - i  # trial_cap tightening: full window rebuild
+        reqs.append(struct.pack(mod.OP10_HDR_FMT, 142, 0, n, len(delta), 101628, hi, 64, i % 3, i) + delta.tobytes())
+    return reqs
+
+
+def _op9_load(engine, stop, count):
+    req = struct.pack("<13f4I", 0, 0, 0, 1, 0, 1, 500, 0, 500, -4600, 8192, 0, 120, 65536, 64, 8, 1)
+    while not stop.is_set():
+        engine.handle_op9(req)
+        count[0] += 1
+
+
+def live(mod, load_threads=0):
+    """Fresh-process replay. Returns per-refill handler latencies in ms."""
+    t = time.perf_counter()
+    engine = mod.TritonComputeSidecar(warmup=True)
+    startup = time.perf_counter() - t
+    if load_threads:
+        import multiprocessing
+        from concurrent.futures import ProcessPoolExecutor
+        engine.pad_pool = ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn"))
+        engine.pad_pool.submit(os.getpid).result()
+    reqs = live_traffic(mod)
+    stop, count = threading.Event(), [0]
+    threads = [threading.Thread(target=_op9_load, args=(engine, stop, count), daemon=True) for _ in range(load_threads)]
+    for th in threads:
+        th.start()
+    lat = []
+    for req in reqs:
+        t = time.perf_counter_ns()
+        reply = engine.handle_op10(req)
+        lat.append((time.perf_counter_ns() - t) / 1e6)
+        assert struct.unpack_from("<I", reply, 4)[0] == 64
+        time.sleep(.002)  # Rust refills between rollouts
+    stop.set()
+    for th in threads:
+        th.join()
+    if engine.pad_pool:
+        engine.pad_pool.shutdown()
+    return {"startup_s": startup, "lat": lat, "op9": count[0],
+            "captures": engine._ts_sessions[142].get("captures")}
+
+
+def live_report(path, load_threads, label):
+    """Run `live` in a fresh interpreter so module/kernels are as cold as a new sidecar."""
+    out = subprocess.run([sys.executable, __file__, "--live-child", path, str(load_threads)],
+                         check=True, capture_output=True, text=True).stdout
+    res = json.loads(out.strip().splitlines()[-1])
+    lat = np.array(res["lat"])
+    print(f"live {label} op9_threads={load_threads}: Rust-visible mean {lat.mean():.3f} ms over {lat.size} refills "
+          f"(first {lat[0]:.1f}, next5 max {lat[1:6].max():.2f}), median {np.median(lat):.3f}, p95 {np.percentile(lat, 95):.3f}, "
+          f"max {lat.max():.2f}, session captures {res['captures']}, startup {res['startup_s']:.1f}s, op9 calls {res['op9']}")
+    return lat
+
+
+def steady(engine, n=100_000, window=65_536, lanes=618, dirty=1072, calls=200):
+    """win=65k, lanes=618, dirty=1,072, frontier/arrivals gain words: per-refill handler ms."""
+    rng = np.random.default_rng(65)
+    rows = np.zeros(n, dtype=new.OP10_DELTA_DTYPE)
+    ids = np.arange(n)
+    rows["cell_id"] = rows["frames"] = ids
+    rows["a"], rows["b"] = rng.uniform(1, 9, (2, n))
+    rows["visits"] = np.where(ids % 10 == 0, rows["a"] + rows["b"] - 2, 0)
+    rows["flags"] = 1 | (2 * rng.integers(0, 2, n)).astype("<u4")
+    rows["lane_hash"] = (263 << 16) ^ (ids % lanes)
+    rows["prog"].view("<u4")[:] = _lane_words(rng, lanes)[ids % lanes]
+    engine.handle_op10(struct.pack(new.OP10_HDR_FMT, 65, 1, n, n, 0, window, 64, 0, 0) + rows.tobytes())
+    lat = []
+    for i in range(calls):
+        delta = rows[np.sort(rng.choice(n, dirty, replace=False))].copy()
+        delta["a"] += 1
+        delta["visits"] += 1
+        delta["flags"] = (delta["flags"] & 3) | (np.uint32(8) << 2) | (rng.integers(300, 2000, dirty).astype("<u4") << 7)
+        delta["prog"].view("<u4")[:] = _lane_words(rng, lanes)[delta["lane_hash"] & 0xFFFF]
+        req = struct.pack(new.OP10_HDR_FMT, 65, 0, n, dirty, 0, window, 64, i % 3, i) + delta.tobytes()
+        t = time.perf_counter_ns()
+        reply = engine.handle_op10(req)
+        lat.append((time.perf_counter_ns() - t) / 1e6)
+        assert struct.unpack_from("<II", reply, 4) == (64, window)
+    lat = np.array(lat[20:])
+    print(f"steady n={n} win={window} lanes={lanes} dirty={dirty}: median {np.median(lat):.3f} ms, "
+          f"p95 {np.percentile(lat, 95):.3f} ms, mean {lat.mean():.3f} ms")
+    return float(np.median(lat))
 
 
 def frontier(engine, stages, active_cost):
@@ -161,11 +296,19 @@ def frontier(engine, stages, active_cost):
     return discovery, rate
 
 
-if __name__ == "__main__":
+if __name__ == "__main__" and sys.argv[1:2] == ["--live-child"]:
+    spec = importlib.util.spec_from_file_location("live_mod", sys.argv[2])
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    torch.cuda.manual_seed(142)
+    print(json.dumps(live(mod, int(sys.argv[3]))))
+elif __name__ == "__main__":
     torch.cuda.manual_seed(140)
     print(torch.cuda.get_device_name())
     modules = [new]
+    paths = [os.path.abspath(new.__file__)]
     if len(sys.argv) > 1:
+        paths.insert(0, os.path.abspath(sys.argv[1]))
         spec = importlib.util.spec_from_file_location("baseline", sys.argv[1])
         baseline = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(baseline)
@@ -180,3 +323,9 @@ if __name__ == "__main__":
     assert max(results) <= 1.2, results
     for layout in [(1, 1400), (4, 1400), (4, 800)]:
         frontier(engines[-1], *layout)
+    medians = [steady(engine) for engine in engines]
+    assert medians[-1] < 1.0, medians
+    for load_threads in (0, 12):
+        labels = ["baseline", "new"][-len(paths):]
+        lat = [live_report(path, load_threads, label) for path, label in zip(paths, labels)][-1]
+        assert lat.mean() < 1.0 and np.median(lat) < 1.0, (lat.mean(), np.median(lat))

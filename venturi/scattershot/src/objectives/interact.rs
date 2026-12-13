@@ -701,6 +701,12 @@ struct ShellP {
     /// no shell outcome to distinguish and held >50% of `Course_SL` cells).
     #[serde(default)]
     only_while_riding: bool,
+    /// v142: emit nothing on a ride with no live yellow coin within
+    /// [`SHELL_COIN_RADIUS`] (the collapsed `(1, -1, 0)` key). In the US k42
+    /// meadow searches those transit rides were 68% of `SLShell` cells and
+    /// 30% of the whole `Course_SL` archive (`lens_bloat SLShell 42-44%`).
+    #[serde(default)]
+    silent_empty_ride: bool,
     /// v109: coin window / xz bounding box the ride must be in to emit at all.
     #[serde(flatten)]
     scope: RideScope,
@@ -787,12 +793,18 @@ fn yes() -> bool {
 /// is emitted per frame, so a course-wide shell route still produced most of a
 /// `Stage`'s cells even at 4v; the scope trims the carry/approach frames without
 /// adding any bucket (`grid_log2` stays 0).
+///
+/// v142: optional `silent_empty_ride` drops the collapsed empty-neighbourhood
+/// ride key, so the lens only marks rides that can still harvest. Such rides
+/// then share the host `Stage` key with walking states (already silent under
+/// `only_while_riding`); the faster ride normally wins that cell.
 pub struct ShellRide {
     gate: Gate,
     step: f32,
     coin_tiers: bool,
     coin_count_tier: bool,
     only_while_riding: bool,
+    silent_empty_ride: bool,
     scope: RideScope,
 }
 
@@ -840,6 +852,11 @@ impl Objective for ShellRide {
         if self.only_while_riding && !riding {
             return;
         }
+        let near_coins = (riding && (self.silent_empty_ride || self.coin_tiers && st.coins < 100))
+            .then(|| live_yellow_coins_within(st, st.pos, SHELL_COIN_RADIUS));
+        if self.silent_empty_ride && near_coins == Some(0) {
+            return;
+        }
         let free = nearest(objs(st).iter().filter(|o| Some(o.bhv) == shell && o.action == 0), st.pos, |o| o.pos);
         if !riding && free.is_none() {
             return;
@@ -853,7 +870,7 @@ impl Objective for ShellRide {
             _ => -1,
         });
         if riding && self.coin_tiers && st.coins < 100 {
-            let near = shell_near_coin_tier(live_yellow_coins_within(st, st.pos, SHELL_COIN_RADIUS));
+            let near = shell_near_coin_tier(near_coins.unwrap_or_default());
             cx.put(2, near);
             // v99: an empty-neighbourhood ride is one collapsed key `(1, -1, 0)`;
             // the coin-count tier only splits productive rides (near >= 1).
@@ -898,7 +915,7 @@ pub fn build(kind: &str, params: &Value) -> Option<Result<Box<dyn Objective>>> {
             Ok(Box::new(WaterRingSwimThrough { gate: p.gate.default_to(Some(LEVEL_DDD), None), rings, step: p.step }) as Box<dyn Objective>)
         })(),
         "ShellRide" => serde_json::from_value::<ShellP>(params.clone())
-            .map(|p| Box::new(ShellRide { gate: p.gate, step: p.step, coin_tiers: p.coin_tiers, coin_count_tier: p.coin_count_tier, only_while_riding: p.only_while_riding, scope: p.scope }) as Box<dyn Objective>)
+            .map(|p| Box::new(ShellRide { gate: p.gate, step: p.step, coin_tiers: p.coin_tiers, coin_count_tier: p.coin_count_tier, only_while_riding: p.only_while_riding, silent_empty_ride: p.silent_empty_ride, scope: p.scope }) as Box<dyn Objective>)
             .map_err(Into::into),
         _ => return None,
     })
@@ -1243,5 +1260,42 @@ mod tests {
         for out in [[-700.0, 1100.0, -3900.0], [-2400.0, 1100.0, -2300.0], [-3900.0, 1100.0, -3900.0], [700.0, 3800.0, 690.0]] {
             assert_eq!(k(ex, &ride(out, 40)), k(plain, &ride(out, 40)), "unchanged outside the box at {out:?}");
         }
+    }
+
+    /// v142: `silent_empty_ride` keeps only harvest-capable rides. Productive
+    /// keys are byte-identical to the v115 2v lens; empty rides emit nothing.
+    #[test]
+    fn v142_shell_ride_silent_empty_ride_keeps_productive_key() {
+        let sl = r#"{"kind":"ShellRide","params":{"step":1200,"coin_count_tier":false,"only_while_riding":true,
+            "min_coins":20,"max_coins":84,"exclude_box":[-3800.0,-5400.0,-800.0,-2400.0]}}"#;
+        let quiet = r#"{"kind":"ShellRide","params":{"step":1200,"coin_count_tier":false,"only_while_riding":true,
+            "silent_empty_ride":true,"min_coins":20,"max_coins":84,"exclude_box":[-3800.0,-5400.0,-800.0,-2400.0]}}"#;
+        let shell = obj("bhvKoopaShell", 1, [-500.0, 1100.0, -5100.0]);
+        let coin = |i: u16, x: f32| obj(if i % 2 == 0 { "bhvMovingYellowCoin" } else { "bhvYellowCoin" }, 10 + i, [x, 1100.0, -5100.0]);
+        let ride = |coins: i16, objs: Vec<Obj>| {
+            let mut s = with_objects(st([-500.0, 1100.0, -5100.0], 40.0, 10, 1, 0), objs);
+            s.action = 0x20C0_0000 | ACT_FLAG_RIDING_SHELL | 0x0400_0000;
+            s.coins = coins;
+            s
+        };
+        // Empty neighbourhood (only a far coin): v115 emits (1, -1, 0), v142 is silent.
+        let empty = ride(75, vec![shell.clone(), coin(0, 1000.0)]);
+        assert_eq!(k(sl, &empty), vec![(0, 1), (1, -1), (2, 0)]);
+        assert!(k(quiet, &empty).is_empty(), "empty ride must be silent");
+        // A coin within 600u: identical productive key for both.
+        for n in 1..4u16 {
+            let busy = ride(75, (0..n).map(|i| coin(i, -400.0 + 50.0 * f32::from(i))).collect());
+            assert_eq!(k(quiet, &busy), vec![(0, 1), (1, -1), (2, 1)]);
+            assert_eq!(k(quiet, &busy), k(sl, &busy));
+        }
+        // Scope and walking filters still apply first.
+        assert!(k(quiet, &ride(90, vec![coin(0, -450.0)])).is_empty(), "above max_coins");
+        let mut walk = with_objects(st([-500.0, 1100.0, -5100.0], 0.0, 10, 1, 0), vec![shell, coin(0, -450.0)]);
+        walk.coins = 75;
+        assert!(k(quiet, &walk).is_empty());
+        // Without coin tiers the flag still means "near a live coin".
+        let bare = r#"{"kind":"ShellRide","params":{"coin_tiers":false,"silent_empty_ride":true}}"#;
+        assert!(k(bare, &ride(30, vec![])).is_empty());
+        assert_eq!(k(bare, &ride(30, vec![coin(1, -480.0)])), vec![(0, 1), (1, -1)]);
     }
 }
