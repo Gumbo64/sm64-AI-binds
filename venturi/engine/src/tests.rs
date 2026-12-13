@@ -85,7 +85,7 @@ fn headers_owned_by_core() {
         params: serde_json::Value::Null, children,
         fields: vec!["x"], end, obj: Box::new(After),
     };
-    let t = Tree { bindings: vec![], insts: vec![inst(0, vec![1], 3), inst(1, vec![2], 3), inst(2, vec![], 3)], objects: false, groups: vec![], stitch_ids: vec![], rng_lens_ids: vec![], ram_equiv_ids: vec![], busy_ids: vec![], boundary_ids: vec![false; 3], has_custom_ports: false, config: Default::default(), version: None };
+    let t = Tree { bindings: vec![], insts: vec![inst(0, vec![1], 3), inst(1, vec![2], 3), inst(2, vec![], 3)], objects: false, groups: vec![], stitch_ids: vec![], rng_lens_ids: vec![], ram_equiv_ids: vec![], busy_ids: vec![], busy_scan: vec![], coin_scan: vec![], boundary_ids: vec![false; 3], has_custom_ports: false, config: Default::default(), version: None };
     let k = t.key(&st([0.0; 3], 0.0, 6, 1, 0));
     assert_eq!(k, vec![(2, 0, 7), (1, 0, 7), (0, 0, 7)]);
 }

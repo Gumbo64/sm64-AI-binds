@@ -85,6 +85,12 @@ pub trait Objective: Send + Sync {
     fn busy(&self, _st: &St) -> bool {
         false
     }
+    /// Whether [`Objective::busy`] can ever be true. A lens that overrides `busy` MUST
+    /// return true here: [`Tree::busy`] only asks the lenses that do (it runs on every
+    /// simulated frame; debug builds check it against asking all of them).
+    fn can_be_busy(&self) -> bool {
+        false
+    }
     /// Whether this lens tracks red coins for `st` (e.g. a stage pursuing a
     /// red-coin star). Used to gate red-coin directives so non-red-coin stages
     /// never chase stray red coins.
@@ -95,7 +101,9 @@ pub trait Objective: Send + Sync {
     fn tracks_coins(&self, _st: &St) -> bool {
         false
     }
-    /// Whether this lens can track regular coins on any stage.
+    /// Whether this lens can track regular coins on any stage. A lens whose
+    /// [`Objective::tracks_coins`] can be true MUST return true here: [`Tree::tracks_coins`]
+    /// only asks the lenses that do (debug builds check it against asking all of them).
     fn tracks_coins_anywhere(&self) -> bool {
         false
     }
@@ -304,6 +312,12 @@ pub struct Tree {
     /// Precomputed ids of `Busy` lenses so `Tree::key_with_zone_frames` can detect
     /// when `self.busy(st)` is true without an active `Busy` lens in the current branch.
     pub busy_ids: Vec<u16>,
+    /// Precomputed ids of the lenses whose `busy` can be true ([`Objective::can_be_busy`]):
+    /// all [`Tree::busy`] asks, instead of every lens on every simulated frame.
+    pub busy_scan: Vec<u32>,
+    /// Precomputed ids of the lenses that can track coins
+    /// ([`Objective::tracks_coins_anywhere`]): all [`Tree::tracks_coins`] asks.
+    pub coin_scan: Vec<u32>,
     /// Precomputed per-objective boundary mask (`inst.boundary`) for O(1) `boundary_key` projection.
     pub boundary_ids: Vec<bool>,
     /// Fast-path flag: true iff any lens explicitly declared `stitch_mode` or `port_fields`.
@@ -352,6 +366,8 @@ impl Tree {
         let rng_lens_ids = insts.iter().filter(|i| i.kind == "RngLens").map(|i| i.id).collect();
         let ram_equiv_ids = insts.iter().filter(|i| i.kind == "RamEquiv").map(|i| i.id).collect();
         let busy_ids = insts.iter().filter(|i| i.kind == "Busy").map(|i| i.id as u16).collect();
+        let busy_scan = insts.iter().filter(|i| i.obj.can_be_busy()).map(|i| i.id as u32).collect();
+        let coin_scan = insts.iter().filter(|i| i.obj.tracks_coins_anywhere()).map(|i| i.id as u32).collect();
         let boundary_ids = insts.iter().map(|i| i.boundary).collect();
         let has_custom_ports = insts
             .iter()
@@ -363,7 +379,7 @@ impl Tree {
                 if !directives.is_empty() { bindings.push((inst.id, directives)); }
             }
         }
-        Ok(Tree { bindings, insts, objects, groups, stitch_ids, rng_lens_ids, ram_equiv_ids, busy_ids, boundary_ids, has_custom_ports, config, version })
+        Ok(Tree { bindings, insts, objects, groups, stitch_ids, rng_lens_ids, ram_equiv_ids, busy_ids, busy_scan, coin_scan, boundary_ids, has_custom_ports, config, version })
     }
 
     /// The group `st` is in: the first group objective that holds it, else 0
@@ -376,8 +392,13 @@ impl Tree {
     /// or Mario is frozen in a pure SM64 `TIME_STOP_ENABLED | TIME_STOP_MARIO_AND_DOORS`
     /// cutscene (e.g. `0x4a` star-spawn / boss-death / switch cutscene).
     pub fn busy(&self, st: &St) -> bool {
-        self.insts.iter().any(|i| i.obj.busy(st))
-            || crate::objectives::busy::is_pure_time_stop_cutscene(st)
+        let lens = self.busy_scan.iter().any(|&i| self.insts[i as usize].obj.busy(st));
+        debug_assert_eq!(
+            lens,
+            self.insts.iter().any(|i| i.obj.busy(st)),
+            "a lens overrides `busy` without `can_be_busy`"
+        );
+        lens || crate::objectives::busy::is_pure_time_stop_cutscene(st)
             || st.action == obrrt_core::layout::ACT_FALL_AFTER_STAR_GRAB
     }
 
@@ -388,7 +409,13 @@ impl Tree {
 
     /// Whether any active lens in the atlas tracks regular coins for `st`.
     pub fn tracks_coins(&self, st: &St) -> bool {
-        self.insts.iter().any(|i| i.obj.tracks_coins(st))
+        let lens = self.coin_scan.iter().any(|&i| self.insts[i as usize].obj.tracks_coins(st));
+        debug_assert_eq!(
+            lens,
+            self.insts.iter().any(|i| i.obj.tracks_coins(st)),
+            "a lens tracks coins without `tracks_coins_anywhere`"
+        );
+        lens
     }
 
     /// Whether any lens in the atlas tracks coins on any stage (100c / coin pareto / supply_sig).
