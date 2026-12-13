@@ -4780,3 +4780,59 @@ fn bitfs_transfer_requires_live_crossing_or_ride() {
     p.action = 0;
     assert_eq!(key(&with_objects(s, vec![p])), None);
 }
+
+/// Three pitch bands, two directions, low vs raised half. No clock or grid.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BitFSSeesaw {}
+
+impl Objective for BitFSSeesaw {
+    fn fields(&self) -> &[&'static str] {
+        &["tilt"]
+    }
+
+    fn needs_objects(&self) -> bool {
+        true
+    }
+
+    fn eval(&self, st: &St, cx: &mut Cx) {
+        let Some(o) = st.bitfs_seesaw() else { return };
+        let pitch = o.pitch_roll[0] as i16;
+        let band = match pitch.unsigned_abs() {
+            0..=2047 => return,
+            2048..=5999 => 0,
+            6000..=7199 => 1,
+            _ => 2,
+        };
+        let raised = (st.pos[2] - o.pos[2]) * (pitch as f32) < 0.;
+        cx.put(0, band + 3 * i32::from(pitch < 0) + 6 * i32::from(raised));
+        cx.all_children();
+    }
+}
+
+#[test]
+fn bitfs_seesaw_contact_and_cardinality() {
+    use crate::objective::Tree;
+    use crate::testutil::{obj, st, with_objects};
+    let tree = Tree::load(r#"{"kind":"Root","params":{},"children":[{"kind":"BitFSSeesaw","params":{}}]}"#).unwrap();
+    let key = |s: &St| tree.key(s).iter().find(|e| e.0 == 1).map(|e| e.2);
+    let mut o = obj("bhvSeesawPlatform", 73, [4454., -2226., 266.]);
+    let mut s = st([4007., -2047., 347.], 0., 19, 1, 0);
+    s.floor_y = s.pos[1];
+    s.floor_obj = Some(73);
+    assert_eq!(key(&with_objects(s.clone(), vec![o.clone()])), None);
+    let mut values = std::collections::HashSet::new();
+    for pitch in [-7500, -6600, -3000, 3000, 6600, 7500] {
+        o.pitch_roll[0] = pitch;
+        for z in [160., 347.] {
+            s.pos[2] = z;
+            values.insert(key(&with_objects(s.clone(), vec![o.clone()])).unwrap());
+        }
+    }
+    assert_eq!(values.len(), 12);
+    s.floor_obj = Some(72);
+    assert_eq!(key(&with_objects(s.clone(), vec![o.clone()])), None);
+    s.floor_obj = Some(73);
+    s.action = obrrt_core::layout::ACT_TOP_OF_POLE;
+    assert_eq!(key(&with_objects(s, vec![o])), None);
+}

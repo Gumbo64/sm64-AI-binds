@@ -511,6 +511,21 @@ impl St {
         self.objects.as_deref().map_or(&[], |v| v.as_slice())
     }
 
+    /// Seesaws load collision even in action zero. Require current floor
+    /// ownership, proximity and grounded contact instead of an action test.
+    pub fn bitfs_seesaw(&self) -> Option<&Obj> {
+        let slot = self.floor_obj?;
+        if self.zone() != (19, 1) || !self.alive()
+            || self.action & (layout::ACT_FLAG_AIR | layout::ACT_FLAG_ON_POLE) != 0
+            || (self.pos[1] - self.floor_y).abs() > 1.
+        {
+            return None;
+        }
+        self.objects().iter().find(|o| {
+            o.slot == slot && o.bhv_name() == "bhvSeesawPlatform" && self.dist(o.pos) <= 630.
+        })
+    }
+
     pub fn find(&self, id: ObjId) -> Option<&Obj> {
         self.objects().iter().find(|o| o.id == id)
     }

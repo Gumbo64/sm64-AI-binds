@@ -51,7 +51,7 @@ def trace(movie, steer=False):
         print(json.dumps(rows))
 
 
-def check_transfer(movie, start, steps, approach):
+def check_transfer(movie, start, steps, approach, pinch_mode=False):
     """Replay a fixed GPU shortlist, reporting observations without feedback."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "jp_port"))
     import jp_core as j
@@ -84,24 +84,38 @@ def check_transfer(movie, start, steps, approach):
     for _ in range(steps):
         game.step_game(j.NEUTRAL_PAD)
     track, = j.scan_jp_objects(s, [0x7f9810])
-    if track["action"] != 2:
+    if not pinch_mode and track["action"] != 2:
         raise ValueError("Track must be moving at the target frame")
     print(json.dumps([initial, track["pos"]]), flush=True)
     for pair in json.loads(input()):
         j.restore_mutable(gen, game, snap)
         squish = release = ride = boost = None
+        pinch = crossing = None
         peak = -10000.
         for i in range(steps + 60):
             pad = j.GamePad(0, *pair[int(i >= steps // 2)]) if i < steps else j.NEUTRAL_PAD
+            was_squished = s.action == 0x20339
             game.step_game(pad)
             f = start + i + 1
             if s.health < 256 or (s.level, s.area) != (19, 1):
                 break
+            # Sample the raw behavior component, not the normalized collision plane.
+            nx = j.read_f32(s.base, obj + 244)
+            if abs(nx) > 0.4 and abs(s.pos[2] + 473) <= 12 and crossing is None:
+                crossing = [f, nx, *s.pos, hex(s.action)]
+            if s.action == 0x20339 and pinch is None:
+                floor, ceil = (j.read_u32(s.base, m + off) for off in (104, 100))
+                pinch = dict(nx=nx, pos=s.pos, fv=s.fvel,
+                             floor_type=j.read_i16(s.base, floor) if floor else None,
+                             pyramid_ceiling=bool(ceil and j.read_u32(s.base, ceil + 44) == obj),
+                             gap=j.read_f32(s.base, m + 108) - j.read_f32(s.base, m + 112))
             if s.action == 0x20339:
                 squish = squish or f
-            elif (squish and not release and j.read_u32(s.base, m + 16) == 0x20339
+            elif (squish and not release and was_squished
                   and j.read_i8(s.base, m + 180) == 0):
                 release = [f, hex(s.action), s.fvel]
+                floor = j.read_u32(s.base, m + 104)
+                pinch["release_floor_type"] = j.read_i16(s.base, floor) if floor else None
             if s.action == 0x10208b7:
                 boost = boost or f
             if i >= steps - 1:
@@ -110,13 +124,13 @@ def check_transfer(movie, start, steps, approach):
             if (platform and not s.action & 0x800
                     and j.read_u32(s.base, platform + j.OBJ_behavior) == 0x7f9810):
                 ride = ride or f
-        print(json.dumps(dict(pair=pair, squish=squish, release=release, ride=ride,
+        print(json.dumps(dict(pair=pair, pinch=pinch, crossing=crossing, squish=squish, release=release, ride=ride,
                               boost=boost, peak=peak, frame=f, pos=s.pos, health=s.health,
                               action=hex(s.action), fv=s.fvel)))
 
 
 if __name__ == "__main__" and sys.argv[1:2] == ["--check-transfer"]:
-    check_transfer(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), sys.argv[5] == "1")
+    check_transfer(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), sys.argv[5] == "1", sys.argv[6:7] == ["1"])
     sys.exit()
 
 
@@ -259,13 +273,13 @@ def screen(initial, controls):
     return result
 
 
-def transfer(movie, start, steps, top, approach):
+def transfer(movie, start, steps, top, approach, pinch=False):
     """One Cartesian batch of two raw stick holds. No A or other buttons."""
     if not (2 <= steps <= 80 and 1 <= top <= 4096):
         raise ValueError("Use 2..80 frames and 1..4096 checks")
     python = "/workspaces/sm64-combined/sm64-binds/python/.venv/bin/python"
     with subprocess.Popen([python, __file__, "--check-transfer", movie, str(start), str(steps),
-                           str(int(approach))],
+                           str(int(approach)), str(int(pinch))],
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
         line = proc.stdout.readline()
         if not line:
@@ -287,6 +301,12 @@ def transfer(movie, start, steps, top, approach):
         dx = out[:, 0] - 1945 - (track[0] + 175)
         dz = out[:, 2] - 715 - (track[2] - 350)
         cost = dz.abs() + (dx.abs() - 260).clamp_min(0) + dx.abs()
+        if pinch:
+            # Favor the near-lava strip at the loaded edge. Preserve the
+            # initial tilt sign so either chord can be tested independently.
+            sign = 1 if initial[6] >= 0 else -1
+            cost = ((out[:, 2] - 242).abs() + (out[:, 1] - 154).abs()
+                    + 500 * (0.4 - sign * out[:, 6]).clamp_min(0))
         shortlist = sticks[cost.argsort(stable=True)[:top]].tolist()
         print(f"{torch.cuda.get_device_name()} lanes={len(pairs)} checks={top} "
               f"initial={initial} track={track}", file=sys.stderr)
@@ -334,6 +354,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verify", type=Path, metavar="MOVIE")
     parser.add_argument("--transfer", type=Path, help="JP track movie. Emit JSONL observations.")
+    parser.add_argument("--pinch", action="store_true",
+                        help="Rank --transfer holds near z=-473, y=-3071 with signed tilt")
     parser.add_argument("--approach", action="store_true",
                         help="Replace inputs after f3314 with 145 neutral and 21 reverse frames")
     parser.add_argument("--start", type=int, default=3480)
@@ -341,7 +363,7 @@ if __name__ == "__main__":
     parser.add_argument("--top", type=int, default=1024)
     args = parser.parse_args()
     if args.transfer:
-        transfer(args.transfer, args.start, args.steps, args.top, args.approach)
+        transfer(args.transfer, args.start, args.steps, args.top, args.approach, args.pinch)
         sys.exit()
     if args.verify:
         verify(args.verify)

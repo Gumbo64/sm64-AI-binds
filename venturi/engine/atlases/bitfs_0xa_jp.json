@@ -145,14 +145,14 @@
               "target": {
                 "kind": "Box",
                 "min": [
-                  4250.0,
-                  -1800.0,
-                  0.0
+                  3380.0,
+                  -1280.0,
+                  -200.0
                 ],
                 "max": [
-                  5050.0,
-                  -1400.0,
-                  600.0
+                  3730.0,
+                  -1278.0,
+                  815.0
                 ]
               }
             },
@@ -162,14 +162,14 @@
               "target": {
                 "kind": "Box",
                 "min": [
-                  2500.0,
-                  -1400.0,
-                  0.0
+                  2663.0,
+                  -1126.0,
+                  103.0
                 ],
                 "max": [
-                  3250.0,
-                  -900.0,
-                  600.0
+                  3072.0,
+                  -1124.0,
+                  512.0
                 ]
               }
             },
@@ -247,7 +247,8 @@
             "Coin::Collect": 0.0,
             "RedCoin::Next": 0.0,
             "Mission::ReachRedCoinStar": 0.0,
-            "Star::Collect": 0.0
+            "Star::Collect": 0.0,
+            "BitFS::SeesawCrest": 24.0
           },
           "progress": {
             "kind": "spline",
@@ -438,6 +439,12 @@
                 }
               }
             ]
+          },
+          {
+            "kind": "BitFSSeesaw",
+            "name": "BitFSSeesawLoad",
+            "doc": "Grounded seesaw pitch and loaded half, 12 values.",
+            "params": {}
           },
           {
             "kind": "PhaseLens",
