@@ -3293,7 +3293,11 @@ mod route_tests {
         let mut archive = Archive::new(&save, &save, tree.key(&st), zone(&st));
         archive.trial_from = st.frame;
         let route = crate::speed::Route::new("dance".into(), 0, vec![pads[from - 1]], std::slice::from_ref(&st), &tree);
-        for (goal, allowed) in [("stars:118+TTC:5", false), ("stars:117@6.2+TTC:2", true)] {
+        for (goal, allowed) in [
+            ("stars:118+TTC:5", false),
+            ("stars:117@6.2+TTC:2", true),
+            ("stars:118+TTC:2+TTC:5", true),
+        ] {
             game.load_state(&save)?;
             archive.trial_goal = Some(crate::config::TrialGoal::parse(goal).unwrap());
             let r = play_press_through_with_guide_view(
@@ -3301,7 +3305,7 @@ mod route_tests {
                 zone(&st), StartMeta::from_archive(&archive, 0), pads[from..from + 300].to_vec(),
             )?;
             assert!(!r.inputs.is_empty());
-            assert_eq!(r.found.iter().any(|f| f.zone == 6 * 256 + 2), allowed);
+            assert_eq!(r.found.iter().any(|f| f.zone == 6 * 256 + 2), allowed, "{goal}");
         }
         Ok(())
     }

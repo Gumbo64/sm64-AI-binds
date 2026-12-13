@@ -622,11 +622,21 @@ pub fn premature_course_exit(
         let ci = c as usize - 1;
         let missing = req_stars[ci] & !cur.course_stars[ci];
         if missing != 0 {
-            let missing_total: i16 = (0..25)
-                .map(|i| (req_stars[i] & !cur.course_stars[i]).count_ones() as i16)
-                .sum();
-            if cur.stars + missing_total >= n {
-                return true;
+            // Two pinned regular stars require separate visits even at zero
+            // slack. Preserve the forced dance exit after the first one,
+            // including a PressThrough that starts mid-dance. The no-exit
+            // 100c star alone never grants this exception.
+            let banked = req_stars[ci] & cur.course_stars[ci] & 0x3f;
+            let forced_exit = banked & !start.course_stars[ci] != 0
+                || (banked != 0 && matches!(start.action,
+                    obrrt_core::layout::ACT_STAR_DANCE_EXIT | obrrt_core::layout::ACT_STAR_DANCE_WATER));
+            if !forced_exit {
+                let missing_total: i16 = (0..25)
+                    .map(|i| (req_stars[i] & !cur.course_stars[i]).count_ones() as i16)
+                    .sum();
+                if cur.stars + missing_total >= n {
+                    return true;
+                }
             }
         }
     }
@@ -1325,6 +1335,19 @@ mod v104_course_exit_tests {
         for goal in ["stars:119+TTC:5", "stars:118+RR:1", "zone:6.2"] {
             assert!(!premature_course_exit(Some(TrialGoal::parse(goal).unwrap()), from, &ttc, &hub));
         }
+    }
+
+    #[test]
+    fn two_regular_stars_allow_the_forced_exit_between_visits() {
+        let tg = Some(TrialGoal::parse("stars:118+TTC:2+TTC:5").unwrap());
+        let first = St { level: 14, course: 14, stars: 116, ..Default::default() };
+        let mut second = St { stars: 117, ..first.clone() };
+        second.course_stars[13] = 2;
+        let hub = St { level: 6, course: 0, ..second.clone() };
+        assert!(!premature_course_exit(tg, 0, &first, &hub));
+        assert!(premature_course_exit(tg, 0, &second, &hub));
+        second.action = obrrt_core::layout::ACT_STAR_DANCE_EXIT;
+        assert!(!premature_course_exit(tg, 0, &second, &hub));
     }
 
     #[test]
