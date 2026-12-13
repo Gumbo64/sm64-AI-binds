@@ -312,6 +312,11 @@ pub(crate) trait RolloutView {
     fn trial_goal(&self) -> Option<crate::config::TrialGoal>;
     fn trial_from(&self) -> u32;
     fn trial_cap(&self) -> u32;
+    // Both coordinator and async workers must check this before recording
+    // busy frames too. A pause exit need not trigger the death detector.
+    fn premature_exit(&self, start: &St, cur: &St) -> bool {
+        crate::config::premature_course_exit(self.trial_goal(), self.trial_from(), start, cur)
+    }
     fn tag_trial_req_key(&self, key: &mut Vec<crate::archive::Entry>, star_bits: &[u8; 26]);
     fn wanted_tier(&self, key: &[crate::archive::Entry], frames: u32, damaged: bool) -> bool;
     fn admits(&self, st: &St) -> bool;
@@ -645,7 +650,7 @@ pub(crate) fn play_on_loaded_from_view<V: RolloutView>(
                 && (!st.alive()
                     || ((st.lives < start_lives || is_death_action(st.action))
                         && (st.lives < 1 || !gained_star_or_cap)));
-            if died {
+            if died || view.premature_exit(&start_st, &st) {
                 inputs.truncate(t);
                 break;
             }
@@ -723,6 +728,10 @@ pub(crate) fn play_on_loaded_from_view<V: RolloutView>(
             }
             inputs.push(pad);
             let st = crate::speed::read_phase_state(game, frames, tree.objects, obrrt_core::version::current());
+            if deaths && view.premature_exit(&start_st, &st) {
+                inputs.truncate(t);
+                break;
+            }
             if st.action != obrrt_core::layout::ACT_FALL_AFTER_STAR_GRAB {
                 let z = zone(&st);
                 let mut key = tree.key_with_zone_frames(&st, Some(frames.saturating_sub(entry_frames)));
@@ -1259,7 +1268,7 @@ pub(crate) fn play_guide_graft_view<V: RolloutView>(
                 && (!st.alive()
                     || ((st.lives < start_lives || is_death_action(st.action))
                         && (st.lives < 1 || !gained_star_or_cap)));
-            if died {
+            if died || view.premature_exit(&start_st, &st) {
                 inputs.truncate(step_t);
                 wait_ok = false;
                 break;
@@ -1315,7 +1324,7 @@ pub(crate) fn play_guide_graft_view<V: RolloutView>(
         // `j=520` reported `med=104u` and failed the Moneybag dupe even at `k=0`
         // (REPORT_v115_us_sl_native_phase_cost_curve.md §3). Replay that first
         // guide input once so a verbatim seed re-enters the guide exactly.
-        if !goal_reached
+        if wait_ok && !goal_reached
             && min_j == 0
             && !route.inputs.is_empty()
             && cells_before_guide(route.pts[0].frame, cell_frames)
@@ -1324,9 +1333,12 @@ pub(crate) fn play_guide_graft_view<V: RolloutView>(
             if cell_frames + step_t as u32 + 1 < view.trial_cap() {
                 let pad = cfg.buttons.apply(route.inputs[0]);
                 inputs.push(pad);
-                if game.step_game(pad).is_ok() {
-                    let frames = cell_frames + step_t as u32 + 1;
-                    cur_st = crate::speed::read_phase_state(game, frames, tree.objects, version);
+                let frames = cell_frames + step_t as u32 + 1;
+                if let Some(next) = game.step_game(pad).ok()
+                    .map(|_| crate::speed::read_phase_state(game, frames, tree.objects, version))
+                    .filter(|st| !view.premature_exit(&start_st, st))
+                {
+                    cur_st = next;
                     let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(
                         prev_level, coin_sig, area_mask, &cur_st,
                     );
@@ -1338,6 +1350,7 @@ pub(crate) fn play_guide_graft_view<V: RolloutView>(
                         goal_reached = true;
                     }
                 } else {
+                    wait_ok = false;
                     inputs.truncate(step_t);
                 }
             }
@@ -1345,7 +1358,7 @@ pub(crate) fn play_guide_graft_view<V: RolloutView>(
         // v107: poll the v98 cooperative stop between frames. The v85 unlimited
         // freewheel otherwise kept one worker playing thousands of frames after the
         // deadline while `run_async` waited (run2b: 6 min sleep past `--minutes 10`).
-        while !goal_reached && wait_ok && j < last && inputs.len() < max_total && iters < max_iters && !obrrt_search::cancel::requested() {
+        'replay: while !goal_reached && wait_ok && j < last && inputs.len() < max_total && iters < max_iters && !obrrt_search::cancel::requested() {
             // Deterministic per-pass work budget (`max_frames` can be
             // `PROP_HOP_MAX_SPAN = usize::MAX`): never spin past the pass budget.
             if !budget.spend(1) {
@@ -1382,6 +1395,10 @@ pub(crate) fn play_guide_graft_view<V: RolloutView>(
                 }
                 let frames = cell_frames + step_t as u32 + 1;
                 cur_st = crate::speed::read_phase_state(game, frames, tree.objects, version);
+                if view.premature_exit(&start_st, &cur_st) {
+                    inputs.truncate(step_t);
+                    break;
+                }
                 record_state!(game, cur_st, step_t, frames);
                 if trial_goal_hit(view.trial_goal(), game, &cur_st, tree.busy(&cur_st)) {
                     goal_reached = true;
@@ -1446,7 +1463,7 @@ pub(crate) fn play_guide_graft_view<V: RolloutView>(
                 && !start_st.has_star(start_st.course, 6)
                 && st.stars > start_st.stars
                 && !st.has_star(start_st.course, 6)
-                || crate::config::premature_course_exit(view.trial_goal(), view.trial_from(), &start_st, &st);
+                || view.premature_exit(&start_st, &st);
 
             let mut hard_abort = coin_bad || died || early_non_100c;
             let mut want_rejoin = hard_abort;
@@ -1563,6 +1580,10 @@ pub(crate) fn play_guide_graft_view<V: RolloutView>(
                         game.step_game(bpad)?;
                         let bfr = cell_frames + bt as u32 + 1;
                         b_st = crate::speed::read_phase_state(game, bfr, tree.objects, version);
+                        if view.premature_exit(&start_st, &b_st) {
+                            inputs.truncate(bt);
+                            break 'replay;
+                        }
                         let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(
                             prev_level, coin_sig, area_mask, &b_st,
                         );
@@ -1766,15 +1787,18 @@ pub(crate) fn play_guide_transplant_view<V: RolloutView>(
         // v115: exact guide-window lead-in (see `play_guide_graft`): a graft
         // source that ends exactly at `--guide-from` is missing the first kept
         // guide input, so replay it once before the verbatim transplant loop.
-        let mut lead_in_goal = false;
+        let mut stop_after_lead_in = false;
         if min_j == 0 && !route.inputs.is_empty() && cells_before_guide(route.pts[0].frame, cell_frames) {
             let step_t = inputs.len();
             if cell_frames + step_t as u32 + 1 < view.trial_cap() {
                 let pad = cfg.buttons.apply(route.inputs[0]);
                 inputs.push(pad);
-                if game.step_game(pad).is_ok() {
-                    let frames = cell_frames + step_t as u32 + 1;
-                    cur_st = crate::speed::read_phase_state(game, frames, tree.objects, version);
+                let frames = cell_frames + step_t as u32 + 1;
+                if let Some(next) = game.step_game(pad).ok()
+                    .map(|_| crate::speed::read_phase_state(game, frames, tree.objects, version))
+                    .filter(|st| !view.premature_exit(&start_st, st))
+                {
+                    cur_st = next;
                     let z = zone(&cur_st);
                     let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(
                         prev_level, coin_sig, area_mask, &cur_st,
@@ -1784,16 +1808,17 @@ pub(crate) fn play_guide_transplant_view<V: RolloutView>(
                     prev_level = cur_st.level;
                     record_transplant_state!(game, cur_st, step_t, frames, z);
                     if trial_goal_hit(view.trial_goal(), game, &cur_st, tree.busy(&cur_st)) {
-                        lead_in_goal = true;
+                        stop_after_lead_in = true;
                     }
                 } else {
+                    stop_after_lead_in = true;
                     inputs.truncate(step_t);
                 }
             }
         }
 
         // v107: wind down on the cooperative stop (see `play_guide_graft`).
-        while !lead_in_goal && j < last && inputs.len() < max_frames && !obrrt_search::cancel::requested() {
+        'replay: while !stop_after_lead_in && j < last && inputs.len() < max_frames && !obrrt_search::cancel::requested() {
             if cell_frames + inputs.len() as u32 + 1 >= view.trial_cap() {
                 break;
             }
@@ -1824,6 +1849,10 @@ pub(crate) fn play_guide_transplant_view<V: RolloutView>(
                 }
                 let frames = cell_frames + step_t as u32 + 1;
                 cur_st = crate::speed::read_phase_state(game, frames, tree.objects, version);
+                if view.premature_exit(&start_st, &cur_st) {
+                    inputs.truncate(step_t);
+                    break;
+                }
                 let cz = zone(&cur_st);
                 record_transplant_state!(game, cur_st, step_t, frames, cz);
                 if trial_goal_hit(view.trial_goal(), game, &cur_st, tree.busy(&cur_st)) {
@@ -1879,7 +1908,7 @@ pub(crate) fn play_guide_transplant_view<V: RolloutView>(
                 && !start_st.has_star(start_st.course, 6)
                 && st.stars > start_st.stars
                 && !st.has_star(start_st.course, 6)
-                || crate::config::premature_course_exit(view.trial_goal(), view.trial_from(), &start_st, &st);
+                || view.premature_exit(&start_st, &st);
 
             // Local micro-jitter repair: if a verbatim transplant followed cleanly for >=10f
             // and then diverged (e.g. 0.46u cross-ROM drift causing ACT_WALKING->ACT_FREEFALL),
@@ -1976,6 +2005,10 @@ pub(crate) fn play_guide_transplant_view<V: RolloutView>(
                         j = (j + 1).min(last);
                         let bfr = cell_frames + bt as u32 + 1;
                         rep_st = crate::speed::read_phase_state(game, bfr, tree.objects, version);
+                        if view.premature_exit(&start_st, &rep_st) {
+                            inputs.truncate(bt);
+                            break 'replay;
+                        }
                         let bz = zone(&rep_st);
                         let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(
                             prev_level, coin_sig, area_mask, &rep_st,
@@ -2149,6 +2182,10 @@ pub(crate) fn play_press_through_with_guide_view<V: RolloutView>(
                     }
                     let frames = cell_frames + step_t as u32 + 1;
                     cur_st = crate::speed::read_phase_state(game, frames, tree.objects, version);
+                    if view.premature_exit(&start_st, &cur_st) {
+                        inputs.truncate(step_t);
+                        break;
+                    }
                     continue;
                 } else {
                     sync_hold = 0;
@@ -2195,7 +2232,7 @@ pub(crate) fn play_press_through_with_guide_view<V: RolloutView>(
                 && (!st.alive()
                     || ((st.lives < start_lives || is_death_action(st.action))
                         && (st.lives < 1 || !gained_star_or_cap)));
-            if died {
+            if died || view.premature_exit(&start_st, &st) {
                 inputs.truncate(step_t);
                 break;
             }
@@ -2471,7 +2508,7 @@ pub(crate) fn play_suffix_on_route_view<V: RolloutView>(
                 && !start_st.has_star(start_st.course, 6)
                 && st.stars > start_st.stars
                 && !st.has_star(start_st.course, 6)
-                || crate::config::premature_course_exit(view.trial_goal(), view.trial_from(), &start_st, &st);
+                || view.premature_exit(&start_st, &st);
             if coin_bad || died || early_non_100c {
                 inputs.truncate(step_t);
                 prefix_ok = false;
@@ -2540,7 +2577,7 @@ pub(crate) fn play_suffix_on_route_view<V: RolloutView>(
         let max_iters = span_rem.saturating_add(1024);
         let mut iters = 0usize;
         // v107: wind down on the cooperative stop (see `play_guide_graft`).
-        while prefix_ok && r_idx < last && inputs.len() < max_total && iters < max_iters && !obrrt_search::cancel::requested() {
+        'replay: while prefix_ok && r_idx < last && inputs.len() < max_total && iters < max_iters && !obrrt_search::cancel::requested() {
             // Deterministic per-pass work budget: an unlimited freewheeling hop
             // (`PROP_HOP_MAX_SPAN = usize::MAX`) must never monopolise the main
             // thread past `PROP_CALL_FRAME_BUDGET`; the pass resumes next merge.
@@ -2591,7 +2628,7 @@ pub(crate) fn play_suffix_on_route_view<V: RolloutView>(
                 && !start_st.has_star(start_st.course, 6)
                 && st.stars > start_st.stars
                 && !st.has_star(start_st.course, 6)
-                || crate::config::premature_course_exit(view.trial_goal(), view.trial_from(), &start_st, &st);
+                || view.premature_exit(&start_st, &st);
             let admitted = view.admits(&st);
             let on_track = if view.has_corridor() {
                 admitted
@@ -2729,6 +2766,10 @@ pub(crate) fn play_suffix_on_route_view<V: RolloutView>(
                         game.step_game(bpad)?;
                         let bfr = cell_frames + bt as u32 + 1;
                         b_st = crate::speed::read_phase_state(game, bfr, tree.objects, version);
+                        if view.premature_exit(&start_st, &b_st) {
+                            inputs.truncate(bt);
+                            break 'replay;
+                        }
                         let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(
                             prev_level, coin_sig, area_mask, &b_st,
                         );
@@ -3232,6 +3273,37 @@ mod route_tests {
         // unchanged: no restart
         assert!(!route_replaced(Some(Arc::as_ptr(&guide)), Some(&guide)));
         assert!(!route_replaced::<u32>(None, None));
+    }
+
+    #[test]
+    #[ignore = "requires US ROM and OSS_TEST_GUIDE_M64 pointing to the v135 US 128778f replay"]
+    fn guided_press_through_rejects_only_the_premature_ttc_exit() -> Result<()> {
+        // After TTC:2, the recorded star dance exits to L6A2 with TTC:5 missing.
+        let pads = crate::util::load_m64(&std::env::var("OSS_TEST_GUIDE_M64")?)?;
+        let mut game = obrrt_core::version::generator_from_bytes(crate::run::rom()?)?.create_game()?;
+        let from = 123_560;
+        for &pad in &pads[..from] {
+            game.step_game(pad)?;
+        }
+        let st = read_state(&game, from as u32, false);
+        assert_eq!((st.zone(), st.stars), ((14, 1), 117));
+        let save = game.save_state();
+        let tree = Tree::load(r#"{"kind":"Root","children":[{"kind":"Busy"}]}"#)?;
+        let cfg = Config::unified(sm64_ai::noise::Variant::named("pink").unwrap());
+        let mut archive = Archive::new(&save, &save, tree.key(&st), zone(&st));
+        archive.trial_from = st.frame;
+        let route = crate::speed::Route::new("dance".into(), 0, vec![pads[from - 1]], std::slice::from_ref(&st), &tree);
+        for (goal, allowed) in [("stars:118+TTC:5", false), ("stars:117@6.2+TTC:2", true)] {
+            game.load_state(&save)?;
+            archive.trial_goal = Some(crate::config::TrialGoal::parse(goal).unwrap());
+            let r = play_press_through_with_guide_view(
+                &mut game, &archive, &tree, &cfg, &route, 0, 0, st.frame, 0.0,
+                zone(&st), StartMeta::from_archive(&archive, 0), pads[from..from + 300].to_vec(),
+            )?;
+            assert!(!r.inputs.is_empty());
+            assert_eq!(r.found.iter().any(|f| f.zone == 6 * 256 + 2), allowed);
+        }
+        Ok(())
     }
 
     #[test]

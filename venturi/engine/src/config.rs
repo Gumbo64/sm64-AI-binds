@@ -563,7 +563,7 @@ impl TrialGoal {
 ///
 /// 2-star visits stay legal: once `c:7` is set (`BOB:7` first) the later regular
 /// star (`BOB:2`) is never pruned. Courses whose required mask lacks `0x40`
-/// (`stars:61+JRB:1`) and goals without `req_stars` are never pruned.
+/// (`stars:61+JRB:1`) skip this 100c-specific check.
 ///
 /// v99: only rollouts that both START and are observed inside the trial window
 /// (`start.frame >= trial_from && cur.frame >= trial_from`) are pruned. A
@@ -581,15 +581,25 @@ pub fn premature_course_exit(
     start: &obrrt_core::St,
     cur: &obrrt_core::St,
 ) -> bool {
-    let Some(TrialGoal::Stars { n, req_stars, .. }) = trial_goal else {
-        return false;
-    };
     if start.frame < trial_from || cur.frame < trial_from {
         return false;
     }
+    // During a warp the castle level can already be live while the course
+    // number still names the previous visit. Never archive that as in-course.
+    let course = |st: &obrrt_core::St| if matches!(st.level, 6 | 16 | 26) { 0 } else { st.course };
+    let c = course(start);
+    let e = course(cur);
+    if let Some(TrialGoal::Coins { zone: Some((level, _)), .. }) = trial_goal {
+        // A coin target belongs to one visit. Allow area changes within it,
+        // and travel from the hub or a different course to the target.
+        return c != e && c > 0 && c == obrrt_core::course_of_level(level.into());
+    }
+    let Some(TrialGoal::Stars { n, req_stars, .. }) = trial_goal else {
+        return false;
+    };
     let needs_100c = |c: i16| (1..=15).contains(&c) && req_stars[c as usize - 1] & 0x40 != 0 && !cur.has_star(c, 6);
     // 1. A new regular star of a course whose 100c is required and still missing.
-    let star_course = [cur.course, start.course].into_iter().find(|&c| needs_100c(c));
+    let star_course = [e, c].into_iter().find(|&c| needs_100c(c));
     if let Some(c) = star_course {
         let ci = c as usize - 1;
         let gained = cur.course_stars[ci] & !start.course_stars[ci] & 0x3F;
@@ -598,7 +608,7 @@ pub fn premature_course_exit(
         }
     }
     // 2. Left the required-100c course it started in (not a death: handled elsewhere).
-    if needs_100c(start.course) && cur.course != start.course {
+    if needs_100c(c) && e != c {
         return true;
     }
     // 3. v104: left a course `c` it started in while ANY required regular star of
@@ -608,8 +618,7 @@ pub fn premature_course_exit(
     //    frontier pause-exited SL at 94* (SL:7 held, SL:5 missing) into WDW/TTM.
     //    The slack test keeps multi-visit courses legal (`stars:23+BOB:2+BOB:7`
     //    from an earlier BoB visit with 10+ stars still to collect elsewhere).
-    let c = start.course;
-    if (1..=25).contains(&c) && cur.course != c {
+    if (1..=25).contains(&c) && e != c {
         let ci = c as usize - 1;
         let missing = req_stars[ci] & !cur.course_stars[ci];
         if missing != 0 {
@@ -628,8 +637,7 @@ pub fn premature_course_exit(
     //    (no `SL:7`) and freewheeled upstairs into TTC (`TTCLowerRng` 13,595 cells /
     //    0 hits, REPORT_v106_jp_m71f_native_sl100c_wr). Secret/Bowser courses
     //    (16..=25: cap switches, keys) are never pruned here.
-    let e = cur.course;
-    if (1..=15).contains(&e) && e != start.course {
+    if (1..=15).contains(&e) && e != c {
         let missing_total: i16 = (0..25).map(|i| (req_stars[i] & !cur.course_stars[i]).count_ones() as i16).sum();
         let missing_here = req_stars[e as usize - 1] & !cur.course_stars[e as usize - 1];
         if missing_total > 0 && missing_here == 0 && cur.stars + missing_total >= n {
@@ -1294,6 +1302,42 @@ mod v104_course_exit_tests {
         let mut s = St { course, stars, frame, ..Default::default() };
         s.course_stars[SL as usize - 1] = sl_bits;
         s
+    }
+
+    #[test]
+    fn ttc_trial_exit_requires_the_pinned_star_even_during_warp() {
+        let from = 124_024;
+        let mut ttc = St { frame: from, level: 14, area: 1, course: 14, stars: 117, ..Default::default() };
+        ttc.course_stars[13] = 0x6f;
+        let hub = St { frame: from + 50, level: 6, area: 2, course: 0, ..ttc.clone() };
+        for goal in ["stars:118+TTC:5", "stars:118@6.2+TTC:5"] {
+            let tg = Some(TrialGoal::parse(goal).unwrap());
+            assert!(premature_course_exit(tg, from, &ttc, &hub));
+            assert!(premature_course_exit(tg, from, &ttc, &St { course: 14, ..hub.clone() }));
+            let mut exit = St { stars: 118, ..hub.clone() };
+            assert!(premature_course_exit(tg, from, &ttc, &exit));
+            exit.course_stars[13] |= 0x10;
+            assert!(!premature_course_exit(tg, from, &ttc, &exit));
+            assert!(tg.unwrap().met_state(&exit, false));
+            let entry = St { frame: from + 100, ..ttc.clone() };
+            assert!(!premature_course_exit(tg, from, &hub, &entry));
+        }
+        for goal in ["stars:119+TTC:5", "stars:118+RR:1", "zone:6.2"] {
+            assert!(!premature_course_exit(Some(TrialGoal::parse(goal).unwrap()), from, &ttc, &hub));
+        }
+    }
+
+    #[test]
+    fn zoned_coins_preserve_the_visit_but_allow_other_areas_and_hub_entry() {
+        let thi = St { level: 13, area: 1, course: 13, coins: 40, frame: 100, ..Default::default() };
+        let cave = St { area: 3, frame: 110, ..thi.clone() };
+        let hub = St { level: 6, area: 2, frame: 120, ..Default::default() };
+        let tg = Some(TrialGoal::parse("coins:90@13.3").unwrap());
+        assert!(premature_course_exit(tg, 100, &thi, &hub));
+        assert!(!premature_course_exit(tg, 100, &thi, &cave));
+        assert!(!premature_course_exit(tg, 100, &St { frame: 100, ..hub.clone() }, &cave));
+        assert!(!premature_course_exit(tg, 101, &thi, &hub));
+        assert!(!premature_course_exit(Some(TrialGoal::parse("coins:90").unwrap()), 100, &thi, &hub));
     }
 
     /// v104 Fix 1: `stars:95@6.2+SL:5+SL:7` from the 98c cell (93*, SL S1..S4).
