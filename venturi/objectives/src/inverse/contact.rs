@@ -3,6 +3,7 @@ use super::{dynamic, edge, solver};
 use crate::extra::tech::hyperbuild::{
     ACT_HOLD_HEAVY_IDLE, ACT_HOLD_HEAVY_WALKING, ACT_HOLD_IDLE, ACT_HOLD_WALKING,
 };
+use crate::extra::tech::pause_dir::Pause;
 use obrrt_core::{
     ButtonConstraints, Eta, GamePad, Mem, Obj, ObjId, Objective, PadPolicy, St,
     buttons::{B_BUTTON, Z_TRIG},
@@ -46,7 +47,20 @@ pub(super) fn bind(
         .objects()
         .iter()
         .find(|o| o.slot == slot && o.bhv_name() == behavior)?;
-    if s.held_slot != Some(slot) && (s.holding || dist(s.pos, o.pos) > 1600.) {
+    let range = if mode == Launch && behavior == "bhvGoombaTripletSpawner" {
+        if s.objects()
+            .iter()
+            .filter(|a| Contact::child(a, o.pos))
+            .count()
+            != 3
+        {
+            return None;
+        }
+        3100.
+    } else {
+        1600.
+    };
+    if s.held_slot != Some(slot) && (s.holding || dist(s.pos, o.pos) > range) {
         return None;
     }
     if mode == Exit && s.floor_obj != Some(slot) {
@@ -70,7 +84,12 @@ impl Contact {
                 && o.id.home == self.id.home
                 && o.bhv_name() == "bhvPenguinBaby"
                 && obrrt_core::bhv_name(self.id.bhv) == Some("bhvSmallPenguin");
-            o.slot == self.slot && (o.id == self.id || penguin)
+            o.slot == self.slot
+                && (o.id == self.id
+                    || penguin
+                    || (self.mode == Launch
+                        && o.bhv == self.id.bhv
+                        && o.bhv_name() == "bhvScuttlebug"))
         })
     }
     /// Bait the slam. Loop outside the falling body at running speed
@@ -105,7 +124,8 @@ impl Contact {
     /// Stand partway along the back until it tilts, then walk uphill.
     /// Cut across the top and use the moving edge to recapture dives.
     fn ride_whomp(self, buttons: ButtonConstraints) -> PadPolicy {
-        PadPolicy::new(move |states, _| {
+        let recover = Pause::DiveRecover.pad_overlay_with_buttons(buttons);
+        PadPolicy::new(move |states, pads| {
             let s = states.last().unwrap();
             let Some(o) = self.live(s) else {
                 return buttons.apply(GamePad::default());
@@ -122,16 +142,23 @@ impl Contact {
                 } else {
                     [self.target[0], y, z + 169.]
                 };
-                let b = if s.play_mode == 2
-                    || (s.action == solver::DIVE_SLIDE && s.pos[0] > x + 125.)
+                // Keep steering toward the lip while DiveRecover owns the
+                // button edges from the initial dive through the rollout.
+                if let Some(overlay) = &recover
+                    && let Some(j) = (t..states.len()).rev().take(5).find(|&j| {
+                        let q = &states[j];
+                        q.action == solver::FREEFALL
+                            && q.pos[0] > x + 110.
+                            && Pause::DiveRecover.base_criteria(q)
+                    })
                 {
-                    edge::buffered_roll(s)
-                } else if s.action == solver::FREEFALL && s.prev_button & B_BUTTON == 0 {
-                    if s.pos[0] > x + 110. {
-                        B_BUTTON | obrrt_core::buttons::START_BUTTON
-                    } else {
-                        B_BUTTON
-                    }
+                    let (sx, sy) = crate::moves::camera_stick(s, aim);
+                    let steer = GamePad::new(0, sx, sy);
+                    let b = overlay.pad(&states[j..], &pads[j..], steer).button;
+                    return buttons.apply(GamePad::new(b, sx, sy));
+                }
+                let b = if s.action == solver::FREEFALL && s.prev_button & B_BUTTON == 0 {
+                    B_BUTTON
                 } else {
                     0
                 };
@@ -350,6 +377,272 @@ impl Contact {
             )
         })
     }
+    /// Bring two Goombas together just inside their chase disks. A collision
+    /// locks the outgoing actor into a slow turn past the normal home limit.
+    /// Use the knockback recovery to arc back into a full-speed dive.
+    fn paired_escort(self, buttons: ButtonConstraints, home: Point, mate: Point) -> PadPolicy {
+        use obrrt_core::target::dot;
+        let spacing = dist(home, mate);
+        let side = scale(sub(home, mate), spacing.recip());
+        let normal = [-side[2], 0., side[0]];
+        let forward = scale(normal, dot(normal, sub(self.target, home)).signum());
+        let along = move |p| dot(sub(p, home), forward);
+        let aim = move |x, z| add(add(home, scale(side, x)), scale(forward, z));
+        PadPolicy::new(move |states, _| {
+            let s = states.last().unwrap();
+            let mut b = 0;
+            let target = if !states
+                .iter()
+                .any(|q| self.live(q).is_some_and(|a| along(a.pos) > 1200.))
+            {
+                aim(-spacing * 0.25, 875.)
+            } else if !states
+                .iter()
+                .any(|q| q.health < states[0].health && (0. ..375.).contains(&along(q.pos)))
+            {
+                aim(-50., 275.)
+            } else {
+                // A straight reversal triggers braking. Turn across the lane
+                // first, then align the dive and release B before the slide.
+                let speed = dot(s.vel, forward);
+                if speed < 8. && s.forward_vel > 20. {
+                    let dir = add(scale(side, 1.1f32.sin()), scale(forward, 1.1f32.cos()));
+                    let (x, y) = crate::moves::stick_dir(s, dir[0].atan2(dir[2]));
+                    return buttons.apply(GamePad::new(0, x, y));
+                }
+                if (s.action == solver::WALKING && speed > 30. && along(s.pos) > 487.)
+                    || s.action == solver::DIVE_SLIDE
+                {
+                    b = B_BUTTON;
+                }
+                aim(160., along(self.target) - 10.)
+            };
+            let (x, y) = crate::moves::camera_stick(s, target);
+            buttons.apply(GamePad::new(b, x, y))
+        })
+    }
+    /// A Scuttlebug rehomes after each knockback. Stop inside its 1000-unit
+    /// chase disk, then advance from the new home. Once the exit is in
+    /// range, retreat across the chase boundary and roll into its next hop.
+    fn scuttlebug_lure(self, buttons: ButtonConstraints, home: Point) -> PadPolicy {
+        let lead = 940f32;
+        let depth = 1940.;
+        let offset = 330.;
+        PadPolicy::new(move |states, _| {
+            let s = states.last().unwrap();
+            let Some(o) = self.live(s) else {
+                // Brake across the step until the bounce clears the lip.
+                let (x, y) = if s.pos[1] >= self.target[1] {
+                    crate::moves::camera_stick(s, self.target)
+                } else {
+                    crate::moves::stick_dir(s, s.yaw as f32 * RAD + 2.25)
+                };
+                return buttons.apply(GamePad::new(0, x, y));
+            };
+            let dir0 = sub(self.target, home);
+            let forward = scale(dir0, 1. / dir0[0].hypot(dir0[2]));
+            let side = [forward[2], 0., -forward[0]];
+            let point = |dx, dz| add(self.target, add(scale(forward, dz), scale(side, dx)));
+            let dist = |q: &St| obrrt_core::target::dot(sub(self.target, q.pos), forward);
+            if obrrt_core::target::dot(sub(self.target, o.home), forward) < 700. {
+                let back = states
+                    .iter()
+                    .rev()
+                    .take_while(|q| self.live(q).is_some_and(|a| a.home == o.home))
+                    .any(|q| dist(q) > depth);
+                let aim = if !back {
+                    point(-650., -depth - 200.)
+                } else {
+                    point(offset, -140.)
+                };
+                let (x, y) = crate::moves::camera_stick(s, aim);
+                let dive = back
+                    && s.action == solver::WALKING
+                    && s.forward_vel >= 27.
+                    && s.hdist(aim) < 1340.;
+                let roll = s.action == solver::DIVE_SLIDE;
+                return buttons.apply(GamePad::new(if dive || roll { B_BUTTON } else { 0 }, x, y));
+            }
+            let d = sub(self.target, o.home);
+            let dir = scale(d, 1. / d[0].hypot(d[2]).max(1.));
+            let aim = add(o.home, scale(dir, lead.min(d[0].hypot(d[2]) - 180.)));
+            let (x, y) = if s.hdist(aim) < (s.forward_vel.max(0.).powi(2) / 8. + 35.) {
+                (0, 0)
+            } else {
+                crate::moves::camera_stick(s, aim)
+            };
+            buttons.apply(GamePad::new(0, x, y))
+        })
+    }
+    /// A triplet's slots depend on allocation order. Resolve by spawn ring,
+    /// then wait for the children to span the gap in projection order.
+    fn triplet(self, buttons: ButtonConstraints, origin: Point, start: Point) -> PadPolicy {
+        use obrrt_core::target::dot;
+        let [dx, _, dz] = sub(self.target, start);
+        let forward = if dx.abs() > dz.abs() {
+            [dx.signum(), 0., 0.]
+        } else {
+            [0., 0., dz.signum()]
+        };
+        let side = [forward[2], 0., -forward[0]];
+        let along = move |p| dot(sub(p, origin), forward);
+        let across = move |p| dot(sub(p, origin), side);
+        let point = move |x, z| add(origin, add(scale(side, x), scale(forward, z)));
+        let yaw = forward[0].atan2(forward[2]);
+        PadPolicy::new(move |states, _| {
+            let s = states.last().unwrap();
+            let z = along(s.pos);
+            let mut children: Vec<_> = s
+                .objects()
+                .iter()
+                .filter(|o| Self::child(o, origin))
+                .collect();
+            children.sort_by(|a, b| along(a.home).total_cmp(&along(b.home)));
+            let gate = matches!(children.as_slice(),[near,mid,far] if across(near.pos)>350.
+                && (-681. .. -600.).contains(&along(near.pos)) && along(mid.pos)<200. && along(far.pos)>730.);
+            let run = gate
+                || z > -2000.
+                || states
+                    .iter()
+                    .rev()
+                    .take(130)
+                    .any(|q| dot(q.vel, side) > 4. && along(q.pos) > -2500.);
+            let (x, y) = if !run {
+                let wait = point(256., -2271.);
+                if s.hdist(wait) < s.forward_vel.max(0.).powi(2) / 8. + 35. {
+                    (0, 0)
+                } else {
+                    crate::moves::camera_stick(s, wait)
+                }
+            } else if z < -2026. {
+                // Accelerate sideways and round the turn without braking.
+                let aim = if across(s.pos) < 526. && z < -2150. {
+                    point(856., -2551.)
+                } else if dot(s.vel, forward) < 5. && z < -2150. {
+                    add(s.pos, add(scale(side, 300.), scale(forward, 150.)))
+                } else {
+                    point(436., -501.)
+                };
+                crate::moves::camera_stick(s, aim)
+            } else {
+                // Preserve speed to the first bounce. Brake laterally for
+                // the shorter second arc, then straighten over the last actor.
+                let gap = |i: usize| children.get(i).map_or(0., |a| along(a.pos) - z);
+                let angle = if z > 500. {
+                    if gap(children.len().saturating_sub(1)) < -20. {
+                        0.
+                    } else {
+                        -0.68
+                    }
+                } else if z > 100. {
+                    -1.22
+                } else if gap(1) < 250. {
+                    -0.8
+                } else if gap(0) < 150. {
+                    0.
+                } else {
+                    0.14
+                };
+                crate::moves::stick_dir(s, yaw + angle)
+            };
+            let attack = run
+                && (s.action == solver::WALKING && z > -2080. && s.forward_vel > 29.
+                    || s.action == solver::DIVE_SLIDE);
+            buttons.apply(GamePad::new(if attack { B_BUTTON } else { 0 }, x, y))
+        })
+    }
+    fn child(o: &Obj, origin: Point) -> bool {
+        o.bhv_name() == "bhvGoomba" && (dist(o.home, origin) - 500.).abs() < 3.
+    }
+    /// Approach in the outward quadrant to grow the Snufit, retreat
+    /// outside its pursuit radius, then dive back as it returns home.
+    fn snufit_launch(self, buttons: ButtonConstraints, home: Point, start: Point) -> PadPolicy {
+        use obrrt_core::target::dot;
+        let [dx, _, dz] = sub(self.target, start);
+        let forward = if dx.abs() > dz.abs() {
+            [dx.signum(), 0., 0.]
+        } else {
+            [0., 0., dz.signum()]
+        };
+        let side = [forward[2], 0., -forward[0]];
+        let z = move |p| dot(sub(p, home), forward);
+        let x = move |p| dot(sub(p, home), side);
+        let p = move |x, z| add(home, add(scale(side, x), scale(forward, z)));
+        let offset = 935.;
+
+        PadPolicy::new(move |states, pads| {
+            let s = states.last().unwrap();
+            if let Some(j) = states
+                .iter()
+                .position(|q| q.action == solver::ROLLOUT && q.vel[1] == 10.)
+            {
+                use crate::extra::tech::pause_dir::Pause;
+                let start = &states[j];
+                // Three live ticks to descent. Object Y uses the pre-step
+                // timer. START commits one of those ticks, leaving n-1 frozen.
+                let phase = start.global_timer.wrapping_add(2).wrapping_mul(4000) & 65535;
+                let ticks = (65536 - phase + 2000) / 4000;
+                // Skip to the next apex if the menu cannot close in time.
+                let frozen = if ticks < 3 {
+                    (131072 - phase + 2000) / 4000
+                } else {
+                    ticks
+                };
+                let gt_mod = if frozen == 15 { 15 } else { 16 };
+                let d = Pause::GtPhase {
+                    gt_mod,
+                    target_rem: start.global_timer.wrapping_add(frozen + 1) % gt_mod,
+                };
+                if d.base_criteria(start)
+                    && d.eta(s, start, &mut Mem::default()) != Eta::Done
+                    && states[j..].iter().skip(1).all(|q| q.play_mode == 2)
+                    && let Some(overlay) = d.pad_overlay_with_buttons(buttons)
+                {
+                    return overlay.pad(&states[j..], &pads[j..], GamePad::default());
+                }
+            }
+            let Some(i) = states
+                .iter()
+                .position(|q| self.live(q).is_some_and(|a| x(a.pos) > 0. && z(a.pos) > 0.))
+            else {
+                return buttons.apply(GamePad::default());
+            };
+            let past = &states[i..];
+            let turn = past.iter().position(|q| z(q.pos) > -550.);
+            let mut b = 0;
+            let aim = if let Some(t) = turn {
+                if !past[t..].iter().any(|q| x(q.pos) < -480.) {
+                    p(-750., -700.)
+                } else if z(s.pos) > -offset && !past[t..].iter().any(|q| z(q.pos) < -offset) {
+                    p(-480., -1320.)
+                } else if dot(s.vel, forward) < 5. && z(s.pos) < -900. {
+                    if dot(s.vel, forward) < -20. {
+                        p(20., -1200.)
+                    } else {
+                        p(20., -900.)
+                    }
+                } else {
+                    if s.action == solver::WALKING
+                        && s.forward_vel > 29.
+                        && dot(s.vel, forward) > 28.
+                        && z(s.pos) > -offset
+                        || s.action == solver::DIVE_SLIDE
+                    {
+                        b = B_BUTTON;
+                    }
+                    if s.pos[1] > home[1] + 50. {
+                        self.target
+                    } else {
+                        p(-40., 100.)
+                    }
+                }
+            } else {
+                p(-10., -250.)
+            };
+            let (x, y) = crate::moves::camera_stick(s, aim);
+            buttons.apply(GamePad::new(b, x, y))
+        })
+    }
     fn carry(self, buttons: ButtonConstraints) -> PadPolicy {
         PadPolicy::new(move |states, _| {
             let s = states.last().unwrap();
@@ -533,8 +826,18 @@ impl Objective for Contact {
                 }
                 m.f[0] = s.vel[1] as f64;
                 if m.flags != 2 {
-                    m.flags =
-                        u32::from(airborne && actor.is_some_and(|o| dist(o.pos, s.pos) < 500.));
+                    m.flags = u32::from(
+                        airborne
+                            && actor.is_some_and(|o| {
+                                if o.bhv_name() == "bhvGoombaTripletSpawner" {
+                                    s.objects()
+                                        .iter()
+                                        .any(|a| Self::child(a, o.pos) && dist(a.pos, s.pos) < 250.)
+                                } else {
+                                    dist(o.pos, s.pos) < 500.
+                                }
+                            }),
+                    );
                 }
                 m.flags == 2 && landed && dist(s.pos, self.target) < 140.
             }
@@ -581,13 +884,27 @@ impl Objective for Contact {
             Exit => edge::transfer(self.target, buttons),
             Launch => {
                 let mut plans = Vec::new();
-                if self.live(start).is_some_and(|o| {
-                    o.bhv_name() == "bhvGoomba"
-                        && start.hdist(self.target) > 1800.
-                        && start.hdist(o.home) < 1000.
-                        && self.target[1] > start.pos[1] + 150.
-                }) {
-                    plans.push((2250, self.escort(buttons)));
+                if let Some(o) = self.live(start)
+                    && o.bhv_name() == "bhvGoombaTripletSpawner"
+                {
+                    plans.push((2340, self.triplet(buttons, o.pos, start.pos)));
+                }
+                if let Some(o) = self.live(start)
+                    && o.bhv_name() == "bhvGoomba"
+                    && start.hdist(self.target) > 1800.
+                    && self.target[1] > start.pos[1] + 150.
+                {
+                    if start.hdist(o.home) < 1200.
+                        && let Some(mate) = start.objects().iter().find(|a| {
+                            a.bhv_name() == "bhvGoomba"
+                                && a.home[1] == o.home[1]
+                                && (200. ..1000.).contains(&dist(a.home, o.home))
+                        })
+                    {
+                        plans.push((250, self.paired_escort(buttons, o.home, mate.home)));
+                    } else if start.hdist(o.home) < 1000. {
+                        plans.push((2250, self.escort(buttons)));
+                    }
                 }
                 if self.live(start).is_some_and(|o| {
                     o.bhv_name() == "bhvGoomba"
@@ -600,6 +917,18 @@ impl Objective for Contact {
                     && self.target[0] - start.pos[0] > 1500.
                 {
                     plans.push((360, self.boo_turn(buttons)));
+                }
+                if let Some(o) = self.live(start)
+                    && o.bhv_name() == "bhvScuttlebug"
+                    && start.hdist(self.target) > 2000.
+                {
+                    plans.push((750, self.scuttlebug_lure(buttons, o.home)));
+                }
+                if let Some(o) = self.live(start)
+                    && o.bhv_name() == "bhvSnufit"
+                    && start.hdist(self.target) > 1300.
+                {
+                    plans.push((260, self.snufit_launch(buttons, o.home, start.pos)));
                 }
                 plans.push((100, self.launch(buttons, false)));
                 plans.push((100, self.launch(buttons, true)));

@@ -557,12 +557,13 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvGoomba", "slot": 124, "mode": "Launch", "pos": [7300, 5442, -3989]}, "weight": 8},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6360, 5430, -4085], "max": [6552, 5562, -3893]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [6360, 5430, -4085], "max": [6552, 5562, -3893]}, "weight": 2}
               ]
             }
           },
-          {"kind": "Lens", "name": "Ascent14", "params": {"min": [6432, 5442, -4013], "max": [6480, 5443, -3965], "actions": [], "y_tiers": [5442], "grid_log2": 0, "yaw_sectors": 0, "speed_step": 0, "bound_directives": [{"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6230, 5203, -4720], "max": [6370, 5243, -4580]}, "weight": 2}]}},
+          {"kind": "Lens", "name": "Ascent14", "params": {"min": [6432, 5442, -4013], "max": [7450, 5443, -3940], "actions": [], "y_tiers": [5442], "grid_log2": 0, "yaw_sectors": 0, "speed_step": 0, "bound_directives": [{"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvScuttlebug", "slot": 133, "mode": "Launch", "pos": [7100, 5706, 50]}, "weight": 8}, {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6230, 5203, -4720], "max": [6370, 5243, -4580]}, "weight": 2}]}},
           {
             "kind": "Lens",
             "name": "Traverse14",
@@ -582,7 +583,7 @@
               ]
             }
           },
-          {"kind": "Lens", "name": "Ascent15", "params": {"min": [7065, 5706, -20], "max": [7113, 5707, 28], "actions": [], "y_tiers": [5706], "grid_log2": 0, "yaw_sectors": 0, "speed_step": 0, "bound_directives": [{"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6830, 5432, -570], "max": [6970, 5472, -430]}, "weight": 2}]}},
+          {"kind": "Lens", "name": "Ascent15", "params": {"min": [7065, 5706, -20], "max": [7550, 5707, 95], "actions": [], "y_tiers": [5706], "grid_log2": 0, "yaw_sectors": 0, "speed_step": 0, "bound_directives": [{"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6830, 5432, -570], "max": [6970, 5472, -430]}, "weight": 2}]}},
           {
             "kind": "Lens",
             "name": "Traverse15",
@@ -602,7 +603,9 @@
               ]
             }
           },
-          {"kind": "Lens", "name": "Ascent16", "params": {"min": [6895, 6079, 5985], "max": [6943, 6080, 6033], "actions": [], "y_tiers": [6079], "grid_log2": 0, "yaw_sectors": 0, "speed_step": 0, "bound_directives": [{"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [5672, 6347, 6392], "max": [5864, 6479, 6584]}, "weight": 2}]}},
+          {"kind": "Lens", "name": "TripletSetup", "params": {"min": [7040, 5706, 40], "max": [7220, 5707, 170], "actions": ["walking"], "grid_log2": 0, "yaw_sectors": 0, "speed_step": 0, "y_tiers": [5706], "bound_directives": [{"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvGoombaTripletSpawner", "slot": 122, "mode": "Launch", "pos": [7100, 5706, 4410]}, "weight": 8}]}},
+          {"kind": "Lens", "name": "SnufitRunway", "params": {"min": [6044, 5706, 4400], "max": [7644, 5707, 5200], "y_tiers": [5706], "actions": [], "grid_log2": 0, "yaw_sectors": 0, "speed_step": 0, "bound_directives": [{"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvSnufit", "slot": 132, "mode": "Launch", "pos": [6920, 6079, 6050]}, "weight": 8}]}},
+          {"kind": "Lens", "name": "Ascent16", "params": {"min": [6850, 6079, 5985], "max": [6943, 6080, 6033], "actions": [], "y_tiers": [6079], "grid_log2": 0, "yaw_sectors": 0, "speed_step": 0, "bound_directives": [{"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [5672, 6347, 6392], "max": [5864, 6479, 6584]}, "weight": 2}]}},
           {
             "kind": "Lens",
             "name": "Traverse16",
