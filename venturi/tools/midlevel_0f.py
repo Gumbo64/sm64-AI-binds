@@ -805,7 +805,7 @@ def cmd_mine(args: argparse.Namespace) -> int:
         "base_cf": exp_cf,
         "base_rng": base_end_rng,
         "base_rng_hex": f"0x{base_end_rng:04x}",
-        "base_pos": [round(x, 3) for x in base_end_pos],
+        "base_pos": list(base_end_pos),  # solve compares these coordinates even at zero tolerance
         "stats": {
             "frames_scanned": len(all_frames),
             "candidates_tested": tested,
