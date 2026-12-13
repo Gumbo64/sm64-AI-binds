@@ -601,6 +601,23 @@ def dedupe_transfer_rows(rows: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]
     return sorted(best.values(), key=lambda r: (int(r["frame"]), int(r["delta_rng"])))
 
 
+def absorb_rank(hit, coin_first, tolerance):
+    """Use the same order before worker truncation and after merging."""
+    rank = (not hit["same_stars"], not hit["same_zone"])
+    if coin_first:
+        rank += (hit["end_dist"] > tolerance, -hit["coins"])
+    return rank + (-hit["furthest_ok"], hit["end_dist"], -hit["coins"])
+
+
+def absorb_success(best, base_dist, tolerance, coin_first):
+    if best is None:
+        return False
+    tracking = best["same_stars"] and best["end_dist"] <= tolerance
+    if coin_first:
+        return tracking and best["same_zone"] and best["coin_diff"] >= 0
+    return best["end_dist"] < base_dist or tracking
+
+
 def _absorb_worker(args):
     (
         rom,
@@ -615,6 +632,7 @@ def _absorb_worker(args):
         modes,
         extra_deltas,
         track_tol,
+        coin_first,
     ) = args
 
     import jp_core as jc
@@ -691,15 +709,7 @@ def _absorb_worker(args):
                     "cf": cf_now,
                 }
             )
-    best_hits.sort(
-        key=lambda h: (
-            0 if h["same_stars"] else 1,
-            0 if h["same_zone"] else 1,
-            -h["furthest_ok"],
-            h["end_dist"],
-            -h["coins"],
-        )
-    )
+    best_hits.sort(key=lambda h: absorb_rank(h, coin_first, track_tol))
     return best_hits[:32], tested
 
 
@@ -1306,6 +1316,7 @@ def cmd_absorb(args: argparse.Namespace) -> int:
                     modes,
                     extra_deltas,
                     float(args.track_tol),
+                    args.coin_first,
                 )
                 for c in chunks
             ],
@@ -1316,19 +1327,11 @@ def cmd_absorb(args: argparse.Namespace) -> int:
     for h_list, t_cnt in results:
         hits.extend(h_list)
         tested += t_cnt
-    hits.sort(
-        key=lambda h: (
-            0 if h["same_stars"] else 1,
-            0 if h["same_zone"] else 1,
-            -h["furthest_ok"],
-            h["end_dist"],
-            -h["coins"],
-        )
-    )
+    hits.sort(key=lambda h: absorb_rank(h, args.coin_first, args.track_tol))
 
     best = hits[0] if hits else None
     saved_path = None
-    improved = best is not None and (best["end_dist"] < base_dist or (best["same_stars"] and best["end_dist"] <= float(args.track_tol)))
+    improved = absorb_success(best, base_dist, args.track_tol, args.coin_first)
     if best is not None and args.out and (improved or args.write_best):
         pads_all_raw = [(int(p.button), int(p.stick_x), int(p.stick_y)) for p in pads]
         mod_pads = apply_options_to_pads(pads_all_raw, [best])
@@ -1440,6 +1443,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--step", type=int, default=1, help="Frame stride across lookback window (default: 1)")
     sp.add_argument("--modes", default=",".join(DEFAULT_MODES), help="Comma-separated modes: stick1,wiggle2,cam,btn,walkdust or 'all' (= stick1..btn; walkdust is opt-in)")
     sp.add_argument("--wide", action="store_true", help="Also try +-16 1f stick nudges")
+    sp.add_argument("--coin-first", action="store_true",
+                    help="Prefer more coins within tracking tolerance and require the reference coin count for success")
     sp.add_argument("--track-tol", type=float, default=25.0, help="Position tolerance (units) for tracking --ref")
     sp.add_argument("--allow-cf-flip", action="store_true", help="Allow cf bit-2 flips")
     sp.add_argument("--write-best", action="store_true", help="Write best candidate even if it did not beat baseline")
