@@ -538,6 +538,26 @@ fn diagnostic_bully_support() -> anyhow::Result<()> {
     }
     if let Some(mut live) = load("v12_bully_escort_west_jp.m64")? {
         replay(&mut live, 3867, 3867)?;
+        // The closest upper corner is still 983 units north of the shelf.
+        // Test pure west and a diagonal toward its northeast corner.
+        for yaw in [-16384, -6916] {
+            let start = [768.9, -2149., -1289.];
+            let flight = knock(&mut live, 3867, start, yaw, 22)?;
+            for (i, s) in flight.iter().take(20).enumerate() {
+                let b = bully(s).unwrap();
+                let n = (i + 1) as f32;
+                let distance = (b.pos[0] - start[0]).hypot(b.pos[2] - start[2]);
+                assert!((distance - n * 3392. / SMALL_BULLY_RADIUS).abs() < 0.01);
+                let fall = if i < 18 { 2. * n * (n + 1.) } else { 684. + 75. * (n - 18.) };
+                assert_eq!(b.pos[1], start[1] - fall);
+            }
+            let crossing = bully(&flight[16]).unwrap();
+            assert_eq!(crossing.pos[0] < 0., yaw == -16384);
+            let landed = bully(&flight[21]).unwrap();
+            assert_eq!((landed.action, landed.pos[1]), (100, -3071.));
+            assert!(landed.pos[2] < -306.);
+            eprintln!("rim yaw {yaw} tick 17 {:?}, tick 22 {:?}", crossing.pos, landed.pos);
+        }
         for start in [[2860., -2764., 61.], [1200., -2457., -920.]] {
             let trace = knock(&mut live, 3867, start, -32768, 18)?;
             let peak = bully(&trace[8]).unwrap();
@@ -547,6 +567,10 @@ fn diagnostic_bully_support() -> anyhow::Result<()> {
     }
     if let Some(mut live) = load("v13_bully_escort_shelf_jp.m64")? {
         replay(&mut live, 4280, 4280)?;
+        let crest = knock(&mut live, 4280, [513., -3009., 287.], -16384, 18)?;
+        let death = crest.iter().find_map(|s| bully(s).filter(|b| b.action == 100).map(|b| (s.frame, b.pos)));
+        eprintln!("west crest {death:?}");
+        assert!(death.is_some());
         let trace = knock(&mut live, 4280, [251., -3057., 287.], -16384, 3)?;
         let b = bully(&trace[2]).unwrap();
         assert_eq!((b.action, b.pos[1]), (100, -3071.));
@@ -556,6 +580,9 @@ fn diagnostic_bully_support() -> anyhow::Result<()> {
         replay(&mut live, 3656, 3656)?;
         let trace = knock(&mut live, 3656, [-270., -2866., 80.], -16384, 45)?;
         let track = |s: &St| s.objects().iter().find(|o| o.bhv_name() == "bhvPlatformOnTrack").unwrap().pos;
+        let east = track(&trace[0]);
+        assert!(east[0] <= -608. && east[0] + 307. <= -301.);
+        eprintln!("track f3657 {east:?}");
         let before = &trace[23];
         let after = &trace[33];
         let a = bully(before).unwrap();
@@ -672,6 +699,89 @@ fn diagnostic_pu_lift() -> anyhow::Result<()> {
         live.game.step_game(GamePad::default())?;
         assert_eq!(word(&live.game, p + 0x10c), 0);
         assert_eq!(word(&live.game, mo + 0x214), 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn live_dry_ramp() -> anyhow::Result<()> {
+    let Some(mut live) = load("v13_bully_escort_shelf_jp.m64")? else {
+        return Ok(());
+    };
+    const PREFIX: u32 = 3815;
+    let mut traj = replay(&mut live, PREFIX, PREFIX)?;
+    live.pads.truncate(PREFIX as usize);
+    let id = bully(&traj[0]).unwrap().id;
+    // Check the static route against the loaded JP partition, including both
+    // gaps in the deck and the difference in Z between the rim and shelf.
+    live.game.with_memory(|ram| {
+        use obrrt_core::geo::floor_at;
+        for (x, z, y) in [
+            (2860., 150., -2764.), (2860., -500., -2457.), (2450., -750., -2457.),
+            (2450., -500., -3071.), (1600., -500., -2457.), (1600., -750., -3071.),
+            (768., -1289., -2149.), (0., -1289., -3071.), (0., -306., -2866.),
+        ] {
+            let floor = floor_at(ram, x, -2100., z).unwrap();
+            assert!((floor.y - y).abs() < 0.001, "({x}, {z}) floor {}", floor.y);
+        }
+        for (x, z) in [(2860., -125.), (1200., -1100.)] {
+            let floor = floor_at(ram, x, -2100., z).unwrap();
+            assert!((0.766..0.769).contains(&floor.normal[1]));
+        }
+    });
+    let mut west = (PREFIX, f32::INFINITY);
+    let trace = std::env::var_os("BITFS_0XA_TRACE").is_some();
+    for (target, end) in [(2990, 4008), (768, 4475)] {
+        let start = traj.len() - 1;
+        let obj = obrrt_objectives::inverse::bind(&traj[start], &[], &throw_binding(target)?, None).unwrap();
+        let (budget, policy) =
+            obj.gen0_policies_with_buttons(&traj[start], ButtonConstraints::new(A_BUTTON, 0)?).remove(0);
+        let mut mem = Mem::default();
+        for _ in 0..budget {
+            let pad = policy.pad(&traj[start..], &live.pads[traj[start].frame as usize..]);
+            live.game.step_game(pad)?;
+            live.pads.push(pad);
+            let s = read_state(&live.game, live.pads.len() as u32, true);
+            let b = bully(&s).unwrap();
+            let [x, y, z] = b.pos;
+            assert_eq!((s.zone(), b.slot, b.id), ((19, 1), 27, id));
+            assert!((0..=3).contains(&b.action) && s.health > 0xff);
+            if x < west.1 {
+                west = (s.frame, x);
+            }
+            if trace {
+                eprintln!(
+                    "f{} {:?} {} {} Mario {:?} {:x} hp {:x} coins {}",
+                    s.frame, b.pos, b.action, b.timer, s.pos, s.action, s.health, s.coins
+                );
+            }
+            if matches!(s.frame, 3977 | 4008 | 4399 | 4457 | 4475) {
+                let floor = live.game.with_memory(|ram| obrrt_core::geo::floor_at(ram, x, y, z)).unwrap();
+                let deck = if s.frame <= 4008 { -2457. } else { -2149. };
+                assert_eq!(y, deck);
+                assert!((floor.y - y).abs() < 0.001);
+                assert!(z <= if deck == -2457. { -306. } else { -1289. });
+            }
+            let eta = obj.eta(&s, &traj[start], &mut mem);
+            assert_ne!(eta, Eta::Lost);
+            traj.push(s);
+            if eta == Eta::Done {
+                break;
+            }
+        }
+        let s = traj.last().unwrap();
+        let b = bully(s).unwrap();
+        assert_eq!((s.frame, b.action, b.timer), (end, bullyfst::BULLY_ACT_CHASE, 0));
+    }
+    let last = traj.last().unwrap();
+    assert_eq!((last.health, last.coins, last.stars), (0x780, 4, 0));
+    assert_eq!(west.0, 4457);
+    assert!((768. ..769.).contains(&west.1));
+    assert_eq!(a_presses(&live.pads), 0);
+    if let Some(dir) = std::env::var_os("BITFS_0XA_EXPORT") {
+        let path = PathBuf::from(dir).join("v14_bully_dry_ramp_jp.m64");
+        venturi::archive::write_m64_pads(path.to_str().unwrap(), &live.pads)?;
+        assert_eq!(venturi::util::load_m64(path.to_str().unwrap())?, live.pads);
     }
     Ok(())
 }
