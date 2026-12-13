@@ -154,6 +154,57 @@ fn opening_from_power_on() -> anyhow::Result<()> {
         let end = read_state(&game, f, false);
         assert!(paused && kick && rebound && bounce);
         assert_eq!((end.pos[1], end.floor_y), (2809., 2809.));
+
+        // Check the lead-in to Trial 8 separately. Contact alone is not
+        // completion of the EnemyLure launch objective.
+        let st = read_state(&game, f, true);
+        let key = tree.key(&st);
+        use obrrt_core::target::{ContactMode, TargetVolume};
+        let b = tree
+            .active_bindings(&st, tree.group(&st) as usize, None, &key)
+            .find(|b| {
+                matches!(b.kind, BoundKind::EnemyLure)
+                    && matches!(&b.target, TargetVolume::Contact {
+                        behavior, mode: ContactMode::Launch, ..
+                    } if behavior == "bhvGoomba")
+            })
+            .unwrap();
+        let obj = game
+            .with_memory(|m| obrrt_objectives::inverse::bind(&st, m, b, None))
+            .unwrap();
+        assert!(obj.base_criteria(&st));
+        let plans =
+            materialize_gen0_policies_with_buttons(obj.as_ref(), &st, &game, &mut probe, mask)?;
+        assert!(plans.iter().flatten().all(|p| p.button & A_BUTTON == 0));
+        let mut health = st.health;
+        let mut recovered = false;
+        let mut contacts = 0;
+        let mut hit = false;
+        for &pad in &plans[0] {
+            game.step_game(pad)?;
+            f += 1;
+            let s = read_state(&game, f, true);
+            assert_eq!(s.zone(), st.zone());
+            let taking_hit = s.action == 0x0002_0464;
+            if taking_hit && !hit {
+                contacts += 1;
+                eprintln!("Goomba contact {contacts} f{f}");
+            }
+            hit = taking_hit;
+            recovered |= contacts > 0 && s.health > health;
+            health = s.health;
+        }
+        let end = read_state(&game, f, true);
+        let TargetVolume::Contact { slot, .. } = &b.target else {
+            unreachable!()
+        };
+        let actor = end.objects().iter().find(|o| o.slot == *slot).unwrap();
+        eprintln!(
+            "Goomba setup f{f} Mario {:.1?} Goomba {:.1?}",
+            end.pos, actor.pos
+        );
+        assert!(contacts >= 3 && recovered && end.health > 0x100);
+        assert!(obrrt_core::dist(actor.home, actor.pos) > 1000.);
     }
     Ok(())
 }

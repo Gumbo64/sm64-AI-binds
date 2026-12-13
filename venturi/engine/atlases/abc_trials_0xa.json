@@ -1637,6 +1637,7 @@
               "phase_bins": 16,
               "actions": [],
               "bound_directives": [
+                {"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvGoomba", "slot": 141, "mode": "Launch", "pos": [-353, 3038, -6399]}, "weight": 6},
                 {"kind": "Inverse::EnemyLure", "target": {"kind": "EnemyPose", "behavior": "bhvGoomba", "pos": [-1500, 2809, -6190], "yaw": 16384, "frames": 60}, "weight": 2, "actor_slot": 141},
                 {"kind": "Inverse::RngSteer", "target": {"kind": "RuntimeRng"}, "weight": 2}
               ]
