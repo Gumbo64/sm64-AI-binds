@@ -30,7 +30,14 @@ mod ddd_pole;
 mod heart;
 mod oneup;
 pub mod shell_kin;
+pub mod shell_route;
 mod triggers;
+
+/// The scene `Coins::ShellMeadowSweep` hands its route planner in state `s`
+/// (`prev`, `older`: the states one and two frames earlier, for the objects' steps).
+pub fn shell_scene(s: &St, prev: Option<&St>, older: Option<&St>) -> shell_route::Scene {
+    coins::ShellMeadowSweep::scene(s, prev, older)
+}
 
 /// Objectives `o` offers, seen from base state `b` (called for every
 /// object within range of `b`; `b` is never a dialog or menu state).
