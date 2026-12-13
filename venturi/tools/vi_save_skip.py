@@ -17,7 +17,7 @@ This tool finds every save in a movie (WASM `gSaveFileModified 1 -> 0`), classif
   menu_save_quit      structural  Save & Quit warp (7310M uses it twice) - never touched
   forced              structural  cap-switch cutscene save etc. - never touched
 
-and rewrites ONLY the stick on 1..3 already-existing menu/dialog frames (buttons untouched, frame
+and rewrites ONLY the stick on already-existing menu/dialog frames (buttons untouched, frame
 count unchanged) so the cursor lands on the no-save option.  Mario is time-stopped in
 `ACT_EXIT_LAND_SAVE_DIALOG` / the star dance on those frames, so the stick is otherwise dead.
 
@@ -131,6 +131,9 @@ def replay(rom: str, pads: Sequence[Tuple[int, int, int]], *, want_fp: bool = Tr
     menu_close: Optional[Tuple[int, int]] = None   # (frame, option) of the last course-complete menu close
     ever_modified = False
     max_stars = 0
+    prev_mode = -1
+    held_close = None
+    menu_options = {}
     for f, (b, sx, sy) in enumerate(pads):
         g.step_game(GamePad(b, sx, sy))
         if f % 4096 == 0:
@@ -142,6 +145,16 @@ def replay(rom: str, pads: Sequence[Tuple[int, int, int]], *, want_fp: bool = Tr
         sfm = jc.read_i8(base, a_sfm)
         mmm = jc.read_i8(base, a_mmm)
         soi = jc.read_i16(base, a_soi)
+        mode = jc.read_i16(base, A["gMenuMode"])
+        hold = jc.read_i8(base, S["gMenuHoldKeyIndex"])
+        # The dialog itself can clear the latch on its sole selectable frame.
+        # Retain its incoming state through the later save callback.
+        if hold != 2 and jc.read_i16(base, a_dlg) not in SAVE_DIALOGS:
+            held_close = None
+        if prev_mode == 2 and mode == -1:  # course-complete screen closed
+            menu_options[f] = soi
+            held_close = f if soi == MENU_OPT_CONTINUE_DONT_SAVE and hold == 2 else None
+        prev_mode = mode
         if soi != psoi and soi != 0:
             menu_close = (f, soi)
         if sfm:
@@ -160,13 +173,15 @@ def replay(rom: str, pads: Sequence[Tuple[int, int, int]], *, want_fp: bool = Tr
                            "line": jc.read_i8(base, a_line), "file": saved_file, "menu_data": saved_menu,
                            "level": st.level, "stars": st.stars, "action": hex(st.action),
                            "est_lag_vis": EST_LAG_FILE_AND_MENU if (saved_file and saved_menu) else EST_LAG_FILE})
+            if kind == "dialog_yes" and held_close is not None and held_close >= 3 and f - held_close > 5:
+                events[-1]["held_close"] = held_close
         psfm, pmmm, psoi = sfm, mmm, soi
         s = st.stars
         if s > max_stars:
             max_stars = s
     end = {"rng": st.rng, "gt": st.gt, "stars": st.stars, "max_stars": max_stars, "level": st.level,
            "cf": st.camera_selection_flags, "pos": [round(x, 3) for x in st.pos]}
-    return {"fp": fps, "events": events, "end": end, "ever_modified": ever_modified, "n": len(pads)}
+    return {"fp": fps, "menu_options": menu_options, "events": events, "end": end, "ever_modified": ever_modified, "n": len(pads)}
 
 
 def _check_symbols(res: Dict[str, Any]) -> None:
@@ -206,6 +221,25 @@ def first_divergence(fp_a: List[bytes], fp_b: List[bytes], windows: List[Tuple[i
     return None
 
 
+def _same_except_stick(a: bytes, b: bytes) -> bool:
+    """Ignore only MarioState.input, intendedMag and intendedYaw on a Right tap."""
+    return a[:2] == b[:2] and a[4:32] == b[4:32] and a[38:] == b[38:]
+
+
+def _edit_windows(pads, event, choice):
+    """A held Down and a held Right share index 2 across menus. Release Down
+    on the earlier confirmation, then tap Right on the last selectable frame.
+    Keep the two windows separate so replay checks all intervening gameplay.
+    """
+    if "held_close" in event:
+        if choice == 0:
+            release = [(-3, None, -STICK_FULL), (-2, None, 0), (-1, None, -STICK_FULL), (0, None, 0)]
+            return [overlay(pads, event["held_close"], release),
+                    overlay(pads, event["anchor"], [(-5, STICK_FULL, None)])]
+        choice -= 1
+    return [overlay(pads, event["anchor"], _stick_patterns(event["kind"])[choice])]
+
+
 def solve(rom: str, pads: List[Tuple[int, int, int]], *, only_frames: Optional[set] = None,
           max_rounds: int = 16, log=print) -> Dict[str, Any]:
     """Pick a stick pattern for every avoidable save so the whole movie stays gameplay bit-exact."""
@@ -214,7 +248,7 @@ def solve(rom: str, pads: List[Tuple[int, int, int]], *, only_frames: Optional[s
     targets = [e for e in base["events"] if e["kind"] in AVOIDABLE and (only_frames is None or e["frame"] in only_frames)]
     keep = {e["frame"] for e in base["events"]} - {e["frame"] for e in targets}
     choice = {e["frame"]: 0 for e in targets}          # pattern index per target; -1 = given up
-    npat = {e["frame"]: len(_stick_patterns(e["kind"])) for e in targets}
+    npat = {e["frame"]: len(_stick_patterns(e["kind"])) + int("held_close" in e) for e in targets}
     out_pads, windows, res = list(pads), [], base
     for rnd in range(max_rounds):
         out_pads, windows, win_of = list(pads), [], {}
@@ -222,8 +256,8 @@ def solve(rom: str, pads: List[Tuple[int, int, int]], *, only_frames: Optional[s
             ci = choice[e["frame"]]
             if ci < 0:
                 continue
-            w = overlay(out_pads, e["anchor"], _stick_patterns(e["kind"])[ci])
-            windows.append(w)
+            w = _edit_windows(out_pads, e, ci)
+            windows.extend(w)
             win_of[e["frame"]] = w
         res = replay(rom, out_pads)
         bad: set = set()
@@ -231,12 +265,22 @@ def solve(rom: str, pads: List[Tuple[int, int, int]], *, only_frames: Optional[s
         for e in targets:                                # 1. targeted save must be gone
             if choice[e["frame"]] >= 0 and e["frame"] in new_saves:
                 bad.add(e["frame"])
+            if choice[e["frame"]] == 0 and "held_close" in e:
+                # Require exact menu gameplay and immediate recovery after the tap,
+                # even inside the general solver's three-frame settling allowance.
+                (lo, hi), (tap, _) = win_of[e["frame"]]
+                before, after = base["fp"], res["fp"]
+                if (res["menu_options"].get(hi) != MENU_OPT_CONTINUE_DONT_SAVE
+                        or before[lo:hi + 4] != after[lo:hi + 4]
+                        or not _same_except_stick(before[tap], after[tap])
+                        or before[tap + 1:tap + 4] != after[tap + 1:tap + 4]):
+                    bad.add(e["frame"])
         extra = new_saves - keep - {e["frame"] for e in targets}
         div = first_divergence(base["fp"], res["fp"], windows)
         for f in sorted(extra) + ([div] if div is not None else []):   # 2. blame the latest edit before it
-            prior = [e["frame"] for e in targets if choice[e["frame"]] >= 0 and win_of[e["frame"]][0] <= f]
+            prior = [(lo, fr) for fr, edits in win_of.items() for lo, _ in edits if lo <= f]
             if prior:
-                bad.add(max(prior))
+                bad.add(max(prior)[1])
         if not bad and res["end"] == base["end"]:
             break
         if not bad:                                      # end-state differs without a located cause
@@ -246,7 +290,8 @@ def solve(rom: str, pads: List[Tuple[int, int, int]], *, only_frames: Optional[s
         log(f"  round {rnd}: {len(bad)} edit(s) rejected (div={div}, extra_saves={sorted(extra)[:4]}) -> retry")
     else:
         raise RuntimeError("no consistent edit set found within max_rounds")
-    applied = [dict(e, pattern=choice[e["frame"]], window=list(win_of[e["frame"]])) for e in targets if choice[e["frame"]] >= 0]
+    applied = [dict(e, pattern=choice[e["frame"]], window=list(win_of[e["frame"]][-1]),
+                    windows=win_of[e["frame"]]) for e in targets if choice[e["frame"]] >= 0]
     failed = [e for e in targets if choice[e["frame"]] < 0]
     return {"base": base, "result": res, "pads": out_pads, "applied": applied, "failed": failed,
             "kept": [e for e in base["events"] if e["frame"] in keep]}
@@ -335,7 +380,8 @@ def cmd_apply(args) -> int:
     sol = solve(args.rom, pads, only_frames=only)
     for e in sol["applied"]:
         e["visit"] = _visit_of(visits, e["frame"])
-        print(_fmt_event(e, e["visit"]) + f"  -> pattern {e['pattern']} @f{e['window'][0]}..{e['window'][1]}")
+        spans = ", ".join(f"f{lo}..{hi}" for lo, hi in e["windows"])
+        print(_fmt_event(e, e["visit"]) + f"  -> pattern {e['pattern']} @{spans}")
     for e in sol["failed"]:
         print(_fmt_event(e, _visit_of(visits, e["frame"])) + "  -> NO bit-exact pattern (left untouched)")
     for e in sol["kept"]:
@@ -393,6 +439,18 @@ def self_test() -> int:
     pads = [(0x1000, 3, 4)] * 30
     lo, hi = overlay(pads, 20, _stick_patterns("dialog_yes")[0])
     assert (lo, hi) == (18, 19) and pads[19] == (0x1000, 127, 4) and pads[18] == (0x1000, 0, 4)
+    # Down left held by option 3 suppresses the only Right edge in a fast two-page dialog.
+    pads = [(0x8000, 0, y) for y in ([0, -127, 0, -127] + [0] * 26)]
+    event = {"kind": "dialog_yes", "held_close": 3, "anchor": 25}
+    assert _edit_windows(pads, event, 0) == [(0, 3), (20, 20)]
+    assert [y for _, _, y in pads[:4]] == [-127, 0, -127, 0]
+    assert pads[20] == (0x8000, 127, 0)
+    assert _edit_windows(pads, event, 1) == [(23, 24)]
+    fp = bytes(208)
+    for offset in (2, 35, 37, 38, 64, 196):
+        changed = bytearray(fp)
+        changed[offset] = 1
+        assert _same_except_stick(fp, changed) == (offset in (2, 35, 37))
     # divergence finder ignores the edit window (+settle) only
     a = [b"x"] * 10
     b = list(a); b[4] = b"y"
