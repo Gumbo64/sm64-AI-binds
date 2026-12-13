@@ -983,6 +983,7 @@ fn is_snap_excluded(kind: &str) -> bool {
             | "Tech::SlopeCarryRedirect"
             | "Tech::SquishCancel"
             | "Tech::BooOverlap"
+            | obrrt_objectives::extra::tech::bitfs_pyramid::KIND
             | "Tech::ShellRejump"
             | "Swim::Breaststroke"
     )
@@ -1171,6 +1172,9 @@ fn eligible_with_bindings_opts(
             } else {
                 raw_atlas_w
             };
+            if okind == obrrt_objectives::extra::tech::bitfs_pyramid::KIND && atlas_w.is_none() {
+                return None;
+            }
             if atlas_w.is_some_and(|w| w <= 0.0) {
                 return None;
             }
@@ -2479,6 +2483,27 @@ mod speedbuild_ga_tests {
             cands_enabled.iter().any(|(o, w)| o.kind() == "Tech::SquishCancel" && *w > 0.0),
             "Tech::SquishCancel must activate with positive weight when enabled in atlas"
         );
+    }
+
+    #[test]
+    fn bitfs_pyramid_requires_positive_weight() {
+        use crate::testutil::{obj, st, with_objects};
+        use obrrt_objectives::extra::tech::bitfs_pyramid::KIND;
+        let mut o = obj("bhvBitfsTiltingInvertedPyramid", 84, [-1945., -3225., -715.]);
+        o.pyramid_mario_on_platform = 1;
+        let mut s = with_objects(st([-1945., -2918., -715.], 8., 19, 1, 0), vec![o]);
+        s.floor_obj = Some(84);
+        let mut rng = SmallRng::seed_from_u64(7);
+        assert!(is_snap_excluded(KIND));
+        for weight in [None, Some(0), Some(16)] {
+            let mut spec = json!({"kind":"Root","children":[{"kind":"Stage","params":{"level":19,"area":1}}]});
+            if let Some(w) = weight {
+                spec["children"][0]["params"]["directive_weights"] = json!({(KIND):w});
+            }
+            let tree = Tree::load(&spec.to_string()).unwrap();
+            let cands = eligible_with_bindings(&s, &mut rng, None, None, Some(&tree), None, true, false, false, vec![]);
+            assert_eq!(cands.iter().any(|(o,w)| o.kind() == KIND && *w > 0.), weight == Some(16));
+        }
     }
 
     #[test]
