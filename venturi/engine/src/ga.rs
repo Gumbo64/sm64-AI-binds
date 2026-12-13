@@ -984,6 +984,7 @@ fn is_snap_excluded(kind: &str) -> bool {
             | "Tech::SquishCancel"
             | "Tech::BooOverlap"
             | obrrt_objectives::extra::tech::bitfs_pyramid::KIND
+            | obrrt_objectives::extra::tech::bitfs_seesaw::KIND
             | "Tech::ShellRejump"
             | "Swim::Breaststroke"
     )
@@ -1172,7 +1173,8 @@ fn eligible_with_bindings_opts(
             } else {
                 raw_atlas_w
             };
-            if okind == obrrt_objectives::extra::tech::bitfs_pyramid::KIND && atlas_w.is_none() {
+            if matches!(okind, obrrt_objectives::extra::tech::bitfs_pyramid::KIND
+                | obrrt_objectives::extra::tech::bitfs_seesaw::KIND) && atlas_w.is_none() {
                 return None;
             }
             if atlas_w.is_some_and(|w| w <= 0.0) {
@@ -2483,6 +2485,28 @@ mod speedbuild_ga_tests {
             cands_enabled.iter().any(|(o, w)| o.kind() == "Tech::SquishCancel" && *w > 0.0),
             "Tech::SquishCancel must activate with positive weight when enabled in atlas"
         );
+    }
+
+    #[test]
+    fn bitfs_seesaw_requires_positive_weight_and_contact() {
+        use crate::testutil::{obj, st, with_objects};
+        use obrrt_objectives::extra::tech::bitfs_seesaw::KIND;
+        let o = obj("bhvSeesawPlatform", 73, [4454., -2226., 266.]);
+        let mut s = with_objects(st([4007., -2064., 347.], 0., 19, 1, 0), vec![o]);
+        s.floor_y = s.pos[1];
+        let mut rng = SmallRng::seed_from_u64(7);
+        assert!(is_snap_excluded(KIND));
+        for (slot, weight, expected) in [(None, Some(24), false), (Some(73), None, false),
+                                        (Some(73), Some(0), false), (Some(73), Some(24), true)] {
+            s.floor_obj = slot;
+            let mut spec = json!({"kind":"Root","children":[{"kind":"Stage","params":{"level":19,"area":1}}]});
+            if let Some(w) = weight {
+                spec["children"][0]["params"]["directive_weights"] = json!({(KIND):w});
+            }
+            let tree = Tree::load(&spec.to_string()).unwrap();
+            let cands = eligible_with_bindings(&s, &mut rng, None, None, Some(&tree), None, true, false, false, vec![]);
+            assert_eq!(cands.iter().any(|(o,w)| o.kind() == KIND && *w > 0.), expected);
+        }
     }
 
     #[test]

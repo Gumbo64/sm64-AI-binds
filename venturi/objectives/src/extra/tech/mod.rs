@@ -71,6 +71,7 @@ pub mod shell_rejump;
 pub mod swim;
 pub mod boo_overlap;
 pub mod bitfs_pyramid;
+pub mod bitfs_seesaw;
 mod lllvolcano;
 pub mod rng_grind;
 pub mod rng_dust_burn;
@@ -139,6 +140,7 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     if enabled("squishcancel") { squishcancel::generate_level(b, out); }
     if enabled("shellrejump") { shell_rejump::generate_level(b, out); }
     if enabled("swimfast") { swim::generate_level(b, out); }
+    if b.level == 19 && enabled("seesawcrest") { bitfs_seesaw::generate_level(b, out); }
     if b.level == 19 && enabled("pyramidoscillate") { bitfs_pyramid::generate_level(b, out); }
     if enabled("boooverlap") { boo_overlap::generate_level(b, out); }
     if enabled("lllvolcano") { lllvolcano::generate_level(b, out); }
@@ -474,6 +476,11 @@ pub const TECHNIQUES: &[Technique] = &[Technique {
     description: "Swim::Breaststroke: optimal 27.55 u/f underwater breaststroke cadence (7f A-hold + 6f release + 7f SWIMMING_END) with free stick steering",
     tags: &[Tag::Movement],
     course: None,
+}, Technique {
+    name: "seesawcrest",
+    description: "BitFS::SeesawCrest: load the seesaw and walk to its elevated edge",
+    tags: &[Tag::Location],
+    course: Some(17),
 }, Technique {
     name: "pyramidoscillate",
     description: "BitFS::PyramidOscillate: build tilt across Pyramid 2 without jumping",
