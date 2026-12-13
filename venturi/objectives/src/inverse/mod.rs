@@ -1,6 +1,7 @@
 //! Target-bound inverse movement. Predictions propose controller inputs; the
 //! objective scores the state reached by the emulator on every rollout frame.
 mod clip;
+mod contact;
 pub mod dyngeo;
 mod dynamic;
 pub mod rng_inv;
@@ -455,7 +456,22 @@ impl Objective for InverseGoTo {
                 if let Some(policy) = edge::step_policy(s, target, &self.collision.floors, buttons) {
                     policies.push((48, policy));
                 }
-                let horizon = limit.saturating_add(24).min(120);
+                let rise = target[1] - s.pos[1];
+                if !s.holding && s.hdist(target) < 500. && (0. ..310.).contains(&rise)
+                    && matches!(s.action, solver::FREEFALL | obrrt_core::layout::ACT_IDLE)
+                {
+                    policies.push((70, edge::ledge(target, buttons)));
+                }
+                // Ground knockback locks movement during the damage animation.
+                // Budget recovery before steering to the next runway.
+                let horizon = if matches!(s.action, 0x0002_0460..=0x0002_0465)
+                    || s.action_has(obrrt_core::layout::ACT_FLAG_ON_POLE)
+                    || (rise > 350. && s.hdist(target) < 48.)
+                {
+                    120
+                } else {
+                    limit.saturating_add(24).min(120)
+                };
                 if target[1] + 150. < s.pos[1] && !s.holding
                     && buttons.forbid & (obrrt_core::buttons::B_BUTTON | obrrt_core::buttons::Z_TRIG) == 0
                 {

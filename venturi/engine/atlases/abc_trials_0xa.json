@@ -307,6 +307,135 @@
           },
           {
             "kind": "Lens",
+            "name": "BombCarry",
+            "params": {
+              "center": [3900, 6359, 6230],
+              "radius": 520,
+              "y_tiers": [6439],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "actions": [],
+              "bound_directives": [
+                {"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvBobomb", "slot": 131, "mode": "Throw", "pos": [4100, 6359, 6100]}, "weight": 2},
+                {"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvBobomb", "slot": 131, "mode": "Pound", "pos": [2300, 6200, 6100]}, "weight": 2}
+              ]
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "SideLedge",
+            "params": {
+              "center": [-3930, 6588, 6800],
+              "radius": 600,
+              "y_tiers": [6668],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "actions": [],
+              "bound_directives": [
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-3970, 6578, 6860], "max": [-3850, 6618, 6980]}, "weight": 2}
+              ]
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "HeavyCarry",
+            "params": {
+              "center": [-5800, 6876, 7480],
+              "radius": 560,
+              "y_tiers": [6956],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "actions": [],
+              "bound_directives": [
+                {"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvChuckya", "slot": 130, "mode": "Throw", "pos": [-5930, 6876, 7500]}, "weight": 2}
+              ]
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "SecondDrop",
+            "params": {
+              "center": [-6900, 7322, 5320],
+              "radius": 850,
+              "y_tiers": [7402],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "actions": [],
+              "bound_directives": [
+                {"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvChuckya", "slot": 130, "mode": "AirThrow", "pos": [-6670, 7100, 4400]}, "weight": 2}
+              ]
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Launcher",
+            "params": {
+              "center": [-7260, 7322, 2640],
+              "radius": 820,
+              "y_tiers": [7402],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "actions": [],
+              "bound_directives": [
+                {"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvHeaveHo", "slot": 129, "mode": "Launch", "pos": [-7070, 8612, 1280]}, "weight": 2}
+              ]
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "PlankEntry",
+            "params": {
+              "center": [7450, 13656, -1030],
+              "radius": 410,
+              "y_tiers": [13736],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "actions": [],
+              "bound_directives": [
+                {"kind": "Inverse::DynGeo", "target": {"kind": "Contact", "behavior": "bhvSeesawPlatform", "slot": 93, "mode": "Board", "pos": [7582.5, 13862, -732.5]}, "weight": 2}
+              ]
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "RunToBar",
+            "params": {
+              "center": [-2540, 10177, -7140],
+              "radius": 590,
+              "y_tiers": [10257],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "actions": [],
+              "bound_directives": [
+                {"kind": "Inverse::DynGeo", "target": {"kind": "Contact", "behavior": "bhvTTCMovingBar", "slot": 104, "mode": "Board", "pos": [-1990, 10327, -7148]}, "weight": 2}
+              ]
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "BatRise",
+            "params": {
+              "center": [-6550, 9170, -5450],
+              "radius": 320,
+              "y_tiers": [9330],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "actions": [],
+              "bound_directives": [
+                {"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvSwoop", "slot": 107, "mode": "Launch", "pos": [-6160, 9577, -5540]}, "weight": 2}
+              ]
+            }
+          },
+          {
+            "kind": "Lens",
             "name": "Ascent11",
             "params": {
               "center": [4446, 4629, -6412],
@@ -317,6 +446,7 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::DynGeo", "target": {"kind": "Contact", "behavior": "bhvSmallWhomp", "slot": 134, "mode": "Board", "pos": [5480, 4729, -6210]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [5259, 5047, -6451], "max": [5451, 5179, -6259]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [5259, 5047, -6451], "max": [5451, 5179, -6259]}, "weight": 2}
               ]
@@ -334,6 +464,7 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::DynGeo", "target": {"kind": "Contact", "behavior": "bhvSmallWhomp", "slot": 134, "mode": "Exit", "pos": [6070, 5213, -6199]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [5960, 5201, -6294], "max": [6152, 5333, -6102]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [5960, 5201, -6294], "max": [6152, 5333, -6102]}, "weight": 2}
               ]
@@ -368,6 +499,8 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6230, 5203, -4720], "max": [6370, 5243, -4580]}, "weight": 2},
+                {"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvGoomba", "slot": 123, "mode": "Launch", "pos": [6450, 5442, -3900]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6993, 5694, -92], "max": [7185, 5826, 100]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [6993, 5694, -92], "max": [7185, 5826, 100]}, "weight": 2}
               ]
@@ -385,6 +518,8 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6830, 5432, -570], "max": [6970, 5472, -430]}, "weight": 2},
+                {"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvScuttlebug", "slot": 133, "mode": "Launch", "pos": [7100, 5706, 50]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6823, 6067, 5913], "max": [7015, 6199, 6105]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [6823, 6067, 5913], "max": [7015, 6199, 6105]}, "weight": 2}
               ]
@@ -402,6 +537,7 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvSnufit", "slot": 132, "mode": "Launch", "pos": [6920, 6079, 6050]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [5672, 6347, 6392], "max": [5864, 6479, 6584]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [5672, 6347, 6392], "max": [5864, 6479, 6584]}, "weight": 2}
               ]
@@ -419,6 +555,7 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvGoomba", "slot": 121, "mode": "Launch", "pos": [5710, 6359, 6480]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-2437, 6576, 6437], "max": [-2245, 6708, 6629]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-2437, 6576, 6437], "max": [-2245, 6708, 6629]}, "weight": 2}
               ]
@@ -463,13 +600,14 @@
             "name": "Ascent20",
             "params": {
               "center": [-6968, 7566, 5958],
-              "radius": 850,
+              "radius": 1300,
               "actions": [],
               "y_tiers": [8612],
               "grid_log2": 0,
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvChuckya", "slot": 130, "mode": "AirThrow", "pos": [-7100, 6700, 5700]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-7165, 8600, 1206], "max": [-6973, 8732, 1398]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-7165, 8600, 1206], "max": [-6973, 8732, 1398]}, "weight": 2}
               ]
@@ -487,6 +625,7 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-7210, 8602, 700], "max": [-7070, 8642, 840]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-7452, 9088, -342], "max": [-7260, 9220, -150]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-7452, 9088, -342], "max": [-7260, 9220, -150]}, "weight": 2}
               ]
@@ -502,6 +641,7 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvFlyingBookend", "slot": 118, "mode": "Launch", "pos": [-7560, 9087, -320]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-7240, 9565, -1997], "max": [-7048, 9697, -1805]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-7240, 9565, -1997], "max": [-7048, 9697, -1805]}, "weight": 2},
                 {"kind": "Inverse::RngSteer", "target": {"kind": "RuntimeRng"}, "weight": 2}
@@ -520,6 +660,7 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvMontyMole", "slot": 117, "mode": "Launch", "pos": [-7144, 9577, -1900]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-3639, 10165, -6679], "max": [-3447, 10297, -6487]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-3639, 10165, -6679], "max": [-3447, 10297, -6487]}, "weight": 2},
                 {"kind": "Inverse::RngSteer", "target": {"kind": "RuntimeRng"}, "weight": 2}
@@ -538,6 +679,7 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvMoneybag", "slot": 106, "mode": "Launch", "pos": [-3500, 10177, -6580]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-2088, 10315, -7244], "max": [-1896, 10447, -7052]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-2088, 10315, -7244], "max": [-1896, 10447, -7052]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Platform", "beh_hint": "TTCMovingBar"}, "weight": 2}
@@ -556,6 +698,7 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::DynGeo", "target": {"kind": "Contact", "behavior": "bhvTTCMovingBar", "slot": 103, "mode": "Board", "pos": [-1540, 10477, -7100]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-1731, 10465, -7204], "max": [-1539, 10597, -7012]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-1731, 10465, -7204], "max": [-1539, 10597, -7012]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Platform", "beh_hint": "TTCMovingBar"}, "weight": 2}
@@ -576,6 +719,8 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::DynGeo", "target": {"kind": "Contact", "behavior": "bhvTTCMovingBar", "slot": 102, "mode": "Board", "pos": [-1187, 10627, -7125]}, "weight": 2},
+                {"kind": "Inverse::DynGeo", "target": {"kind": "Contact", "behavior": "bhvTTCMovingBar", "slot": 102, "mode": "Exit", "pos": [-935, 10777, -6926]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-1030, 10765, -7022], "max": [-838, 10897, -6830]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-1030, 10765, -7022], "max": [-838, 10897, -6830]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Platform", "beh_hint": "TTCMovingBar"}, "weight": 2}
@@ -612,12 +757,14 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::DynGeo", "target": {"kind": "Contact", "behavior": "bhvTTCRotatingSolid", "slot": 101, "mode": "Board", "pos": [730, 10960, -5920]}, "weight": 2},
+                {"kind": "Inverse::DynGeo", "target": {"kind": "Contact", "behavior": "bhvTTCRotatingSolid", "slot": 100, "mode": "Board", "pos": [928.5, 11400, -7100]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [830, 11704, -7436], "max": [1022, 11836, -7244]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [830, 11704, -7436], "max": [1022, 11836, -7244]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Platform", "beh_hint": "TTCRotatingSolid"}, "weight": 2}
               ],
               "center": [748, 11317, -5967],
-              "radius": 850,
+              "radius": 1320,
               "phase_step": 120,
               "phase_bins": 8
             }
@@ -632,6 +779,7 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::DynGeo", "target": {"kind": "Contact", "behavior": "bhvTTCRotatingSolid", "slot": 99, "mode": "Board", "pos": [1329, 12063, -7340]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [1074, 12080, -7544], "max": [1266, 12212, -7352]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [1074, 12080, -7544], "max": [1266, 12212, -7352]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Platform", "beh_hint": "TTCRotatingSolid"}, "weight": 2}
@@ -650,6 +798,7 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::DynGeo", "target": {"kind": "Contact", "behavior": "bhvTTCRotatingSolid", "slot": 99, "mode": "Exit", "pos": [1730, 12283, -7234]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [1576, 12271, -7330], "max": [1768, 12403, -7138]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [1576, 12271, -7330], "max": [1768, 12403, -7138]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Platform", "beh_hint": "TTCRotatingSolid"}, "weight": 2}
@@ -688,6 +837,8 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::DynGeo", "target": {"kind": "Contact", "behavior": "bhvTTCPendulum", "slot": 98, "mode": "Cross", "pos": [6120, 12533, -6900]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [6060, 12523, -6960], "max": [6180, 12563, -6840]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6666, 12727, -6575], "max": [6858, 12859, -6383]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [6666, 12727, -6575], "max": [6858, 12859, -6383]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Platform", "beh_hint": "TTCPendulum"}, "weight": 2}
@@ -706,12 +857,14 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::DynGeo", "target": {"kind": "Contact", "behavior": "bhvTTCCog", "slot": 97, "mode": "Board", "pos": [6763, 12739, -6478]}, "weight": 2},
+                {"kind": "Inverse::DynGeo", "target": {"kind": "Contact", "behavior": "bhvTTCCog", "slot": 96, "mode": "Board", "pos": [6815, 12893, -5999]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6486, 12881, -5968], "max": [6678, 13013, -5776]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [6486, 12881, -5968], "max": [6678, 13013, -5776]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Platform", "beh_hint": "TTCCog"}, "weight": 2}
               ],
               "center": [6762, 12739, -6479],
-              "radius": 850
+              "radius": 950
             }
           },
           {
@@ -724,6 +877,7 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::DynGeo", "target": {"kind": "Contact", "behavior": "bhvTTCCog", "slot": 95, "mode": "Board", "pos": [7015, 13047, -5999]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6655, 13035, -6176], "max": [6847, 13167, -5984]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [6655, 13035, -6176], "max": [6847, 13167, -5984]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Platform", "beh_hint": "TTCCog"}, "weight": 2}
@@ -744,6 +898,7 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::DynGeo", "target": {"kind": "Contact", "behavior": "bhvTTCCog", "slot": 95, "mode": "Exit", "pos": [6870, 13201, -5499]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6769, 13189, -5588], "max": [6961, 13321, -5396]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [6769, 13189, -5588], "max": [6961, 13321, -5396]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Platform", "beh_hint": "TTCCog"}, "weight": 2}
@@ -762,6 +917,7 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::DynGeo", "target": {"kind": "Contact", "behavior": "bhvWoodenPost", "slot": 94, "mode": "Board", "pos": [6786, 13406, -4747.85]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6685, 13436, -3865], "max": [6877, 13568, -3673]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [6685, 13436, -3865], "max": [6877, 13568, -3673]}, "weight": 2}
               ],
@@ -779,6 +935,7 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [6720, 13438, -3680], "max": [6840, 13478, -3560]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [7359, 13644, -2475], "max": [7551, 13776, -2283]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [7359, 13644, -2475], "max": [7551, 13776, -2283]}, "weight": 2},
                 {"kind": "Inverse::SpeedBuild", "target": {"kind": "Box", "min": [7359, 13644, -2475], "max": [7551, 13776, -2283]}, "min_speed": 32, "weight": 2}
@@ -797,6 +954,7 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [7395, 13646, -2280], "max": [7515, 13686, -2160]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6845, 14679, -53], "max": [7037, 14811, 139]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [6845, 14679, -53], "max": [7037, 14811, 139]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Platform", "beh_hint": "SeesawPlatform"}, "weight": 2}
@@ -817,6 +975,7 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::DynGeo", "target": {"kind": "Contact", "behavior": "bhvSeesawPlatform", "slot": 93, "mode": "Exit", "pos": [6980, 14720, 200]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6644, 14925, 1084], "max": [6836, 15057, 1276]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [6644, 14925, 1084], "max": [6836, 15057, 1276]}, "weight": 2}
               ],
@@ -834,11 +993,13 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [6670, 14927, 1250], "max": [6810, 14967, 1390]}, "weight": 2},
+                {"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvMips", "slot": 92, "mode": "Drop", "pos": [6800, 14720, 300]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6669, 15375, 3806], "max": [6861, 15507, 3998]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [6669, 15375, 3806], "max": [6861, 15507, 3998]}, "weight": 2}
               ],
               "center": [6740, 14937, 1180],
-              "radius": 850
+              "radius": 970
             }
           },
           {
@@ -851,6 +1012,7 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [6705, 15377, 3842], "max": [6825, 15417, 3962]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [7008, 15560, 3861], "max": [7200, 15692, 4053]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [7008, 15560, 3861], "max": [7200, 15692, 4053]}, "weight": 2}
               ],
@@ -1410,7 +1572,7 @@
               "phase_step": 120,
               "phase_bins": 16,
               "actions": [],
-              "bound_directives": [{"kind": "Inverse::DynGeo", "target": {"kind": "SeesawPitch", "slot": 93, "pitch": 4096}, "weight": 2}]
+              "bound_directives": [{"kind": "Inverse::DynGeo", "target": {"kind": "SeesawPitch", "slot": 93, "pitch": -8192}, "weight": 2}]
             }
           },
           {

@@ -448,3 +448,123 @@ pub(super) fn uphill(
         buttons.apply(GamePad::new(button, x, y))
     }))
 }
+
+/// For small pads the near edge must arrive at the rollout apex. Solve
+/// for side drift and reduce forward speed when the slide would overshoot.
+pub(super) fn transfer(target: Point, buttons: ButtonConstraints) -> PadPolicy {
+    let base = solver::climb_policy(target, buttons);
+    PadPolicy::new(move |states, pads| transfer_pad(target, buttons, states, pads, &base))
+}
+
+pub(super) fn transfer_pad(
+    target: Point,
+    buttons: ButtonConstraints,
+    states: &[St],
+    pads: &[GamePad],
+    base: &PadPolicy,
+) -> GamePad {
+    let s = states.last().unwrap();
+    let dir = |b, yaw: f32| {
+        let (x, y) = crate::moves::stick_dir(s, yaw);
+        buttons.apply(GamePad::new(b, x, y))
+    };
+    let yaw = s.yaw as f32 * RAD;
+    if s.action == solver::WALKING
+        && s.forward_vel >= 29.
+        && s.hdist(target) < 1050.
+        && s.prev_button & B_BUTTON == 0
+    {
+        if s.floor_obj.is_some() && s.floor_normal[1] < 0.95 {
+            // Drive the first dive quarter-step uphill to recapture the rising floor.
+            let [nx, _, nz] = s.floor_normal;
+            return dir(B_BUTTON, (-nx).atan2(-nz));
+        }
+        return dir(B_BUTTON, yaw);
+    }
+    if matches!(s.action, ROLLOUT | DIVE_SLIDE) {
+        let (si, co) = yaw.sin_cos();
+        let [x, _, z] = sub(target, s.pos);
+        let t = if s.action == DIVE_SLIDE {
+            8.
+        } else {
+            ((s.vel[1] + 2.) / 4.).max(1.)
+        };
+        let side = ((x * co - z * si) / (10. * t)).clamp(-0.95, 0.95);
+        let along = x * si + z * co;
+        let b = if s.action == DIVE_SLIDE && s.prev_button & B_BUTTON == 0 {
+            B_BUTTON
+        } else {
+            0
+        };
+        let start = states
+            .iter()
+            .rev()
+            .find(|q| q.action == DIVE_SLIDE)
+            .unwrap_or(s);
+        let reach = start.hdist(target);
+        if reach > 650. {
+            // Preserve speed for transfers lasting a full rollout. Spread
+            // the lateral correction over the remaining flight.
+            let lateral =
+                ((x * co - z * si) / along.max(50.) * s.forward_vel / 10.).clamp(-0.25, 0.25);
+            let (x, y) =
+                stick_for_yaw_and_mag(s.yaw.wrapping_add((lateral / RAD) as i16), s.cam_yaw, 32.);
+            return buttons.apply(GamePad::new(b, x, y));
+        }
+        if reach > 470.
+            || (start.forward_vel < 30. && reach > 200.)
+            || (target[1] - start.pos[1] < 180.
+                && start.floor_obj.is_some()
+                && target[1] - start.pos[1] > 100.
+                && reach > 370.)
+        {
+            return dir(b, yaw + side.asin());
+        }
+        if reach <= 200. && start.forward_vel < 30. {
+            // Clear the wall radius only after six updates (rise 120).
+            let remain = t - 2.;
+            if remain <= 0. {
+                return dir(b, yaw);
+            }
+            let excess = along - 51. - remain * s.forward_vel;
+            if excess < -1. {
+                return dir(b, yaw + std::f32::consts::PI);
+            }
+            return dir(b, yaw + side.asin());
+        }
+        let drag = if s.forward_vel > 32. { 1.35 } else { 0.35 };
+        let accel =
+            ((2. * (along - s.forward_vel * t) / (t * (t + 1.)) + drag) / 1.5).clamp(-1., 1.);
+        let mag = side.hypot(accel).min(1.);
+        let (x, y) = stick_for_yaw_and_mag(
+            s.yaw.wrapping_add((side.atan2(accel) / RAD) as i16),
+            s.cam_yaw,
+            32. * mag * mag,
+        );
+        return buttons.apply(GamePad::new(b, x, y));
+    }
+    base.pad(states, pads)
+}
+
+/// Stay in freefall while reaching for a wall. A dive disables ledge checks.
+pub(super) fn ledge(target: Point, buttons: ButtonConstraints) -> PadPolicy {
+    let base = solver::climb_policy(target, buttons);
+    PadPolicy::new(move |states, pads| {
+        let s = states.last().unwrap();
+        if s.action == FREEFALL {
+            let [dx, _, dz] = sub(target, s.pos);
+            let (x, y) = if s.vel[1] < -10. && s.forward_vel < 15. && target[1] > s.pos[1] + 180. {
+                // Cancel lateral drift before crossing a narrow wall.
+                let yaw = s.yaw as f32 * RAD;
+                crate::moves::stick_dir(
+                    s,
+                    yaw + (dx * yaw.cos() - dz * yaw.sin()).signum() * std::f32::consts::FRAC_PI_2,
+                )
+            } else {
+                crate::moves::camera_stick(s, target)
+            };
+            return buttons.apply(GamePad::new(0, x, y));
+        }
+        base.pad(states, pads)
+    })
+}
