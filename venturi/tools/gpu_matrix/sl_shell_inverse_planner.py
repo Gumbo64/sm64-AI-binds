@@ -301,12 +301,32 @@ def audit(data, device):
 CUTS = (6, 11, 14, 19, 29)
 
 
-def coverage(data, coast, start, end, device, turns=False, tangent=None):
+RED6_XZ = (-529, -5329)
+
+
+def exit_key(frame, coins):
+    """Exactly 93 allows three reds and one yellow. Rank misses for diagnosis."""
+    return coins != 93, frame > 101813, abs(coins - 93), frame
+
+
+def exit_order(frame, coins):
+    """Stable lexicographic ordering on the device, matching live replay."""
+    import torch
+
+    order = torch.arange(len(frame), device=frame.device)
+    for field in reversed(exit_key(frame, coins)):
+        order = order[field[order].long().argsort(stable=True)]
+    return order
+
+
+def coverage(data, coast, start, end, device, turns=False, tangent=None, aim=None):
     """Fixed six-arc steering map. One pickup per tick, oldest coin first."""
     import torch
 
     if end - start < 6 or (tangent is not None and (turns or tangent <= 0)):
         raise ValueError("invalid sweep range or grid")
+    if aim is not None and (not (turns or tangent) or not start + 6 <= aim < end):
+        raise ValueError("Red 6 requires steering arcs followed by an approach")
     model = Shell(data, device)
     rows = {r["f"]: r for r in data["rows"]}
     free = {r["f"]: r for r in coast["rows"]}
@@ -318,7 +338,7 @@ def coverage(data, coast, start, end, device, turns=False, tangent=None):
     if turns:
         axis = torch.arange(-2048, 2049, 512, device=device)
         offsets = torch.cartesian_prod(*([axis] * 6))
-        cuts = [round((end - start) * i / 6) for i in range(1, 6)]
+        cuts = [round(((aim or end) - start) * i / 6) for i in range(1, 6)]
     elif tangent is not None:
         axis = torch.arange(-4, 5, device=device) * tangent
         offsets = torch.cartesian_prod(*([axis] * 6))
@@ -331,9 +351,15 @@ def coverage(data, coast, start, end, device, turns=False, tangent=None):
     collected = torch.zeros((len(offsets), len(slots)), dtype=torch.bool, device=device)
     priority = torch.arange(len(slots), 0, -1, device=device)
     hit = torch.full_like(offsets[:, 0], end + 1)
+    arrival = torch.full_like(hit, -1)
     no_jump = torch.zeros_like(hit, dtype=torch.bool)
     for f in range(start, end):
         x, y, z = state[:3]
+        if aim is not None:
+            dx, dz = RED6_XZ[0] - x, RED6_XZ[1] - z
+            contact = (dx.square() + dz.square() < 137**2) & (hit > end)
+            arrival = torch.where(contact, collected.sum(1) + root["count"], arrival)
+            hit = torch.where(contact, f + 1, hit)
         cloud = free[f]["coins"] | rows[f]["coins"]
         cx, cy, cz = torch.tensor(
             [cloud[s]["pos"] if s in cloud else [1e5] * 3 for s in slots], device=device
@@ -345,19 +371,32 @@ def coverage(data, coast, start, end, device, turns=False, tangent=None):
         collected.scatter_(
             1, idx[:, None], (score > 0)[:, None] | collected.gather(1, idx[:, None])
         )
-        hit = torch.where(
-            (collected.sum(1) + root["count"] >= 88) & (hit > end), f + 1, hit
-        )
+        if aim is None:
+            hit = torch.where(
+                (collected.sum(1) + root["count"] >= 88) & (hit > end), f + 1, hit
+            )
         heading = state[4] if turns else rows[f + 1]["yaw"]
         target = heading + offsets[:, sum(f - start >= cut for cut in cuts)]
+        if aim is not None and f >= aim:
+            from sl_moneybag_gpu_screen import angle
+
+            target = angle(dx, dz, model.atan)
         state, _, _ = model.step(state, target, torch.ones_like(x), no_jump, no_jump)
     count = collected.sum(1) + root["count"]
-    ranking = (hit * 100 - count).argsort(stable=True)
+    if aim is not None:
+        count = arrival
+        ranking = exit_order(hit, count)
+        timely = count[(hit <= 101813) & (count >= 0)]
+        print("best by deadline", timely.max().item() if timely.numel() else None)
+    else:
+        ranking = (hit * 100 - count).argsort(stable=True)
     print("lanes", len(offsets), "max", count.max().item())
     limit = 64 if turns or tangent else 10
     plans = []
     for i in ranking[:limit].tolist():
         plan = dict(start=start, end=end, estimate=count[i].item(), hit=hit[i].item())
+        if aim is not None:
+            plan["aim"] = aim
         if turns:
             plan.update(cuts=cuts, rates=offsets[i].tolist())
         else:
@@ -371,6 +410,16 @@ def steering_goal(plan, frame, live_yaw, reference_yaw):
     if "rates" in plan:
         return live_yaw + plan["rates"][arc]
     return reference_yaw + plan["offsets"][arc]
+
+
+def red6_slot(row):
+    matches = [
+        int(slot) for slot, obj in row["approach"].items()
+        if obj["behavior"] == RED and tuple(obj["pos"][::2]) == RED6_XZ
+    ]
+    if len(matches) != 1:
+        raise ValueError("expected one Red 6 at the sweep root")
+    return matches[0]
 
 
 def steer(rom, movie, data, plans, out):
@@ -398,6 +447,11 @@ def steer(rom, movie, data, plans, out):
         raise ValueError("unexpected root")
     snap = jc.dump_mutable(gen, game)
     best = None
+    if "aim" in plans[0]:
+        from sl_moneybag_trace import POOL
+
+        red = POOL + red6_slot(rows[start]) * jc.OBJECT_SIZE
+        best_key = None
 
     def raw(v):
         n = round(v * 110)
@@ -408,6 +462,7 @@ def steer(rom, movie, data, plans, out):
         arcs = plan.get("offsets", plan.get("rates"))
         if (
             plan["start"] != start
+            or ("aim" in plan) != ("aim" in plans[0])
             or not arcs
             or len(arcs) != len(CUTS) + 1
             or not start < plan["end"] <= len(pads)
@@ -415,9 +470,15 @@ def steer(rom, movie, data, plans, out):
             raise ValueError("invalid plan")
         for f in range(start, plan["end"]):
             goal = steering_goal(plan, f, state.yaw, rows[f + 1]["yaw"])
+            if "aim" in plan and f >= plan["aim"]:
+                x, _, z = state.pos
+                goal = round(math.atan2(RED6_XZ[0] - x, RED6_XZ[1] - z) * 65536 / math.tau)
             angle = (goal - state.lakitu_yaw) * math.tau / 65536
 
             pad = jc.GamePad(pads[f].button, raw(math.sin(angle)), raw(-math.cos(angle)))
+            if "aim" in plan:
+                pad = jc.GamePad(pad.button & ~0x8000, pad.stick_x, pad.stick_y)
+                before = state.coins
             pads[f] = pad
             game.step_game(pad)
             if not state.camera_selection_flags & 4:
@@ -425,6 +486,16 @@ def steer(rom, movie, data, plans, out):
             if len(plans) == 1:
                 print(f + 1, state.coins, *map(round, state.pos), state.yaw,
                       signed(state.yaw - goal))
+            if "aim" in plan:
+                if (jc.read_i16(state.base, red + jc.OBJ_activeFlags)
+                        and jc.read_u32(state.base, red + jc.OBJ_behavior) == RED):
+                    continue
+                if state.coins == before + 2:
+                    key = exit_key(f + 1, before)
+                    print("red6", i, f + 1, before, state.coins, state.camera_selection_flags)
+                    if best_key is None or key < best_key:
+                        best_key, best = key, pads[:f + 1]
+                break
             if state.coins >= 88:
                 if best is None or f + 1 < len(best):
                     best = pads[:f + 1]
@@ -433,7 +504,7 @@ def steer(rom, movie, data, plans, out):
     if best is not None:
         jc.save_m64(out, hdr, best, rom="us")
         return
-    raise ValueError("live replay missed 88c")
+    raise ValueError("live replay missed the sweep goal")
 
 
 def report_variants(gen, pads, bank):
@@ -705,6 +776,58 @@ def intercept(rom, seed, skip, out):
     jc.save_m64(out, hdr, pads, rom="us")
 
 
+def exit_heading(frame):
+    """Fixed timing diagnostic. Frames refer to the state after each input."""
+    arcs = (
+        (101805, 21800), (101826, 9970), (101844, 19000), (101857, 17400),
+        (101882, 20800), (101911, 21600), (101922, 0), (101941, -16384),
+        (101942, -15600), (101943, -14750), (101944, -12700), (101950, -17500),
+    )
+    for end, yaw in arcs:
+        if 101804 <= frame <= end:
+            return yaw, frame == 101830 or 101860 <= frame <= 101865
+    raise ValueError("outside exit diagnostic")
+
+
+def exit_probe(rom, sweep, guide, out):
+    """Reproduce the early Red 6 and R+4 yellow with a 17-coin shortfall."""
+    import math
+    from sl_moneybag_trace import jc
+
+    hdr, pads = jc.load_m64(sweep)
+    reference = jc.load_m64(guide)[1]
+    if len(pads) != 101808 or len(reference) < 101950:
+        raise ValueError("expected early Red 6 sweep and hop guide")
+    if out.exists():
+        raise FileExistsError(out)
+    del pads[101803:]
+    gen = jc.SM64GameGenerator.new(rom.read_bytes())
+
+    def extend(end):
+        game = gen.create_game()
+        state = jc.FastState(game, jc.US)
+        checks = {101803: 76, 101807: 76, 101808: 78, 101829: 80,
+                  101944: 80, 101945: 82, 101948: 82, 101949: 83}
+        for frame in range(1, end + 1):
+            if frame > len(pads):
+                yaw, jump = exit_heading(frame)
+                angle = (yaw - state.lakitu_yaw) * math.tau / 65536
+                buttons = reference[frame - 1].button & ~0x8000
+                pads.append(jc.GamePad(buttons | (0x8000 if jump else 0),
+                                       raw_stick(math.sin(angle)), raw_stick(-math.cos(angle))))
+            game.step_game(pads[frame - 1])
+            if frame >= 101628 and not state.camera_selection_flags & 4:
+                raise ValueError(f"camera mode changed at {frame}")
+            if frame in checks and state.coins != checks[frame]:
+                raise ValueError(f"unexpected count at {frame}")
+
+    # Preserve the original open-loop sticks through the burst after the wiggle.
+    extend(101882)
+    pads[101810:101812] = [jc.GamePad(0, 92, 84), jc.GamePad(0, 66, 92)]
+    extend(101950)
+    jc.save_m64(out, hdr, pads, rom="us")
+
+
 def reverse_heading(frame):
     """Fixed shell turn for the 97-coin approach, in world yaw units."""
     return max(-16384, 26900 - 2048 * max(0, frame - 101919))
@@ -810,7 +933,7 @@ def main():
     check.add_argument("start", type=int)
     check.add_argument("end", type=int)
     air = sub.add_parser("hop", help="GPU inverse station keeping")
-    sweep = sub.add_parser("sweep", help="GPU six-arc coverage at f101741 on v132")
+    sweep = sub.add_parser("sweep", help="GPU six-arc meadow coverage or Red 6 approach")
     for cmd in (check, air, sweep):
         cmd.add_argument("data", type=Path)
         cmd.add_argument("--device", default="cuda")
@@ -819,10 +942,11 @@ def main():
     grid.add_argument("--turn-from", type=int, help="first frame for live yaw rates")
     grid.add_argument("--tangent", type=int, help="offset interval around observed heading")
     sweep.add_argument("--tangent-from", type=int, default=101741)
+    sweep.add_argument("--aim", type=int, help="aim at Red 6 after the six turn arcs")
     sweep.add_argument("--until", type=int, default=101778)
     for cmd in (air, sweep):
         cmd.add_argument("out", type=Path)
-    play = sub.add_parser("play", help="realize one sweep in WASM, export at first 88c")
+    play = sub.add_parser("play", help="realize sweeps in WASM, export at 88c or Red 6")
     for key in ("rom", "movie", "data", "plans", "out"):
         play.add_argument(key, type=Path)
     selection = play.add_mutually_exclusive_group()
@@ -835,6 +959,9 @@ def main():
     mode.add_argument("--guide", type=Path, help="use aligned WR after 101714")
     mode.add_argument("--returning", action="store_true", help="measure star 91 by f102397")
     mode.add_argument("--merge", action="store_true", help="record coin changes through f101950")
+    early = sub.add_parser("exit-probe", help="replay the 83c Red 6 timing diagnostic")
+    for key in ("rom", "sweep", "guide", "out"):
+        early.add_argument(key, type=Path)
     cross = sub.add_parser("intercept", help="play the k42 Spindrift hop and return")
     for key in ("rom", "seed", "skip", "out"):
         cross.add_argument(key, type=Path)
@@ -846,6 +973,9 @@ def main():
     for key in ("rom", "movie", "data", "out"):
         route.add_argument(key, type=Path)
     args = parser.parse_args()
+    if args.command == "exit-probe":
+        exit_probe(args.rom, args.sweep, args.guide, args.out)
+        return
     if args.command == "intercept":
         intercept(args.rom, args.seed, args.skip, args.out)
         return
@@ -889,11 +1019,13 @@ def main():
     elif args.command == "hop":
         args.out.write_text(json.dumps(hops(data, args.device)))
     elif args.command == "sweep":
+        if args.aim is not None and args.turn_from is None and args.tangent is None:
+            parser.error("--aim requires --turn-from or --tangent")
         if args.tangent is not None or args.turn_from is not None:
             plans = coverage(
                 data, read(args.coast), args.turn_from or args.tangent_from,
                 args.until, args.device, turns=args.turn_from is not None,
-                tangent=args.tangent,
+                tangent=args.tangent, aim=args.aim,
             )
         else:
             plans = coverage(data, read(args.coast), 101741, 101792, args.device)
