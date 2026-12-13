@@ -5224,11 +5224,12 @@
               {
                 "kind": "ShellRide",
                 "name": "SLShell",
-                "doc": "v115: 2v near-coin tier + `min_coins: 20` (silent through the low-coin Moneybag dupe phase, which SLMoneybagDupe/SLMeadowHarvest own). v114 run (sl_k40_corridor_off_v115_clean) held 76,758 cells / 60.3% of the whole tree at 4v.",
+                "doc": "v115: 2v near-coin tier + `min_coins: 20` (silent through the low-coin Moneybag dupe phase, which SLMoneybagDupe/SLMeadowHarvest own). v114 run (sl_k40_corridor_off_v115_clean) held 76,758 cells / 60.3% of the whole tree at 4v. v142: `silent_empty_ride` drops the empty-neighbourhood ride key (no live yellow coin within 600u): us_k42_2stage_red6_95c_r2 held 50,335 SLShell cells (43.8% of Course_SL), 34,211 of them empty transit rides; the remaining harvest-capable rides were 16,124 (14.0%).",
                 "params": {
                   "step": 1200,
                   "coin_count_tier": false,
                   "only_while_riding": true,
+                  "silent_empty_ride": true,
                   "silent_if_star": [
                     "SL:7"
                   ],
