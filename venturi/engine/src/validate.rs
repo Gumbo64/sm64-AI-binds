@@ -140,6 +140,7 @@ const KNOWN_DIRECTIVE_PREFIXES: &[&str] = &[
     "Opener",
     "Owlless",
     "Painting",
+    "Pause",
     "PenguinRace",
     "Pillar",
     "Pipe",
@@ -610,7 +611,7 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
                 code: "tree_load",
                 path: atlas_path.to_string(),
                 message: format!("failed to build Atlas tree: {e}"),
-                hint: "Check lens `kind` spelling (Root, Stage, Lens, PhaseLens, RngLens, HolpLens, Side, Busy, Boss, ClockHand, CapState, ObjectCount, BlueSwitchLens, MoneybagDupeLens, CorkBoxDupeLens, CloneHoldLens, SquishState, SquishCancel, BooDialogMerge, KoopaRace, BigBooHitPos, DelayedWarp, ObjSlotLens, BitFSPyramidTilt, TTCPendulumAccel, Tech*, ...) and parameter types.".into(),
+                hint: "Check lens `kind` spelling (Root, Stage, Lens, PhaseLens, PauseGtLens, HolpFreezeLens, RngLens, HolpLens, Side, Busy, Boss, ClockHand, CapState, ObjectCount, BlueSwitchLens, MoneybagDupeLens, CorkBoxDupeLens, CloneHoldLens, SquishState, SquishCancel, BooDialogMerge, KoopaRace, BigBooHitPos, DelayedWarp, ObjSlotLens, BitFSPyramidTilt, TTCPendulumAccel, Tech*, ...) and parameter types.".into(),
             });
             return finish(atlas_path, None, 0, 0, false, findings);
         }
@@ -710,6 +711,24 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
                         hint: "Remove duplicate entries from `port_fields`.".into(),
                     });
                 }
+            }
+        }
+        if matches!(inst.kind.as_str(), "PauseGtLens" | "HolpFreezeLens") {
+            let p = &inst.params;
+            let bad_grid = ["grid_log2", "y_grid_log2", "boss_grid_log2", "yaw_sectors", "sectors", "rel_sectors"]
+                .iter().any(|k| p.get(*k).is_some_and(|v| v.as_u64() != Some(0)));
+            let bad_mod = inst.kind == "PauseGtLens"
+                && !matches!(p["gt_mod"].as_u64(), Some(2..=16));
+            let bad_scope = p["center"].is_null() != p["radius"].is_null()
+                || p["radius"].as_f64().is_some_and(|r| r <= 0.);
+            if bad_grid || bad_mod || bad_scope {
+                findings.push(Finding {
+                    severity: Severity::Error,
+                    code: "pause_lens_params",
+                    path: format!("{label}.params"),
+                    message: format!("Invalid {} scope, phase count or spatial grid", inst.kind),
+                    hint: "Pair center with a positive radius, use gt_mod 2..16 for PauseGtLens and omit grids and sectors.".into(),
+                });
             }
         }
         if inst.kind == "RngLens" {
