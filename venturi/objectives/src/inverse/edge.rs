@@ -11,7 +11,7 @@ use obrrt_core::{
 use solver::{DIVE_SLIDE, FREEFALL, ROLLOUT};
 // The game still polls while paused. Release B there, dismiss the
 // pause menu once open, then roll on the first live slide update.
-fn buffered_roll(s: &St) -> u16 {
+pub(super) fn buffered_roll(s: &St) -> u16 {
     match (s.play_mode, s.menu_mode, s.prev_button) {
         (2, _, _) => crate::extra::tech::pausebuf::resume_button(s),
         (0, _, prev) if prev & B_BUTTON == 0 => B_BUTTON,
@@ -300,7 +300,7 @@ pub(super) fn step_policy(
                 let dir = add(forward, scale(outward, (gap / 5.).max(0.017)));
                 let rel = dir[0].atan2(dir[2]) - st.cam_yaw as f32 * RAD;
                 let raw = |v: f32| {
-                    let n = (120. * v).round() as i8;
+                    let n = (if gap > 0.09 { 96. } else { 120. } * v).round() as i8;
                     n + 6 * n.signum()
                 };
                 let (x, y) = (raw(rel.sin()), raw(-rel.cos()));
@@ -316,6 +316,9 @@ pub(super) fn step_policy(
                     } else {
                         B_BUTTON
                     };
+                    if drift > 0.43 && st.forward_vel < 10. {
+                        return steer(button, -0.08);
+                    }
                     let lateral = dot([yaw.sin(), 0., yaw.cos()], outward) - (drift + 0.32) / 10.;
                     if lateral > -0.05 {
                         return steer(button, -0.065);
@@ -912,7 +915,7 @@ fn run_across(
         // preceding segment for two side dives and a walking turn.
         let angle = if s.action == FREEFALL {
             if v > 42. {
-                -1.15
+                -1.067
             } else {
                 let drift = {
                     let yaw = s.yaw as f32 * RAD;
@@ -923,6 +926,8 @@ fn run_across(
                     .asin()
                     .max(0.13)
             }
+        } else if left <= 660. && states.iter().any(|q| q.action == FREEFALL) {
+            -0.068
         } else if s.action == 0x0400_0471 {
             -0.135
         } else if s.action == DIVE_SLIDE && left > 540. {
@@ -960,6 +965,24 @@ fn walk(target: Point, forward: Point, buttons: ButtonConstraints) -> PadPolicy 
         let mut delta = sub(target, s.pos);
         let v = s.forward_vel;
         let dx = dot(delta, forward).abs();
+        // Coast into the narrow strip without cutting across the corner pickup.
+        if (40. ..56.).contains(&dx)
+            && (s.action == ACT_IDLE || s.action == solver::WALKING && v > 7.)
+        {
+            let along = if s.action == ACT_IDLE { 30. } else { 48. };
+            let side = if s.action == ACT_IDLE { 2. } else { 5. };
+            let lateral = sub(delta, scale(forward, dx));
+            let dir = add(
+                scale(forward, along),
+                scale(lateral, side / lateral[0].hypot(lateral[2]).max(1.)),
+            );
+            let rel = dir[0].atan2(dir[2]) - s.cam_yaw as f32 * RAD;
+            let raw = |v: f32| {
+                let n = (along * v).round() as i8;
+                n + 6 * n.signum()
+            };
+            return buttons.apply(GamePad::new(0, raw(rel.sin()), raw(-rel.cos())));
+        }
         if dx < 6. && (s.action == ACT_IDLE || s.action == solver::WALKING) {
             let (x, y) = if v < -0.5 && (v > -0.65 || (v > -0.7 && dx < 1.2 && dx > 0.95)) {
                 (0, 0)

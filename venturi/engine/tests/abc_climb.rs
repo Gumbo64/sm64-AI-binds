@@ -23,11 +23,13 @@ fn opening_from_power_on() -> anyhow::Result<()> {
     ] {
         let mut game = generator.create_game()?;
         let mut f = 0;
+        let mut movie = Vec::new();
         while read_state(&game, f, false).zone() != (9, 1) {
             assert!(f < 60);
             game.step_game(GamePad::new(0, 0, 0))?;
             f += 1;
         }
+        movie.resize(f as usize, GamePad::default());
         let mut contacts = [None; 8];
         for kind in [
             opening,
@@ -57,6 +59,7 @@ fn opening_from_power_on() -> anyhow::Result<()> {
                 materialize_gen0_policies_with_buttons(obj.as_ref(), &st, &game, &mut probe, mask)?;
             assert!(plans.iter().flatten().all(|pad| pad.button & A_BUTTON == 0));
             for &pad in &plans[0] {
+                movie.push(pad);
                 game.step_game(pad)?;
                 f += 1;
                 let s = read_state(&game, f, false);
@@ -126,6 +129,7 @@ fn opening_from_power_on() -> anyhow::Result<()> {
             assert!(plans.iter().flatten().all(|p| p.button & A_BUTTON == 0));
             let mut prev = st.clone();
             for &pad in &plans[0] {
+                movie.push(pad);
                 game.step_game(pad)?;
                 f += 1;
                 let cur = read_state(&game, f, false);
@@ -155,8 +159,7 @@ fn opening_from_power_on() -> anyhow::Result<()> {
         assert!(paused && kick && rebound && bounce);
         assert_eq!((end.pos[1], end.floor_y), (2809., 2809.));
 
-        // Check the lead-in to Trial 8 separately. Contact alone is not
-        // completion of the EnemyLure launch objective.
+        // Keep the same game through the escort, twirl and Boo turn.
         let st = read_state(&game, f, true);
         let key = tree.key(&st);
         use obrrt_core::target::{ContactMode, TargetVolume};
@@ -176,35 +179,126 @@ fn opening_from_power_on() -> anyhow::Result<()> {
         let plans =
             materialize_gen0_policies_with_buttons(obj.as_ref(), &st, &game, &mut probe, mask)?;
         assert!(plans.iter().flatten().all(|p| p.button & A_BUTTON == 0));
+        let TargetVolume::Contact { slot, .. } = &b.target else {
+            unreachable!()
+        };
         let mut health = st.health;
         let mut recovered = false;
         let mut contacts = 0;
         let mut hit = false;
+        let mut beyond_leash = false;
+        let mut mem = Default::default();
+        let mut eta = obj.eta(&st, &st, &mut mem);
         for &pad in &plans[0] {
+            movie.push(pad);
             game.step_game(pad)?;
             f += 1;
             let s = read_state(&game, f, true);
             assert_eq!(s.zone(), st.zone());
+            beyond_leash |= s
+                .objects()
+                .iter()
+                .any(|o| o.slot == *slot && obrrt_core::dist(o.home, o.pos) > 1000.);
+            assert!(s.health > 0x100);
+            eta = obj.eta(&s, &st, &mut mem);
             let taking_hit = s.action == 0x0002_0464;
             if taking_hit && !hit {
                 contacts += 1;
-                eprintln!("Goomba contact {contacts} f{f}");
             }
             hit = taking_hit;
             recovered |= contacts > 0 && s.health > health;
             health = s.health;
         }
         let end = read_state(&game, f, true);
-        let TargetVolume::Contact { slot, .. } = &b.target else {
-            unreachable!()
-        };
-        let actor = end.objects().iter().find(|o| o.slot == *slot).unwrap();
+        assert!(contacts >= 3 && recovered && beyond_leash);
+        assert!(matches!(eta, obrrt_core::Eta::Done));
+        assert_eq!((end.pos[1], end.floor_y), (3038., 3038.));
         eprintln!(
-            "Goomba setup f{f} Mario {:.1?} Goomba {:.1?}",
-            end.pos, actor.pos
+            "{opening:?} Goomba f{f} {:.2?} after {contacts} contacts",
+            end.pos
         );
-        assert!(contacts >= 3 && recovered && end.health > 0x100);
-        assert!(obrrt_core::dist(actor.home, actor.pos) > 1000.);
+        let mut upright = false;
+        let mut buffered_exit = false;
+        for (height, contact) in [
+            (3984., None),
+            (4279., Some((135, ContactMode::Launch))),
+            (4629., Some((125, ContactMode::Launch))),
+            (4729., Some((134, ContactMode::Board))),
+            (5213., Some((134, ContactMode::Exit))),
+        ] {
+            let st = read_state(&game, f, true);
+            let key = tree.key(&st);
+            let binding = tree
+                .active_bindings(&st, tree.group(&st) as usize, None, &key)
+                .find(|b| match contact {
+                    Some(goal) => matches!(&b.target, TargetVolume::Contact {slot,mode,..} if (*slot,*mode)==goal),
+                    None => matches!(b.kind, BoundKind::Arc)
+                        && b.target.explicit().is_some_and(|v| (v.center()[1] - height).abs() < 100.),
+                })
+                .unwrap_or_else(||panic!("missing binding for Y{height} at {f}"));
+            let obj = game
+                .with_memory(|m| obrrt_objectives::inverse::bind(&st, m, binding, None))
+                .unwrap();
+            assert!(obj.base_criteria(&st));
+            let plans =
+                materialize_gen0_policies_with_buttons(obj.as_ref(), &st, &game, &mut probe, mask)?;
+            let mut mem = Default::default();
+            let mut eta = obj.eta(&st, &st, &mut mem);
+            for &pad in &plans[0] {
+                assert_eq!(pad.button & A_BUTTON, 0);
+                movie.push(pad);
+                game.step_game(pad)?;
+                f += 1;
+                let s = read_state(&game, f, true);
+                assert_eq!(s.zone(), st.zone());
+                assert!(s.health > 0x100);
+                upright |= s.floor_obj == Some(134) && s.pos[1] == 5059. && s.floor_y == 5059.;
+                buffered_exit |= upright && s.play_mode == 2 && s.action == 0x0088_0456;
+                eta = obj.eta(&s, &st, &mut mem);
+            }
+            let end = read_state(&game, f, true);
+            assert_eq!((end.pos[1], end.floor_y), (height, height));
+            assert!(matches!(eta, obrrt_core::Eta::Done));
+            eprintln!("{opening:?} landing f{f} {:.2?}", end.pos);
+        }
+        assert!(upright && buffered_exit);
+        assert_eq!(movie.len(), f as usize);
+        assert!(movie.iter().all(|p| p.button & A_BUTTON == 0));
+        if matches!(opening, BoundKind::Arc)
+            && let Ok(path) = std::env::var("ABC_TRIALS_ARCHIVE")
+        {
+            // The ABC verifier consumes an archive. Store the actual power-on
+            // and terminal keys with one uninterrupted controller segment.
+            use venturi::{
+                archive::{Archive, Found},
+                search::zone,
+            };
+            let boot = generator.create_game()?;
+            let start = read_state(&boot, 0, true);
+            let save = boot.save_state();
+            let mut archive = Archive::new(&save, &save, tree.key(&start), zone(&start))
+                .with_groups(tree.rank(), true);
+            let end = read_state(&game, f, true);
+            let endpoint = Found {
+                key: tree.key(&end),
+                t: movie.len(),
+                group: tree.group(&end),
+                zone: zone(&end),
+                busy: tree.busy(&end),
+                entered: true,
+                pos: end.pos.map(|v| v as i16),
+                wedges: end.wedges().clamp(0, 8) as u8,
+                act: end.act,
+                coins: end.coins as i16,
+                star_bits: end.collected(),
+                rng_seed: end.rng_seed,
+                gt_mod64: (end.global_timer & 63) as u8,
+                ..Default::default()
+            };
+            assert!(archive.insert(endpoint, f, 0, &movie, 0, true).is_some());
+            std::fs::create_dir(&path)?;
+            archive.write(&path)?;
+        }
     }
     Ok(())
 }
@@ -719,4 +813,91 @@ fn summit() -> anyhow::Result<()> {
         (54289, Summit(1600, 28345), 54330, 28345),
         (54495, Summit(1840, 28553), 54511, 28553),
     ])
+}
+
+#[test]
+fn checkpoint_bounds() -> anyhow::Result<()> {
+    let source = include_str!("../atlases/abc_trials_0xa.json");
+    let tree = Tree::load(source)?;
+    let doc: serde_json::Value = serde_json::from_str(source)?;
+    let stage = &doc["atlas"]["children"][1];
+    let steps = stage["params"]["progress"]["steps"].as_array().unwrap();
+    assert_eq!(steps.len(), 64);
+    let active = |name: &str, pos| {
+        let s = obrrt_core::St {
+            level: 9,
+            area: 1,
+            pos,
+            ..Default::default()
+        };
+        tree.key(&s)
+            .iter()
+            .any(|&(id, _, _)| tree.insts[id as usize].name.as_deref() == Some(name))
+    };
+    for lens in stage["children"].as_array().unwrap() {
+        for field in ["grid_log2", "boss_grid_log2", "yaw_sectors", "sectors"] {
+            assert_eq!(
+                lens["params"][field].as_u64().unwrap_or(0),
+                0,
+                "{}",
+                lens["name"]
+            );
+        }
+    }
+    for step in steps {
+        let name = format!("Ascent{:02}", step["bonus"].as_u64().unwrap());
+        let lens = stage["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["name"] == name)
+            .unwrap();
+        let p = &lens["params"];
+        let mut lo: [f32; 3] = serde_json::from_value(p["min"].clone())?;
+        let hi: [f32; 3] = serde_json::from_value(p["max"].clone())?;
+        assert!(lo[1] >= step["min_y"].as_f64().unwrap() as f32);
+        assert!(lo[0] >= step["min_x"].as_f64().unwrap_or(f64::NEG_INFINITY) as f32);
+        assert!(hi[1] - lo[1] <= 2.);
+        assert!(active(&name, lo), "{name}");
+        lo[1] -= 0.25;
+        assert!(!active(&name, lo), "{name}");
+    }
+    assert!(!active("Ascent05", [-7674.3, 896., 1513.4]));
+    assert!(active("Ascent05", [-7800.02, 1186., 737.75]));
+    Ok(())
+}
+
+/// Check the complete tuple of fields emitted by each lens on the reference.
+#[test]
+fn reference_lens_variants() -> anyhow::Result<()> {
+    let (Ok(rom), Ok(movie)) = (
+        std::env::var("ABC_TRIALS_ROM"),
+        std::env::var("ABC_TRIALS_REFERENCE"),
+    ) else {
+        return Ok(());
+    };
+    assert!(std::env::var_os("VENTURI_WASM_OVERRIDE").is_some());
+    let mut game = obrrt_core::version::generator(&rom)?.create_game()?;
+    let tree = Tree::load(include_str!("../atlases/abc_trials_0xa.json"))?;
+    let mut seen = vec![std::collections::HashSet::new(); tree.insts.len()];
+    for (i, pad) in venturi::util::load_m64(&movie)?.into_iter().enumerate() {
+        assert_eq!(pad.button & A_BUTTON, 0);
+        game.step_game(pad)?;
+        let key = tree.key(&read_state(&game, i as u32 + 1, true));
+        for fields in key.chunk_by(|a, b| a.0 == b.0) {
+            let id = fields[0].0 as usize;
+            if !matches!(tree.insts[id].kind.as_str(), "Stage" | "Root") {
+                seen[id].insert(fields.to_vec());
+            }
+        }
+    }
+    for (lens, values) in tree.insts.iter().zip(&seen) {
+        assert!(
+            values.len() <= 16,
+            "{:?} emitted {} values",
+            lens.name,
+            values.len()
+        );
+    }
+    Ok(())
 }
