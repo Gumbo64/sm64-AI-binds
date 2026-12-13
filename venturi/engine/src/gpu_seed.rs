@@ -40,7 +40,7 @@ pub struct ThompsonDelta {
     /// `bit 0 = eligible (!dominated && !busy && !sp.dominated)`, `bit 1 = off_route`.
     /// Bits 2..6 = observed cost weight (0..16), 7..30 = mean simulated frames.
     pub flags: u32,
-    /// Reserved legacy progress word. Always zero for v139.
+    /// Reserved word. Zero for v139, tagged discounted lane gain for v140.
     pub prog: f32,
 }
 
@@ -327,7 +327,9 @@ pub fn connect_thompson_from_env() -> Option<Arc<GpuSidecarClient>> {
     if !info_str.contains("10") {
         return None;
     }
-    println!("GPU Thompson Op 10 connected at {addr} (full-archive global + lens-stratified sampling active)");
+    let supports_frontier = serde_json::from_slice::<serde_json::Value>(&info_bytes)
+        .is_ok_and(|info| info["op10_discounted_lane_gain"] == true);
+    println!("GPU Thompson Op 10 connected at {addr} (full-archive global + lens-stratified sampling active) supports_frontier={supports_frontier}");
     Some(client)
 }
 

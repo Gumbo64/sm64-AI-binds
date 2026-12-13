@@ -1532,6 +1532,12 @@ fn cli(v: &[&str]) -> anyhow::Result<crate::run::Args> {
 }
 
 #[test]
+fn cli_frontier_is_opt_in() {
+    assert!(!cli(&["a.json"]).unwrap().ts_frontier);
+    assert!(cli(&["a.json", "--ts-frontier"]).unwrap().ts_frontier);
+}
+
+#[test]
 fn cli_native_search_flags_parse_into_typed_config() {
     use crate::config::{GaTarget, Select, TrialGoal};
     let a = cli(&[

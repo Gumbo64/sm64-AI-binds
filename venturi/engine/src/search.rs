@@ -2831,9 +2831,27 @@ impl RolloutCost {
     }
 }
 
+/// Archive::credit discounts lane evidence after 32 visits. Shrink sparse
+/// lanes toward neutral and cap suppression of temporarily exhausted lanes.
+/// Tag the unused word so old progress values in [0,1] remain inert.
+fn lane_gain_word(succ: f32, visits: f32) -> f32 {
+    let gain = (2.0 * (succ + 4.0) / (visits + 8.0)).sqrt().clamp(0.6, 1.4);
+    f32::from_bits(0x5140_0000 | (gain * 16384.0).round() as u32)
+}
+
 #[cfg(test)]
 mod rollout_cost_tests {
     use super::RolloutCost;
+
+    #[test]
+    fn discounted_lane_wire_gain() {
+        let word = |s, n| super::lane_gain_word(s, n).to_bits();
+        assert_eq!(word(0., 0.), 0x5140_4000);
+        assert_eq!(word(16., 32.), word(0., 0.));
+        assert_eq!(word(0., 64.), 0x5140_2666);
+        assert!(word(1., 1.) < word(64., 64.));
+        assert!(word(0., 1.) > word(0., 64.));
+    }
 
     #[test]
     fn cold_and_observed_wire_flags() {
@@ -2886,6 +2904,7 @@ pub struct Search {
     time_quart: [(u64, u64); 4],
     /// v131: Full-Archive Hierarchical GPU Thompson Sampling client (Op 10 on `:18099`).
     gpu_ts: Option<Arc<crate::gpu_seed::GpuSidecarClient>>,
+    pub(crate) ts_frontier: bool,
     gpu_ts_sid: u64,
     rollout_costs: Vec<RolloutCost>,
     gpu_q_main: std::collections::VecDeque<usize>,
@@ -2894,6 +2913,9 @@ pub struct Search {
     gpu_q_window: (u32, u32),
     gpu_ts_calls: u64,
     gpu_ts_us: u64,
+    gpu_ts_pack_us: u64,
+    gpu_ts_rpc_us: u64,
+    gpu_ts_deltas: u64,
     gpu_ts_picks: u64,
     gpu_ts_rej: u64,
     pub ga: GaStats,
@@ -3539,6 +3561,7 @@ impl Search {
             visit_hist: [(0, 0); 4],
             time_quart: [(0, 0); 4],
             gpu_ts: crate::gpu_seed::connect_thompson_from_env(),
+            ts_frontier: false,
             rollout_costs: Vec::new(),
             gpu_ts_sid: ((std::process::id() as u64) << 32) ^ seed.wrapping_mul(0x9E37_79B9_7F4A_7C15),
             gpu_q_main: std::collections::VecDeque::new(),
@@ -3547,6 +3570,9 @@ impl Search {
             gpu_q_window: (0, 0),
             gpu_ts_calls: 0,
             gpu_ts_us: 0,
+            gpu_ts_pack_us: 0,
+            gpu_ts_rpc_us: 0,
+            gpu_ts_deltas: 0,
             gpu_ts_picks: 0,
             gpu_ts_rej: 0,
             ga: Default::default(),
@@ -4606,6 +4632,7 @@ impl Search {
         }
 
         // Refill batch of 64 exact global + 2-level hierarchical lens-stratified picks from RTX GPU!
+        let pack_start = Instant::now();
         let (reset, dirty_ids) = self.archive.take_dirty_gpu();
         let mut deltas = Vec::with_capacity(dirty_ids.len());
         let sp_ref = self.speed.as_ref();
@@ -4627,10 +4654,17 @@ impl Search {
                 frames: c.frames,
                 lane_hash,
                 flags: cost.flags(elig, off_route),
-                prog: 0.0,
+                // All dirty rows in a lane carry the same current snapshot.
+                prog: if self.ts_frontier {
+                    self.archive.groups[c.group as usize].lanes.get(c.lane as usize)
+                        .map_or(0.0, |l| lane_gain_word(l.succ, l.visits))
+                } else {
+                    0.0
+                },
             });
         }
         let seed: u32 = self.rng.random();
+        let rpc_start = Instant::now();
         let Ok((gpu_us, _n_elig, picks)) = client.thompson_batch(
             self.gpu_ts_sid,
             reset,
@@ -4644,6 +4678,9 @@ impl Search {
         ) else {
             return None;
         };
+        self.gpu_ts_rpc_us += rpc_start.elapsed().as_micros() as u64;
+        self.gpu_ts_pack_us += (rpc_start - pack_start).as_micros() as u64;
+        self.gpu_ts_deltas += deltas.len() as u64;
         self.gpu_ts_calls += 1;
         self.gpu_ts_us += gpu_us as u64;
         self.gpu_ts_picks += picks.len() as u64;
@@ -7252,10 +7289,14 @@ impl Search {
                 0.0
             };
             format!(
-                " | gpu_op10={}calls/{}us(rej={:.1}%)",
+                " | gpu_op10={}calls/{}us(rej={:.1}%) dirty={} pack={}us rpc={}us ts_frontier={}",
                 self.gpu_ts_calls,
                 self.gpu_ts_us / self.gpu_ts_calls,
-                rej_pct
+                rej_pct,
+                self.gpu_ts_deltas / self.gpu_ts_calls,
+                self.gpu_ts_pack_us / self.gpu_ts_calls,
+                self.gpu_ts_rpc_us / self.gpu_ts_calls,
+                self.ts_frontier
             )
         } else {
             String::new()
