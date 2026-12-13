@@ -842,6 +842,50 @@ pub(super) fn bounce_policy(
     target: Point,
     buttons: obrrt_core::ButtonConstraints,
 ) -> Option<PadPolicy> {
+    // A fast rollout landing gives enough speed for an immediate dive.
+    // Brake in the air to meet the approaching Spindrift on descent.
+    if start.action == 0x0c00_0232
+        && start.forward_vel > 40.
+        && !start.holding
+        && target[1] - start.pos[1] > 800.
+        && let Some(actor) = start.objects().iter().find(|o| {
+            o.bhv_name() == "bhvSpindrift"
+                && (o.pos[1] - start.pos[1]).abs() < 50.
+                && (900. ..1150.).contains(&start.hdist(o.pos))
+        })
+    {
+        let id = actor.id;
+        // Bias toward the launch lane to preserve forward speed in the twirl.
+        let mut exit = target;
+        let side = if (target[0] - start.pos[0]).abs() > (target[2] - start.pos[2]).abs() {
+            2
+        } else {
+            0
+        };
+        exit[side] += (start.pos[side] - target[side]).clamp(-75., 75.);
+        return Some(PadPolicy::new(move |states, _| {
+            let s = states.last().unwrap();
+            let aiming = s
+                .objects()
+                .iter()
+                .find(|o| o.id == id)
+                .map_or(target, |o| o.pos);
+            let attack = matches!(s.action, WALKING | DIVE_SLIDE) && s.prev_button & B_BUTTON == 0;
+            let (x, y) = if s.action == DIVE && s.forward_vel > 35. {
+                crate::moves::stick_dir(s, s.yaw as f32 * RAD + std::f32::consts::PI)
+            } else {
+                crate::moves::camera_stick(
+                    s,
+                    if s.pos[1] > states[0].pos[1] + 140. {
+                        exit
+                    } else {
+                        aiming
+                    },
+                )
+            };
+            buttons.apply(GamePad::new(if attack { B_BUTTON } else { 0 }, x, y))
+        }));
+    }
     if start.action != ROLLOUT || start.holding || target[1] < start.pos[1] + 100. {
         return None;
     }
@@ -947,8 +991,20 @@ pub(super) fn rebound(
             buttons.apply(GamePad::new(0, x, y))
         };
         let yaw = s.yaw as f32 * RAD;
+        // Keep the kick heading as a fixed basis through the dive.
+        // Reverse pressure early enough to clear the corner pickup.
+        let approach = states[0].yaw as f32 * RAD;
+        let aim = |offset: f32, b| {
+            let rel = approach - offset * side as f32 - s.cam_yaw as f32 * RAD;
+            buttons.apply(GamePad::new(
+                b,
+                (128. * rel.sin()).round() as i8,
+                (-128. * rel.cos()).round() as i8,
+            ))
+        };
         match s.action {
             SLIDE_KICK | SLIDE_KICK_SLIDE => steer(yaw + std::f32::consts::PI),
+            WALKING if (28.6..29.).contains(&s.forward_vel) => aim(0.813, 0),
             WALKING if s.forward_vel < 29. && s.hdist(target) < 1600. => {
                 let [dx, _, dz] = sub(target, s.pos);
                 let desired = if s.forward_vel < 17. {
@@ -960,19 +1016,22 @@ pub(super) fn rebound(
                 steer(s.yaw.wrapping_add(turn) as f32 * RAD)
             }
             WALKING if s.forward_vel >= 29. && s.prev_button & B_BUTTON == 0 => {
-                let (x, y) = crate::moves::camera_stick(s, target);
-                buttons.apply(GamePad::new(B_BUTTON, x, y))
+                aim(std::f32::consts::FRAC_PI_2, B_BUTTON)
             }
+            DIVE => aim(std::f32::consts::FRAC_PI_2, 0),
+            DIVE_SLIDE => aim(std::f32::consts::FRAC_PI_2, B_BUTTON),
             ROLLOUT => {
                 let bounced = states
                     .windows(2)
                     .any(|w| w[0].action == ROLLOUT && w[1].vel[1] > w[0].vel[1] + 5.);
-                let offset = if bounced || s.vel[1] <= -22. {
-                    1.52
-                } else {
-                    -2.48
-                };
-                steer(yaw + offset * side as f32)
+                aim(
+                    if bounced || s.vel[1] <= -22. {
+                        -0.56
+                    } else {
+                        3.451
+                    },
+                    0,
+                )
             }
             _ => base.pad(states, inputs),
         }

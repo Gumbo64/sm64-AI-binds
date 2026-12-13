@@ -73,23 +73,236 @@ impl Contact {
             o.slot == self.slot && (o.id == self.id || penguin)
         })
     }
+    /// Bait the slam. Loop outside the falling body at running speed
+    /// so the slide ends just before the near edge of its back.
+    fn board_whomp(self, buttons: ButtonConstraints) -> PadPolicy {
+        PadPolicy::new(move |states, _| {
+            let s = states.last().unwrap();
+            let Some(o) = self.live(s) else {
+                return buttons.apply(GamePad::default());
+            };
+            let [x, y, z] = o.home;
+            let turn = states
+                .windows(2)
+                .position(|w| w[0].pos[0] > x - 750. && w[1].pos[0] <= x - 750.)
+                .map(|i| states.len() - 1 - i);
+            let (aim, attack) = if o.action < 3 {
+                ([x, y, z + 249.], false)
+            } else if let Some(n) = turn {
+                if n <= 14 {
+                    let yaw = s.yaw as f32 * RAD - 0.75;
+                    (add(s.pos, [500. * yaw.sin(), 0., 500. * yaw.cos()]), false)
+                } else {
+                    ([x, y, z + 199.], n == 19 || s.action == solver::DIVE_SLIDE)
+                }
+            } else {
+                ([x - 910., y, z + 619.], false)
+            };
+            let (sx, sy) = crate::moves::camera_stick(s, aim);
+            buttons.apply(GamePad::new(if attack { B_BUTTON } else { 0 }, sx, sy))
+        })
+    }
+    /// Stand partway along the back until it tilts, then walk uphill.
+    /// Cut across the top and use the moving edge to recapture dives.
+    fn ride_whomp(self, buttons: ButtonConstraints) -> PadPolicy {
+        PadPolicy::new(move |states, _| {
+            let s = states.last().unwrap();
+            let Some(o) = self.live(s) else {
+                return buttons.apply(GamePad::default());
+            };
+            let [x, y, z] = o.home;
+            // The upright cap is 430 above home and extends 150 to
+            // either side. Buffer only the final dive near its right lip.
+            let top = states
+                .iter()
+                .position(|q| q.floor_obj == Some(self.slot) && q.pos[1] == y + 430.);
+            let (aim, b) = if let Some(t) = top {
+                let aim = if states.len() - 1 - t < 7 {
+                    [x - 54., y, z + 599.]
+                } else {
+                    [self.target[0], y, z + 169.]
+                };
+                let b = if s.play_mode == 2
+                    || (s.action == solver::DIVE_SLIDE && s.pos[0] > x + 125.)
+                {
+                    edge::buffered_roll(s)
+                } else if s.action == solver::FREEFALL && s.prev_button & B_BUTTON == 0 {
+                    if s.pos[0] > x + 110. {
+                        B_BUTTON | obrrt_core::buttons::START_BUTTON
+                    } else {
+                        B_BUTTON
+                    }
+                } else {
+                    0
+                };
+                (aim, b)
+            } else if states.len() <= 7 || s.pos[1] > y + 150. {
+                ([x, y, z + 509.], 0)
+            } else {
+                return buttons.apply(GamePad::default());
+            };
+            let (sx, sy) = crate::moves::camera_stick(s, aim);
+            buttons.apply(GamePad::new(b, sx, sy))
+        })
+    }
+    /// A high step needs two impulses. Draw the Goomba beyond its leash,
+    /// loop around it and roll across its return path. A glancing hit near
+    /// the top of its jump makes it jump again under airborne Mario.
+    fn goomba_rebound(self, buttons: ButtonConstraints) -> PadPolicy {
+        PadPolicy::new(move |states, _| {
+            let s = states.last().unwrap();
+            let Some(o) = self.live(s) else {
+                return buttons.apply(GamePad::default());
+            };
+            let [x, y, z] = o.home;
+            let steer = |dx: f32, dz: f32, b| {
+                let (sx, sy) = crate::moves::camera_stick(s, [x + dx, y, z + dz]);
+                buttons.apply(GamePad::new(b, sx, sy))
+            };
+            let wait = || buttons.apply(GamePad::default());
+            // Let the actor close twice. The first ground hit provides
+            // invincibility for the cut back through the chase lane.
+            let Some(lead) = states.iter().position(|q| q.pos[0] >= x + 320.) else {
+                return if s.pos[0] < x + 80. {
+                    steer(186., 19., 0)
+                } else {
+                    steer(1056., -1., 0)
+                };
+            };
+            let Some(cut) = states[lead..]
+                .iter()
+                .position(|q| self.live(q).is_some_and(|a| a.pos[0] > x + 780.))
+            else {
+                return if o.pos[0] < x + 230. || s.pos[0] >= x + 650. {
+                    wait()
+                } else {
+                    steer(906., -1., 0)
+                };
+            };
+            let retreat = &states[lead + cut..];
+            if !retreat.iter().any(|q| q.pos[0] < x + 610.) {
+                return steer(-344., -51., 0);
+            }
+            let Some(brake) = retreat.iter().position(|q| q.pos[2] > z + 480.) else {
+                return steer(506., 749., 0);
+            };
+            // Cross the lane only after the Goomba starts coming home.
+            let Some(run) = retreat[brake..]
+                .iter()
+                .position(|q| self.live(q).is_some_and(|a| a.pos[0] < x + 1018.5))
+            else {
+                return wait();
+            };
+            if !retreat[brake + run..].iter().any(|q| q.pos[0] > x + 840.) {
+                return steer(1056., 639., 0);
+            }
+            let attack = s.action == solver::WALKING && s.forward_vel >= 29. && s.pos[2] < z + 340.
+                || s.action == solver::DIVE_SLIDE;
+            steer(1011., -401., if attack { B_BUTTON } else { 0 })
+        })
+    }
+
+    /// Let Boo approach from behind, face it to freeze it, then run past
+    /// and turn at walking speed. Braking to reverse lets it fade before
+    /// the stomp. The atlas target is on the outside of the return lane.
+    fn boo_turn(self, buttons: ButtonConstraints) -> PadPolicy {
+        PadPolicy::new(move |states, _| {
+            let s = states.last().unwrap();
+            let [x, y, z] = self.target;
+            let lane = |back: f32, side: f32| [x - back, y, z + side];
+            let run = |p, b| {
+                let (x, y) = crate::moves::camera_stick(s, p);
+                buttons.apply(GamePad::new(b, x, y))
+            };
+            let Some(stop) = states.iter().position(|q| q.pos[0] >= x - 315.) else {
+                return run(lane(50., 679.), 0);
+            };
+            let Some(retreat) = states[stop..]
+                .iter()
+                .position(|q| self.live(q).is_some_and(|o| o.pos[0] >= x - 365.))
+            else {
+                return buttons.apply(GamePad::default());
+            };
+            let Some(turn) = states[stop + retreat..]
+                .iter()
+                .position(|q| q.pos[0] <= x - 1100.)
+            else {
+                return run(lane(1500., 699.), 0);
+            };
+            // Walking turns at most 0x800 per update. Aim at the intercept
+            // for the last two updates of the half turn.
+            let turning = states.len() - 1 - stop - retreat - turn;
+            if turning < 14 {
+                let yaw = s.yaw as f32 * RAD - 0.6;
+                return run(add(s.pos, [500. * yaw.sin(), 0., 500. * yaw.cos()]), 0);
+            }
+            let attack = turning >= 15
+                && (s.action == solver::WALKING && s.forward_vel > 29.
+                    || s.action == solver::DIVE_SLIDE);
+            run(
+                if s.action == solver::ROLLOUT {
+                    lane(0., 799.)
+                } else {
+                    lane(300., -51.)
+                },
+                if attack { B_BUTTON } else { 0 },
+            )
+        })
+    }
     /// Walk in front of the Goomba along the home-to-exit axis. Outside
     /// its normal chase radius, turn back for contact as invincibility
-    /// expires. This seeds the approach only. Launch still requires the
-    /// real stomp and landing, and the ordinary launch plans stay available.
+    /// expires. After the last hit, retreat through the recovery hearts
+    /// and build speed for a dive and rollout onto the moving actor.
     fn escort(self, buttons: ButtonConstraints) -> PadPolicy {
         const CHASE_RADIUS: f32 = 1000.;
         const LEAD: f32 = 285.;
         PadPolicy::new(move |states, _| {
             let s = states.last().unwrap();
             let Some(o) = self.live(s) else {
-                return buttons.apply(GamePad::default());
+                let (x, y) = crate::moves::camera_stick(s, self.target);
+                return buttons.apply(GamePad::new(0, x, y));
             };
+
             let [dx, _, dz] = sub(self.target, o.home);
             let length = dx.hypot(dz).max(1.);
             let forward = [dx / length, 0., dz / length];
             let from_home = obrrt_core::target::dot(sub(o.pos, o.home), forward);
             let ahead = obrrt_core::target::dot(sub(s.pos, o.pos), forward);
+            // Latch the final hit across the return trip. A further hit
+            // beyond the last heart can be fatal.
+            if states.iter().rev().take(230).any(|q| {
+                q.action == 0x20464
+                    && self.live(q).is_some_and(|a| {
+                        obrrt_core::target::dot(sub(self.target, a.pos), forward) < 380.
+                    })
+            }) {
+                let returning = states
+                    .iter()
+                    .rev()
+                    .take(80)
+                    .any(|q| q.hdist(self.target) > 2320.);
+                let aim = if returning {
+                    add(o.pos, scale(forward, -40.))
+                } else {
+                    add(self.target, scale(forward, -2600.))
+                };
+                let (x, y) = crate::moves::camera_stick(
+                    s,
+                    if s.action == solver::ROLLOUT && (s.vel[1] < 0. || s.pos[1] > s.floor_y + 100.)
+                    {
+                        self.target
+                    } else {
+                        aim
+                    },
+                );
+                let dive = returning
+                    && s.action == solver::WALKING
+                    && s.forward_vel >= 29.
+                    && s.hdist(o.pos) < 1135.
+                    && s.vel[0] * forward[0] + s.vel[2] * forward[2] > 25.;
+                let roll = s.action == solver::DIVE_SLIDE && s.prev_button & B_BUTTON == 0;
+                return buttons.apply(GamePad::new(if dive || roll { B_BUTTON } else { 0 }, x, y));
+            }
             let lane = add(o.home, scale(forward, from_home));
             let waypoint = if from_home < CHASE_RADIUS {
                 add(lane, scale(forward, LEAD))
@@ -103,14 +316,19 @@ impl Contact {
                     .unwrap_or_default();
                 let ticks = ((s.hdist(o.pos) - 45.) / s.forward_vel.max(12.)).clamp(0., 12.);
                 let cross = sub(lane, o.pos);
-                let bias = scale(cross, 11. / cross[0].hypot(cross[2]).max(11.));
+                let limit = if states.iter().rev().take(60).any(|q| q.action == 0x20464) {
+                    3.
+                } else {
+                    11.
+                };
+                let bias = scale(cross, limit / cross[0].hypot(cross[2]).max(limit));
                 add(
                     add(add(o.pos, scale(vel, ticks)), scale(forward, 43.)),
                     bias,
                 )
             };
             if s.action == 0x0c00_0232
-                || (s.invinc_timer > ((s.hdist(o.pos) - 65.) / 14.).round().clamp(1., 14.) as i16
+                || (s.invinc_timer > ((s.hdist(o.pos) - 43.) / 14.).round().clamp(1., 14.) as i16
                     && s.forward_vel <= 0.
                     && from_home >= CHASE_RADIUS)
             {
@@ -305,18 +523,18 @@ impl Objective for Contact {
             Launch => {
                 // A stomp can despawn the actor on the impulse frame. Remember
                 // proximity on the preceding update, then score the actual landing.
+                // The first hit can change a rollout into air knockback.
+                // Keep tracking the same nearby actor until the upward impulse.
+                let airborne = matches!(s.action, solver::ROLLOUT | 0x0102_08b0 | 0x0102_08b1);
                 if m.flags == 1
-                    && (s.action == GRABBED
-                        || (s.action == solver::ROLLOUT && s.vel[1] > m.f[0] as f32 + 8.))
+                    && (s.action == GRABBED || (airborne && s.vel[1] > m.f[0] as f32 + 8.))
                 {
                     m.flags = 2;
                 }
                 m.f[0] = s.vel[1] as f64;
                 if m.flags != 2 {
-                    m.flags = u32::from(
-                        s.action == solver::ROLLOUT
-                            && actor.is_some_and(|o| dist(o.pos, s.pos) < 500.),
-                    );
+                    m.flags =
+                        u32::from(airborne && actor.is_some_and(|o| dist(o.pos, s.pos) < 500.));
                 }
                 m.flags == 2 && landed && dist(s.pos, self.target) < 140.
             }
@@ -369,7 +587,19 @@ impl Objective for Contact {
                         && start.hdist(o.home) < 1000.
                         && self.target[1] > start.pos[1] + 150.
                 }) {
-                    plans.push((300, self.escort(buttons)));
+                    plans.push((2250, self.escort(buttons)));
+                }
+                if self.live(start).is_some_and(|o| {
+                    o.bhv_name() == "bhvGoomba"
+                        && (1050. ..1150.).contains(&(self.target[0] - o.home[0]))
+                }) && self.target[1] - start.pos[1] > 320.
+                {
+                    plans.push((300, self.goomba_rebound(buttons)));
+                }
+                if self.live(start).is_some_and(|o| o.bhv_name() == "bhvBoo")
+                    && self.target[0] - start.pos[0] > 1500.
+                {
+                    plans.push((360, self.boo_turn(buttons)));
                 }
                 plans.push((100, self.launch(buttons, false)));
                 plans.push((100, self.launch(buttons, true)));
@@ -377,6 +607,16 @@ impl Objective for Contact {
             }
             _ => self.carry(buttons),
         };
+        if let Some(o) = self.live(start)
+            && o.bhv_name() == "bhvSmallWhomp"
+        {
+            if self.mode == Board && o.action == 0 && o.pos[0] - start.pos[0] > 900. {
+                return vec![(200, self.board_whomp(buttons)), (180, policy)];
+            }
+            if self.mode == Exit && o.action == 6 && start.pos[1] - o.home[1] < 110. {
+                return vec![(160, self.ride_whomp(buttons)), (180, policy)];
+            }
+        }
         vec![(180, policy)]
     }
 }
