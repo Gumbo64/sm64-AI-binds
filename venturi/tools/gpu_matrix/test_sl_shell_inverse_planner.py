@@ -43,6 +43,34 @@ class ShellTests(unittest.TestCase):
         )
         return tuple(t.item() for t in result)
 
+    def test_red6_order_matches_live_replay(self):
+        frames = torch.tensor([101813, 101814, 101810, 101836, 101813, 101809])
+        coins = torch.tensor([77, 92, 94, 93, 93, 76])
+        order = sl.exit_order(frames, coins).tolist()
+        self.assertEqual(order, [4, 3, 2, 0, 5, 1])
+        keys = [sl.exit_key(f, c) for f, c in zip(frames.tolist(), coins.tolist())]
+        self.assertEqual(order, sorted(range(len(keys)), key=keys.__getitem__))
+
+    def test_red6_identity(self):
+        row = {"approach": {
+            "5": {"behavior": sl.YELLOW, "pos": [-529, 1050, -5329]},
+            "6": {"behavior": sl.RED, "pos": [416, 1050, -4522]},
+            "7": {"behavior": sl.RED, "pos": [-529, 1050, -5329]},
+        }}
+        self.assertEqual(sl.red6_slot(row), 7)
+        del row["approach"]["7"]
+        with self.assertRaises(ValueError):
+            sl.red6_slot(row)
+
+    def test_exit_timing(self):
+        self.assertEqual(sl.exit_heading(101944), (-12700, False))
+        jumps = [f for f in range(101804, 101951) if sl.exit_heading(f)[1]]
+        self.assertEqual(jumps, [101830, *range(101860, 101866)])
+        with self.assertRaises(ValueError):
+            sl.exit_heading(101803)
+        with self.assertRaises(ValueError):
+            sl.coverage({}, {}, 100, 110, "cpu", turns=True, aim=110)
+
     def test_deadzone_and_wrap(self):
         angle, power = self.model.stick(
             torch.tensor([7, 8, 127]),
