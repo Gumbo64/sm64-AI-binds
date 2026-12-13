@@ -15,6 +15,7 @@ use obrrt_core::{
     },
 };
 
+const OUTWARD_LIMIT: usize = 900;
 const RAD: f32 = std::f32::consts::TAU / 65536.;
 const HOLD_DECELERATING: u32 = 0x44b;
 const HOLD_FREEFALL: u32 = 0x0100_08a1;
@@ -33,10 +34,12 @@ struct Contact {
     mode: ContactMode,
     target: Point,
     weight: f64,
+    lip: Option<Point>,
 }
 
 pub(super) fn bind(
     s: &St,
+    mem: &[u8],
     b: &BoundDirective,
     slot: u16,
     behavior: &str,
@@ -47,6 +50,16 @@ pub(super) fn bind(
         .objects()
         .iter()
         .find(|o| o.slot == slot && o.bhv_name() == behavior)?;
+    let lip = if mode == Launch
+        && behavior == "bhvGoomba"
+        && o.home[1] == target[1]
+        && target[1] > s.pos[1] + 200.
+        && s.hdist(target) > 1000.
+    {
+        Contact::upper_edge(s.pos, target, &obrrt_core::geo::read_floors(mem).0)
+    } else {
+        None
+    };
     let range = if mode == Launch && behavior == "bhvGoombaTripletSpawner" {
         if s.objects()
             .iter()
@@ -57,6 +70,8 @@ pub(super) fn bind(
             return None;
         }
         3100.
+    } else if lip.is_some() {
+        2400.
     } else {
         1600.
     };
@@ -73,10 +88,117 @@ pub(super) fn bind(
         mode,
         target,
         weight: b.weight,
+        lip,
     }))
 }
 
 impl Contact {
+    /// Project the landing onto the exposed edge facing the lower runway.
+    fn upper_edge(start: Point, target: Point, floors: &[obrrt_core::geo::Tri]) -> Option<Point> {
+        let delta = sub(start, target);
+        let axis = if delta[0].abs() > delta[2].abs() {
+            0
+        } else {
+            2
+        };
+        let dir = delta[axis].signum();
+        let supported = |p: Point| {
+            obrrt_core::geo::floor_below(floors, p[0], p[2], target[1] + 1.)
+                .is_some_and(|h| (h - target[1]).abs() < 1.)
+        };
+        if !supported(target) {
+            return None;
+        }
+        floors
+            .iter()
+            .filter(|t| t.n[1] > 0.99)
+            .flat_map(|t| t.v)
+            .filter_map(|v| {
+                let d = (v[axis] - target[axis]) * dir;
+                if (v[1] - target[1]).abs() > 1. || !(100. ..500.).contains(&d) {
+                    return None;
+                }
+                let mut p = target;
+                p[axis] = v[axis] - dir * 5.;
+                if !supported(p) {
+                    return None;
+                }
+                p[axis] += dir * 10.;
+                if supported(p) {
+                    return None;
+                }
+                p[axis] = v[axis];
+                Some(p)
+            })
+            .min_by(|a, b| dist(*a, target).total_cmp(&dist(*b, target)))
+    }
+
+    /// A patrol beyond its home leash can only hop at a walk-timer turn.
+    /// Run and brake across the lower deck to vary dust RNG. Cut back on
+    /// the final approach, leaving a full dive and rollout to meet the drop.
+    fn outward(self, buttons: ButtonConstraints, lip: Point) -> PadPolicy {
+        use obrrt_core::target::dot;
+        let [dx, _, dz] = sub(lip, self.target);
+        let out = scale([dx, 0., dz], 1. / dx.hypot(dz));
+        let side = [-out[2], 0., out[0]];
+        let x = move |p| dot(sub(p, lip), out);
+        let z = move |p| dot(sub(p, lip), side);
+        let p = move |x, z| add(lip, add(scale(out, x), scale(side, z)));
+        PadPolicy::new(move |states, _| {
+            let s = states.last().unwrap();
+            let idle = buttons.apply(GamePad::default());
+            let Some(o) = self.live(s) else { return idle };
+            let gap = -x(o.pos);
+            let mut button = 0;
+            if s.pos[1] > lip[1] - 100. {
+                let (a, b) = crate::moves::stick_dir(s, s.yaw as f32 * RAD + std::f32::consts::PI);
+                return buttons.apply(GamePad::new(0, a, b));
+            }
+            let aim = if gap > 386. {
+                return idle;
+            } else if gap >= 290. {
+                if x(s.pos) <= 1280. {
+                    p(1300., 50.)
+                } else if s.forward_vel < 15. {
+                    p(1100., -450.)
+                } else {
+                    return idle;
+                }
+            } else if gap > 30. {
+                if x(s.pos) > 1580. {
+                    return idle;
+                }
+                p(1700., 50.)
+            } else if z(s.pos) > -330. && dot(s.vel, side) <= 0. {
+                p(1650., -850.)
+            } else {
+                let prev = states.iter().rev().nth(1).and_then(|q| self.live(q));
+                let yaw = o.yaw as f32 * RAD;
+                let outward = dot([yaw.sin(), 0., yaw.cos()], out) > 0.;
+                // A repeated hop gains one unit on its last rising tick.
+                let apex = o.action == 2
+                    && o.pos[1] > lip[1] + 60.
+                    && outward
+                    && prev.is_some_and(|a| a.pos[1] + 1. >= o.pos[1]);
+                let falling = o.pos[1] < lip[1] && prev.is_some_and(|a| a.pos[1] > o.pos[1]);
+                if s.prev_button & B_BUTTON == 0
+                    && ((s.action == solver::WALKING && s.forward_vel >= 29. && apex)
+                        || (s.action == solver::DIVE_SLIDE && falling))
+                {
+                    button = B_BUTTON;
+                }
+                // Stay outside the chase radius until the enemy drops below
+                // rollout height, then close the lateral gap.
+                if matches!(s.action, DIVE | solver::DIVE_SLIDE | solver::ROLLOUT) {
+                    add(o.pos, scale(side, 200.))
+                } else {
+                    o.pos
+                }
+            };
+            let (a, b) = crate::moves::camera_stick(s, aim);
+            buttons.apply(GamePad::new(button, a, b))
+        })
+    }
     fn live<'a>(&self, s: &'a St) -> Option<&'a Obj> {
         s.objects().iter().find(|o| {
             // Picking up a baby penguin switches its behavior in place.
@@ -766,6 +888,14 @@ impl Contact {
 }
 
 impl Objective for Contact {
+    // The patrol can spend hundreds of ticks outside the run-up window.
+    // Preserve the entire feedback policy across that zero-progress wait.
+    fn fixed(&self) -> Option<obrrt_core::Budget> {
+        self.lip.map(|lip| obrrt_core::Budget::Policy {
+            limit: OUTWARD_LIMIT,
+            policy: self.outward(ButtonConstraints::default(), lip),
+        })
+    }
     fn kind(&self) -> &'static str {
         self.kind
     }
@@ -884,6 +1014,9 @@ impl Objective for Contact {
             Exit => edge::transfer(self.target, buttons),
             Launch => {
                 let mut plans = Vec::new();
+                if let Some(lip) = self.lip {
+                    plans.push((OUTWARD_LIMIT, self.outward(buttons, lip)));
+                }
                 if let Some(o) = self.live(start)
                     && o.bhv_name() == "bhvGoombaTripletSpawner"
                 {
@@ -957,6 +1090,72 @@ mod tests {
     use obrrt_core::buttons::A_BUTTON;
     use std::sync::Arc;
 
+    #[test]
+    fn exposed_edge_ignores_internal_floor_seams() {
+        use obrrt_core::geo::Tri;
+        let mut floors = Vec::new();
+        let landing = [100., 300., 200.];
+        let start = [100., 0., 1800.];
+        for z in [100., 350., 500.] {
+            let a = [0., 300., z];
+            let b = [200., 300., z];
+            let c = [0., 300., z + 250.];
+            let d = [200., 300., z + 250.];
+            for v in [[a, c, b], [b, c, d]] {
+                floors.push(Tri {
+                    v,
+                    n: [0., 1., 0.],
+                    kind: 0,
+                    room: 0,
+                });
+            }
+        }
+        assert_eq!(Contact::upper_edge(start, landing, &floors), None);
+        floors.truncate(4);
+        assert_eq!(
+            Contact::upper_edge(start, landing, &floors),
+            Some([100., 300., 600.])
+        );
+    }
+
+    #[test]
+    fn outward_roll_needs_a_live_drop_and_a_fresh_button() {
+        let actor = obj("bhvGoomba", 7, [200., 300., -500.], 0, 1);
+        let contact = Contact {
+            kind: "Inverse::EnemyLure",
+            slot: actor.slot,
+            id: actor.id,
+            mode: Launch,
+            target: [200., 300., -250.],
+            weight: 1.,
+            lip: Some([200., 300., 0.]),
+        };
+        let state = |y, prev_button| {
+            let mut o = actor.clone();
+            o.pos = [200., y, 4.];
+            St {
+                action: solver::DIVE_SLIDE,
+                pos: [600., 20., 450.],
+                prev_button,
+                objects: Some(Arc::new(vec![o])),
+                ..Default::default()
+            }
+        };
+        let roll = |y, prev, forbid| {
+            let policy = contact.outward(
+                ButtonConstraints::new(forbid, 0).unwrap(),
+                contact.lip.unwrap(),
+            );
+            policy
+                .pad(&[state(295., 0), state(y, prev)], &[GamePad::default()])
+                .button
+        };
+        assert_eq!(roll(285., 0, A_BUTTON), B_BUTTON);
+        assert_eq!(roll(297., 0, A_BUTTON), 0);
+        assert_eq!(roll(285., B_BUTTON, A_BUTTON), 0);
+        assert_eq!(roll(285., 0, A_BUTTON | B_BUTTON), 0);
+    }
+
     fn binding(behavior: &str, mode: &str) -> BoundDirective {
         serde_json::from_value(serde_json::json!({
             "kind":"Inverse::EnemyLure","weight":1,
@@ -987,8 +1186,16 @@ mod tests {
                 objects: Some(Arc::new(vec![actor.clone()])),
                 ..Default::default()
             };
-            let objective =
-                bind(&s, &binding(name, "Throw"), 7, name, Throw, [0., 0., 400.]).unwrap();
+            let objective = bind(
+                &s,
+                &[],
+                &binding(name, "Throw"),
+                7,
+                name,
+                Throw,
+                [0., 0., 400.],
+            )
+            .unwrap();
             let start = s.clone();
             let pad = |s: &St, forbid| {
                 objective.gen0_policies_with_buttons(s, ButtonConstraints::new(forbid, 0).unwrap())
