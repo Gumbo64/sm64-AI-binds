@@ -2723,10 +2723,10 @@ def _parse_button_mask(flag, spec):
 
 
 # Host/container settings the search may inherit; every other OSS_* / VENTURI_* / OBRRT_* is stripped.
-CHILD_ENV_ALLOW = ("OSS_ROM", "VENTURI_ALLOW_STALE", "RAYON_NUM_THREADS",
+CHILD_ENV_ALLOW = ("OSS_ROM", "VENTURI_ALLOW_STALE", "VENTURI_WASM_OVERRIDE", "RAYON_NUM_THREADS",
                    "OSS_GPU_SIDECAR", "OSS_GPU_N_TRAJ", "OSS_GPU_HORIZON", "OSS_GPU_TOP_K")
 # atlas_search flags this wrapper always (or conditionally) passes itself: never also after `--`.
-WRAPPER_OWNED_FLAGS = ("--minutes", "--rng-seed", "--rom", "--threads", "--save-budget-mb", "--out",
+WRAPPER_OWNED_FLAGS = ("--minutes", "--rng-seed", "--rom", "--rom-file", "--wasm-override", "--threads", "--save-budget-mb", "--out",
                        "--export-m64", "--seed", "--load-m64", "--load-run", "--transplant-run",
                        "--trial-from", "--trial-goal",
                        "--speed-from", "--rng-targets", "--forbid-buttons", "--hold-buttons",
@@ -3687,7 +3687,16 @@ def cmd_run(args):
 
     # Resolve guide and seed alignment before checking or rebuilding binaries.
     rom_tag = args.rom
-    rom_path = ROM_FILE[rom_tag]
+    custom_rom_file = getattr(args, "rom_file", None)
+    if custom_rom_file:
+        if not os.path.isfile(custom_rom_file):
+            raise CliError(f"--rom-file not found: {custom_rom_file}")
+        rom_path = os.path.abspath(custom_rom_file)
+    else:
+        rom_path = ROM_FILE[rom_tag]
+    wasm_override = getattr(args, "wasm_override", None)
+    if wasm_override and not os.path.isfile(wasm_override):
+        raise CliError(f"--wasm-override not found: {wasm_override}")
     extra = list(args.extra)
     if extra and extra[0] == "--":
         extra = extra[1:]
@@ -3796,6 +3805,8 @@ def cmd_run(args):
     # Child env: strip every inherited OSS_* / VENTURI_* / OBRRT_* knob except the host settings in
     # CHILD_ENV_ALLOW, so a stale `export OSS_CORRIDOR=...` from an earlier shell can never leak in.
     child_env, stripped = child_env_for_search(os.environ)
+    if wasm_override:
+        child_env["VENTURI_WASM_OVERRIDE"] = os.path.abspath(wasm_override)
     if stripped:
         sys.stderr.write(
             f"[venturi_cli] WARN: stripped inherited env var(s) {', '.join(stripped)} from the search.\n"
@@ -3887,6 +3898,13 @@ def cmd_run(args):
 
     # 5. Auto-verify exported .m64 from Frame 0
     if os.path.isfile(export_m64):
+        if custom_rom_file:
+            sys.stderr.write(
+                f"[venturi_cli] Custom --rom-file export written: {export_m64} "
+                f"(skipping retail {rom_tag.upper()} auto-verify; verify against {rom_path}).\n"
+            )
+            sys.stderr.write(f"[venturi_cli] NEXT: python3 tools/venturi_cli.py diagnose {out_dir}\n")
+            return 0
         v_args = [sys.executable, os.path.abspath(__file__), "verify", export_m64, "--rom", rom_tag]
         if args.expect_stars is not None:
             v_args += ["--expect-stars", str(args.expect_stars)]
@@ -4881,6 +4899,8 @@ def main(argv=None):
     sp.add_argument("--rng-seed", type=int, default=1,
                     help="search-engine RNG seed (default 1). NOT the game RNG and NOT the .m64 --seed prefix")
     sp.add_argument("--rom", choices=["jp", "us"], default="jp")
+    sp.add_argument("--rom-file", help="custom ROM path (e.g. isolated ROM-hack cartridge such as ABC Trials)")
+    sp.add_argument("--wasm-override", help="isolated WASM module path passed via VENTURI_WASM_OVERRIDE (hack ROMs only)")
     sp.add_argument("--threads", type=int, default=4)
     sp.add_argument("--save-budget-mb", type=int, default=2000)
     sp.add_argument("--seed", help="prefix .m64 to start the search from (verified Frame-0 movie)")
