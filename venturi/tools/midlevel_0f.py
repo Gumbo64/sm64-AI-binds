@@ -870,6 +870,9 @@ def cmd_mine(args: argparse.Namespace) -> int:
 def cmd_solve(args: argparse.Namespace) -> int:
     if getattr(args, "compose", "mitm") == "replay":
         return cmd_solve_compose(args)
+    if getattr(args, "min_coins", None) is not None:
+        print("ERROR: --min-coins requires --compose replay", file=sys.stderr)
+        return 2
     import jp_core as jc
     import port_cf0_lockstep as pcl
     from sm64_binds import GamePad, SM64GameGenerator
@@ -1094,6 +1097,7 @@ def compose_replay(
         levers = bank_levers(bank)
         cands: List[Dict[str, Any]] = []
         tried = 0
+        coin_counts = {}
         for m in members:
             mp_ = _apply(m["edits"])
             pcl._load_snap(g, m["snap"])
@@ -1117,6 +1121,10 @@ def compose_replay(
                 ed = math.dist(st.pos, base_pos)
                 if ed > md:
                     continue
+                coins = int(st.coins)
+                coin_counts[coins] = coin_counts.get(coins, 0) + 1
+                if "min_coins" in bank and coins < bank["min_coins"]:
+                    continue
                 cands.append({"seed": int(st.rng), "edits": edits, "dist": max(float(m["dist"]), ed),
                               "snap": None, "frame": fe, "_lev": lev, "_parent": m})
         nxt = beam_select(cands, beam)
@@ -1135,6 +1143,9 @@ def compose_replay(
         members = nxt
         layer = {"bank": bank.get("_path"), "f_start": f0, "eval": fe, "levers": len(levers), "tried": tried,
                  "survivors": len(cands), "distinct_seeds": len(members)}
+        layer["coins_before_filter"] = coin_counts
+        if "min_coins" in bank:
+            layer["min_coins"] = bank["min_coins"]
         layers.append(layer)
         if log:
             log(f"  [compose] window {bi + 1}/{len(banks)} [{f0}..{fe}) levers={len(levers)} tried={tried} "
@@ -1170,6 +1181,8 @@ def cmd_solve_compose(args: argparse.Namespace) -> int:
     if not banks:
         print("ERROR: --compose replay needs at least one --bank", file=sys.stderr)
         return 2
+    if args.min_coins is not None:
+        banks[-1]["min_coins"] = args.min_coins
     rom = args.rom or banks[0]["rom"]
     m64_abs = os.path.abspath(args.m64 or banks[0]["seed_m64"])
     targets = parse_target_set(args.target_seeds or args.target_rng, args.target_json)
@@ -1415,6 +1428,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--target-seeds", default=None,
                     help="Target SET of passing seeds: comma hex/dec list or a file (JSON target_seeds/"
                          "passing_seeds/passing_edges, or whitespace-separated seeds)")
+    sp.add_argument("--min-coins", type=int, help="Require at least this many coins at the last bank checkpoint "
+                    "before seed deduplication (--compose replay only, before --check-at)")
     sp.add_argument("--beam", type=int, default=32, help="--compose replay: distinct seeds kept per window")
     sp.add_argument("--check-at", type=int, default=None,
                     help="--compose replay: replay each beam member on to this frame and test the target set there")
