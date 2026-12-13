@@ -9,6 +9,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import sl_shell_inverse_planner as sl
+from sl_meadow_events import events
 
 
 class ShellTests(unittest.TestCase):
@@ -50,6 +51,42 @@ class ShellTests(unittest.TestCase):
         self.assertEqual(order, [4, 3, 2, 0, 5, 1])
         keys = [sl.exit_key(f, c) for f, c in zip(frames.tolist(), coins.tolist())]
         self.assertEqual(order, sorted(range(len(keys)), key=keys.__getitem__))
+
+    def test_extended_deadline(self):
+        frames = torch.tensor([101826, 101825, 101813, 101834])
+        coins = torch.tensor([92, 86, 77, 93])
+        self.assertEqual(sl.exit_order(frames, coins, 101825).tolist(), [3, 1, 2, 0])
+
+    def test_later_burst_in_reused_slot(self):
+        def row(x):
+            coin = {"pos": [x, 0, 0], "timer": 1}
+            return {"coins": {} if x is None else {"7": coin}}
+
+        guide = dict(enumerate(map(row, [1, None, 3, 4])))
+        coast = dict(enumerate(map(row, [1, 2, None, 9])))
+        first, second = sl.meadow_tracks(guide, coast, 0, 4)
+        self.assertEqual(first, {0: [1, 0, 0], 1: [2, 0, 0]})
+        self.assertEqual(second, {2: [3, 0, 0], 3: [4, 0, 0]})
+
+    def test_meadow_accounting(self):
+        base = dict(cf=5, count=10, pos=[0, 0, 0], approach={}, bags={}, coins={})
+        rows = [
+            dict(base, f=1, bags={"3": {"pos": [0, 10, 0]}}),
+            dict(base, f=2, coins={
+                "1": {"parent": 3, "pos": [500, 0, 0]},
+                "2": {"parent": 3, "pos": [100, 0, 0]},
+            }),
+            dict(base, f=3, count=11),
+        ]
+        records = list(events(rows))
+        self.assertEqual([r[0] for r in records], ["burst", "spawn", "spawn", "loss", "pickup"])
+        self.assertEqual(records[-1][1:5], (3, "2", 3, 2))
+        rows[-1]["count"] = 12
+        with self.assertRaises(ValueError):
+            list(events(rows))
+        rows[-1].update(cf=0, count=11)
+        with self.assertRaises(ValueError):
+            list(events(rows))
 
     def test_red6_identity(self):
         row = {"approach": {

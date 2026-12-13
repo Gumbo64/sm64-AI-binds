@@ -304,22 +304,48 @@ CUTS = (6, 11, 14, 19, 29)
 RED6_XZ = (-529, -5329)
 
 
-def exit_key(frame, coins):
+def exit_key(frame, coins, deadline=101813):
     """Exactly 93 allows three reds and one yellow. Rank misses for diagnosis."""
-    return coins != 93, frame > 101813, abs(coins - 93), frame
+    return coins != 93, frame > deadline, abs(coins - 93), frame
 
 
-def exit_order(frame, coins):
+def exit_order(frame, coins, deadline=101813):
     """Stable lexicographic ordering on the device, matching live replay."""
     import torch
 
     order = torch.arange(len(frame), device=frame.device)
-    for field in reversed(exit_key(frame, coins)):
+    for field in reversed(exit_key(frame, coins, deadline)):
         order = order[field[order].long().argsort(stable=True)]
     return order
 
 
-def coverage(data, coast, start, end, device, turns=False, tangent=None, aim=None):
+def meadow_tracks(rows, free, start, end):
+    """Follow root coins through coasting and later bursts through the guide.
+
+    A freed slot can be reused. Only extend an original track with coast
+    samples while the same object has been continuously present.
+    """
+    tracks = {}
+    root = rows[start]["coins"]
+    remaining = set(root)
+    live = {}
+    for frame in range(start, end):
+        coins = rows[frame]["coins"]
+        live = {slot: live.get(slot, (frame, slot)) for slot in coins}
+        remaining.intersection_update(free[frame]["coins"])
+        for slot in remaining:
+            tracks.setdefault((start, slot), {})[frame] = free[frame]["coins"][slot]["pos"]
+        for slot, key in live.items():
+            tracks.setdefault(key, {})[frame] = coins[slot]["pos"]
+    return [tracks[key] for key in sorted(
+        tracks, key=lambda k: (k[0], -root[k[1]]["timer"] if k[0] == start else 0, k[1])
+    )]
+
+
+def coverage(
+    data, coast, start, end, device, turns=False, tangent=None, aim=None,
+    deadline=101813, meadow=False,
+):
     """Fixed six-arc steering map. One pickup per tick, oldest coin first."""
     import torch
 
@@ -334,12 +360,18 @@ def coverage(data, coast, start, end, device, turns=False, tangent=None, aim=Non
     if root != free[start] or (not turns and tangent is None and root["count"] != 58):
         raise ValueError("inconsistent sweep root")
     slots = sorted(root["coins"], key=lambda s: -root["coins"][s]["timer"])
+    tracks = meadow_tracks(rows, free, start, end) if meadow else None
+    width = len(tracks) if meadow else len(slots)
+    if not width:
+        raise ValueError("no coin tracks in sweep")
     cuts = CUTS
     if turns:
         axis = torch.arange(-2048, 2049, 512, device=device)
         offsets = torch.cartesian_prod(*([axis] * 6))
         cuts = [round(((aim or end) - start) * i / 6) for i in range(1, 6)]
     elif tangent is not None:
+        if meadow and aim is not None:
+            cuts = [round((aim - start) * i / 6) for i in range(1, 6)]
         axis = torch.arange(-4, 5, device=device) * tangent
         offsets = torch.cartesian_prod(*([axis] * 6))
     else:
@@ -348,8 +380,8 @@ def coverage(data, coast, start, end, device, turns=False, tangent=None, aim=Non
             axis + 1152, axis + 384, axis + 768, axis, axis * 2 + 1536, axis * 2 + 1536
         )
     state = tuple(t.expand(len(offsets)) for t in unpack([root], device))
-    collected = torch.zeros((len(offsets), len(slots)), dtype=torch.bool, device=device)
-    priority = torch.arange(len(slots), 0, -1, device=device)
+    collected = torch.zeros((len(offsets), width), dtype=torch.bool, device=device)
+    priority = torch.arange(width, 0, -1, device=device)
     hit = torch.full_like(offsets[:, 0], end + 1)
     arrival = torch.full_like(hit, -1)
     no_jump = torch.zeros_like(hit, dtype=torch.bool)
@@ -360,10 +392,12 @@ def coverage(data, coast, start, end, device, turns=False, tangent=None, aim=Non
             contact = (dx.square() + dz.square() < 137**2) & (hit > end)
             arrival = torch.where(contact, collected.sum(1) + root["count"], arrival)
             hit = torch.where(contact, f + 1, hit)
-        cloud = free[f]["coins"] | rows[f]["coins"]
-        cx, cy, cz = torch.tensor(
-            [cloud[s]["pos"] if s in cloud else [1e5] * 3 for s in slots], device=device
-        ).T
+        if meadow:
+            positions = [track.get(f, [1e5] * 3) for track in tracks]
+        else:
+            cloud = free[f]["coins"] | rows[f]["coins"]
+            positions = [cloud[s]["pos"] if s in cloud else [1e5] * 3 for s in slots]
+        cx, cy, cz = torch.tensor(positions, device=device).T
         inside = (x[:, None] - cx).square() + (z[:, None] - cz).square() < 137**2
         dy = cy - y[:, None]
         reach = inside & (dy >= -64) & (dy <= 160) & ~collected
@@ -385,8 +419,8 @@ def coverage(data, coast, start, end, device, turns=False, tangent=None, aim=Non
     count = collected.sum(1) + root["count"]
     if aim is not None:
         count = arrival
-        ranking = exit_order(hit, count)
-        timely = count[(hit <= 101813) & (count >= 0)]
+        ranking = exit_order(hit, count, deadline)
+        timely = count[(hit <= deadline) & (count >= 0)]
         print("best by deadline", timely.max().item() if timely.numel() else None)
     else:
         ranking = (hit * 100 - count).argsort(stable=True)
@@ -397,10 +431,11 @@ def coverage(data, coast, start, end, device, turns=False, tangent=None, aim=Non
         plan = dict(start=start, end=end, estimate=count[i].item(), hit=hit[i].item())
         if aim is not None:
             plan["aim"] = aim
+            plan["deadline"] = deadline
         if turns:
             plan.update(cuts=cuts, rates=offsets[i].tolist())
         else:
-            plan["offsets"] = offsets[i].tolist()
+            plan.update(cuts=cuts, offsets=offsets[i].tolist())
         plans.append(plan)
     return plans
 
@@ -491,7 +526,7 @@ def steer(rom, movie, data, plans, out):
                         and jc.read_u32(state.base, red + jc.OBJ_behavior) == RED):
                     continue
                 if state.coins == before + 2:
-                    key = exit_key(f + 1, before)
+                    key = exit_key(f + 1, before, plan.get("deadline", 101813))
                     print("red6", i, f + 1, before, state.coins, state.camera_selection_flags)
                     if best_key is None or key < best_key:
                         best_key, best = key, pads[:f + 1]
@@ -641,7 +676,7 @@ def burst_signature(base, frame):
     return sorted(drops)
 
 
-def pickup_bank(rom, movie, start, stop, out, guide=None, returning=False, merge=False):
+def pickup_bank(rom, movie, start, stop, out, guide=None, returning=False, merge=False, red6=False):
     """Measure midlevel-0f stick options on the actual pickup timeline."""
     import sys
     from sl_moneybag_trace import jc
@@ -654,6 +689,8 @@ def pickup_bank(rom, movie, start, stop, out, guide=None, returning=False, merge
         pads[101714:] = jc.load_m64(guide)[1][101736:101812]
     end = 102397 if returning else 101790
     lower = 102275 if returning else 101590
+    if red6:
+        lower, end = 101628, 101850
     if merge:
         lower, end = 101786, 101950
         # Complete the diagnostic window even when a nudge delays the freeze.
@@ -681,9 +718,22 @@ def pickup_bank(rom, movie, start, stop, out, guide=None, returning=False, merge
                 hit = None
                 previous = state.coins
                 for frame, pad in enumerate(span, i + 1):
+                    if red6:
+                        before_pos = state.pos
                     game.step_game(pad)
                     if not state.camera_selection_flags & 4:
                         break
+                    if red6:
+                        if frame in (101678, 101714, 101741, 101786):
+                            counts[frame] = state.coins
+                        if state.coins == previous + 2 and hit is None:
+                            x, _, z = before_pos
+                            if (x - RED6_XZ[0])**2 + (z - RED6_XZ[1])**2 < 137**2:
+                                hit = frame
+                                counts[frame - 1] = previous
+                                counts[frame] = state.coins
+                        previous = state.coins
+                        continue
                     if merge:
                         if frame == 101911:
                             burst = burst_signature(state.base, frame)
@@ -943,6 +993,8 @@ def main():
     grid.add_argument("--tangent", type=int, help="offset interval around observed heading")
     sweep.add_argument("--tangent-from", type=int, default=101741)
     sweep.add_argument("--aim", type=int, help="aim at Red 6 after the six turn arcs")
+    sweep.add_argument("--deadline", type=int, default=101813)
+    sweep.add_argument("--meadow", action="store_true", help="include observed later bursts")
     sweep.add_argument("--until", type=int, default=101778)
     for cmd in (air, sweep):
         cmd.add_argument("out", type=Path)
@@ -958,7 +1010,11 @@ def main():
     mode = bank.add_mutually_exclusive_group()
     mode.add_argument("--guide", type=Path, help="use aligned WR after 101714")
     mode.add_argument("--returning", action="store_true", help="measure star 91 by f102397")
+    mode.add_argument("--red6", action="store_true", help="measure Red 6 arrivals through 101850")
     mode.add_argument("--merge", action="store_true", help="record coin changes through f101950")
+    prefix = sub.add_parser("red6-prefix", help="apply the fixed 101834 Red 6 inputs")
+    prefix.add_argument("hop", type=Path)
+    prefix.add_argument("out", type=Path)
     early = sub.add_parser("exit-probe", help="replay the 83c Red 6 timing diagnostic")
     for key in ("rom", "sweep", "guide", "out"):
         early.add_argument(key, type=Path)
@@ -973,6 +1029,22 @@ def main():
     for key in ("rom", "movie", "data", "out"):
         route.add_argument(key, type=Path)
     args = parser.parse_args()
+    if args.command == "red6-prefix":
+        from sl_moneybag_trace import jc
+
+        hdr, pads = jc.load_m64(args.hop)
+        if args.out.exists():
+            raise FileExistsError(args.out)
+        if len(pads) != 101950:
+            parser.error("expected hop through 101950")
+        pads = pads[:101834]
+        pads[101786] = jc.GamePad(pads[101786].button, -103, 60)
+        pad = pads[101811]
+        pads[101811] = jc.GamePad(pad.button | 0x8000, pad.stick_x, pad.stick_y)
+        for i in range(101831, 101834):
+            pads[i] = jc.GamePad(pads[i].button, 6, 116)
+        jc.save_m64(args.out, hdr, pads, rom="us")
+        return
     if args.command == "exit-probe":
         exit_probe(args.rom, args.sweep, args.guide, args.out)
         return
@@ -984,7 +1056,7 @@ def main():
         return
     if args.command == "pickups":
         pickup_bank(
-            args.rom, args.movie, args.start, args.stop, args.out, args.guide, args.returning, args.merge
+            args.rom, args.movie, args.start, args.stop, args.out, args.guide, args.returning, args.merge, args.red6
         )
         return
 
@@ -1019,13 +1091,15 @@ def main():
     elif args.command == "hop":
         args.out.write_text(json.dumps(hops(data, args.device)))
     elif args.command == "sweep":
+        if args.meadow and args.turn_from is None and args.tangent is None:
+            parser.error("--meadow requires --turn-from or --tangent")
         if args.aim is not None and args.turn_from is None and args.tangent is None:
             parser.error("--aim requires --turn-from or --tangent")
         if args.tangent is not None or args.turn_from is not None:
             plans = coverage(
                 data, read(args.coast), args.turn_from or args.tangent_from,
                 args.until, args.device, turns=args.turn_from is not None,
-                tangent=args.tangent, aim=args.aim,
+                tangent=args.tangent, aim=args.aim, deadline=args.deadline, meadow=args.meadow,
             )
         else:
             plans = coverage(data, read(args.coast), 101741, 101792, args.device)
