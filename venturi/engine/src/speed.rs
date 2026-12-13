@@ -4750,14 +4750,23 @@ impl Speed {
                         .map(|(li, _)| li)
                         .collect();
                     if !prog_lanes.is_empty() {
-                        let li = prog_lanes[rng.random_range(0..prog_lanes.len())];
+                        // v129: Lens-level Thompson sampling across progress lanes + Cell Thompson inside!
+                        let li = *prog_lanes
+                            .iter()
+                            .max_by(|&&a_li, &&b_li| {
+                                g.lanes[a_li].sample(rng).total_cmp(&g.lanes[b_li].sample(rng))
+                            })
+                            .unwrap();
                         let lane = &g.lanes[li];
-                        let mut best: Option<(u32, usize)> = None;
+                        let mut best: Option<(f32, usize)> = None;
                         for _ in 0..12 {
                             let cid = lane.cells[rng.random_range(0..lane.cells.len())] as usize;
                             let cell = &a.cells[cid];
-                            if !cell.busy && in_win(cell.frames) && !self.dominated(a, cell) && best.is_none_or(|(bf, _)| cell.frames < bf) {
-                                best = Some((cell.frames, cid));
+                            if !cell.busy && in_win(cell.frames) && !self.dominated(a, cell) {
+                                let sc = cell.sample(rng);
+                                if best.is_none_or(|(bs, _)| sc > bs) {
+                                    best = Some((sc, cid));
+                                }
                             }
                         }
                         if let Some((_, cid)) = best {
@@ -4773,13 +4782,16 @@ impl Speed {
         let r: f64 = rng.random();
         if r < 0.5 && lo < hi {
             let mut best: Option<(f64, usize)> = None;
-            for _ in 0..8 {
+            for _ in 0..12 {
                 let t = rng.random_range(lo..hi);
                 if let Some(i) = find_route_cell(a, &self.route.pts[t])
                     && in_win(a.cells[i].frames)
                     && !self.dominated(a, &a.cells[i])
                 {
-                    let score = self.gap(a, t) as f64 + 1.5 * self.route.dawdle.get(t).copied().unwrap_or(0.0) as f64;
+                    // v129: Weight route urgency by Thompson sample so 0-3% Decile-0 dead
+                    // route cells stop burning 25% of expansions!
+                    let urgency = (self.gap(a, t) as f64 + 1.5 * self.route.dawdle.get(t).copied().unwrap_or(0.0) as f64).max(0.0) + 1.0;
+                    let score = urgency * (a.cells[i].sample(rng) as f64);
                     if best.is_none_or(|(bs, _)| score > bs) {
                         best = Some((score, i));
                     }
@@ -4789,17 +4801,24 @@ impl Speed {
                 return Some(i);
             }
         } else if r < 0.75 && !self.recent.is_empty() {
+            // v129: Thompson-select best of 8 recent cells instead of 1st uniform draw.
+            let mut best: Option<(f32, usize)> = None;
             for _ in 0..12 {
                 let c = self.recent[rng.random_range(0..self.recent.len())] as usize;
                 if in_win(a.cells[c].frames) && !a.cells[c].busy && !self.dominated(a, &a.cells[c]) {
-                    return Some(c);
+                    let sc = a.cells[c].sample(rng);
+                    if best.is_none_or(|(bs, _)| sc > bs) {
+                        best = Some((sc, c));
+                    }
                 }
+            }
+            if let Some((_, c)) = best {
+                return Some(c);
             }
         } else if r < 0.90 {
             // Focus on high-progress Milestone Lanes (Boss HP, Whomp King,
             // Big Bully, Key/Grand Star spawned, Red Coins, NearStar, MIPS)
-            // inside the active window so shifted bosses/stars immediately
-            // finish cleanly and cascade downstream!
+            // inside the active window using Lens-level + Cell Thompson Sampling!
             let mut active_groups: Vec<usize> = Vec::new();
             for (gi, g) in a.groups.iter().enumerate() {
                 if g.cells.is_empty() || g.lanes.len() <= 1 {
@@ -4820,14 +4839,22 @@ impl Speed {
                     .map(|(li, _)| li)
                     .collect();
                 if !prog_lanes.is_empty() {
-                    let li = prog_lanes[rng.random_range(0..prog_lanes.len())];
+                    let li = *prog_lanes
+                        .iter()
+                        .max_by(|&&a_li, &&b_li| {
+                            g.lanes[a_li].sample(rng).total_cmp(&g.lanes[b_li].sample(rng))
+                        })
+                        .unwrap();
                     let lane = &g.lanes[li];
-                    let mut best: Option<(u32, usize)> = None;
+                    let mut best: Option<(f32, usize)> = None;
                     for _ in 0..12 {
                         let cid = lane.cells[rng.random_range(0..lane.cells.len())] as usize;
                         let cell = &a.cells[cid];
-                        if !cell.busy && in_win(cell.frames) && !self.dominated(a, cell) && best.is_none_or(|(bf, _)| cell.frames < bf) {
-                            best = Some((cell.frames, cid));
+                        if !cell.busy && in_win(cell.frames) && !self.dominated(a, cell) {
+                            let sc = cell.sample(rng);
+                            if best.is_none_or(|(bs, _)| sc > bs) {
+                                best = Some((sc, cid));
+                            }
                         }
                     }
                     if let Some((_, cid)) = best {
@@ -4843,6 +4870,10 @@ impl Speed {
         let eligible = |c: &Cell| a.in_search_window(c.frames, from, to) && !self.dominated(a, c);
         let wpool = a.window_pool();
         let mut busy = None;
+        // v129: Draw up to 16 eligible non-busy cells and pick highest Thompson sample
+        // instead of returning the very first uniform random cell!
+        let mut best: Option<(f32, usize)> = None;
+        let mut found = 0usize;
         for _ in 0..64 {
             let i = match wpool {
                 Some(p) => p[rng.random_range(0..p.len())] as usize,
@@ -4851,10 +4882,21 @@ impl Speed {
             let c = &a.cells[i];
             if eligible(c) {
                 if !c.busy {
-                    return Some(i);
+                    let sc = c.sample(rng);
+                    if best.is_none_or(|(bs, _)| sc > bs) {
+                        best = Some((sc, i));
+                    }
+                    found += 1;
+                    if found >= 16 {
+                        break;
+                    }
+                } else if busy.is_none() {
+                    busy = Some(i);
                 }
-                busy = Some(i);
             }
+        }
+        if let Some((_, i)) = best {
+            return Some(i);
         }
         // v126: O(1) bounded strided probe (512 cells max) instead of O(N) full-archive scan!
         // Only fall back to full scan on tiny archives (`<= 1024` cells, e.g. unit tests).
@@ -4923,6 +4965,8 @@ impl Speed {
         let in_win = |f| a.in_search_window(f, from_frame, to_frame);
         let wpool = a.window_pool();
         if self.route.guide_mode {
+            // v129: Thompson + bounded novelty + guide proximity (replaces raw visits
+            // minimization, which chased 0-3% Decile-0 dead cells ahead of hot frontiers!).
             let mut best: Option<(f64, usize)> = None;
             for _ in 0..24 {
                 let c = match wpool {
@@ -4933,9 +4977,10 @@ impl Speed {
                 if cell.busy || !in_win(cell.frames) || self.dominated(a, cell) {
                     continue;
                 }
-                let near_bonus = self.route.guide_anchor(a, cell).map_or(3.0, |(_, d)| (d as f64 / 500.0).min(3.0));
-                let score = cell.visits as f64 + near_bonus;
-                if best.is_none_or(|(bs, _)| score < bs) {
+                let near_bonus = self.route.guide_anchor(a, cell).map_or(0.0, |(_, d)| 0.12 * (1.0 - (d as f64 / 1500.0).min(1.0)));
+                let novelty = 0.25 / (1.0 + cell.visits as f64);
+                let score = cell.sample(rng) as f64 + novelty + near_bonus;
+                if best.is_none_or(|(bs, _)| score > bs) {
                     best = Some((score, c));
                 }
             }
@@ -4947,7 +4992,7 @@ impl Speed {
         let hi = if to_frame > 0 { (to_frame as usize).min(self.route.pts.len()) } else { self.route.pts.len() };
         let lo = self.route.start.max(from_frame as usize).min(hi.saturating_sub(1));
         if rng.random_bool(0.5) {
-            // Least-visited frontier cell in the active window (bonus for off-route cells!).
+            // v129: Off-route Thompson + bounded novelty (stops anti-Thompson visits min!).
             let mut best: Option<(f64, usize)> = None;
             for _ in 0..24 {
                 let c = match wpool {
@@ -4959,8 +5004,9 @@ impl Speed {
                     continue;
                 }
                 let on_route = self.route.index_of(&cell.key).is_some();
-                let score = cell.visits as f64 + if on_route { 2.5 } else { 0.0 };
-                if best.is_none_or(|(bs, _)| score < bs) {
+                let novelty = 0.25 / (1.0 + cell.visits as f64);
+                let score = cell.sample(rng) as f64 + novelty + if on_route { 0.0 } else { 0.15 };
+                if best.is_none_or(|(bs, _)| score > bs) {
                     best = Some((score, c));
                 }
             }
@@ -4968,7 +5014,7 @@ impl Speed {
                 return Some(c);
             }
         }
-        // High-dawdle / stage-entry anchor in the active window for fresh topology discovery.
+        // High-dawdle / stage-entry anchor weighted by Thompson sample.
         if lo < hi {
             let mut best: Option<(f64, usize)> = None;
             for _ in 0..12 {
@@ -4979,7 +5025,7 @@ impl Speed {
                     && !self.dominated(a, &a.cells[i])
                 {
                     let dw = self.route.dawdle.get(t).copied().unwrap_or(0.0) as f64;
-                    let score = dw - 0.5 * a.cells[i].visits as f64;
+                    let score = (dw.max(0.0) + 1.0) * (a.cells[i].sample(rng) as f64);
                     if best.is_none_or(|(bs, _)| score > bs) {
                         best = Some((score, i));
                     }
@@ -4993,9 +5039,8 @@ impl Speed {
     }
 
     /// Macro-diversity frontier selector for solved-regime stall escape:
-    /// strongly prefers non-incumbent (`route.index_of(&cell.key).is_none()`),
-    /// low-visit cells in the active window so fresh alternative topologies
-    /// keep compounding instead of snapping back onto the incumbent route.
+    /// strongly prefers non-incumbent (`route.index_of(&cell.key).is_none()`)
+    /// cells weighted by Thompson sample + bounded novelty.
     pub fn select_macro_escape(&self, a: &Archive, rng: &mut impl Rng, from_frame: u32, to_frame: u32) -> Option<usize> {
         let in_win = |f| a.in_search_window(f, from_frame, to_frame);
         let wpool = a.window_pool();
@@ -5010,8 +5055,9 @@ impl Speed {
                 continue;
             }
             let on_route = self.route.index_of(&cell.key).is_some();
-            let score = cell.visits as f64 + if on_route { 8.0 } else { 0.0 };
-            if best.is_none_or(|(bs, _)| score < bs) {
+            let novelty = 0.20 / (1.0 + cell.visits as f64);
+            let score = cell.sample(rng) as f64 + novelty + if on_route { 0.0 } else { 0.25 };
+            if best.is_none_or(|(bs, _)| score > bs) {
                 best = Some((score, c));
             }
         }

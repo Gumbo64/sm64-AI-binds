@@ -3253,7 +3253,7 @@ def diagnose_run(run_dir, replay=True):
             elif s.startswith("done:"):
                 done = s
             else:
-                for key in ("groups (", "speed (milestone", "trial (", "human_path_adherence", "guide-m64 (", "exported ", "directives (", "lenses ("):
+                for key in ("groups (", "speed (milestone", "trial (", "human_path_adherence", "guide-m64 (", "exported ", "directives (", "lenses (", "thompson:", "calibration"):
                     if s.startswith(key):
                         last[key] = s
     if alive:
@@ -3439,6 +3439,10 @@ def diagnose_run(run_dir, replay=True):
             for r in lens_rows[:8]
         )
         add("INFO", "lenses_top", top_ll)
+    if last.get("thompson:"):
+        add("INFO", "thompson", last["thompson:"].split(":", 1)[-1].strip())
+    if last.get("calibration"):
+        add("INFO", "calibration", last["calibration"].split(":", 1)[-1].strip())
         total_cells = stats.get("cells") or max((r.get("cells", 0) for r in lens_rows), default=0)
         bloat_hits = []
         rng_zero_hits = []

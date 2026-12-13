@@ -119,7 +119,7 @@ impl Cell {
         (self.a0 + self.succ) / (self.a0 + self.b0 + self.visits)
     }
 
-    fn sample(&self, rng: &mut impl Rng) -> f32 {
+    pub(crate) fn sample(&self, rng: &mut impl Rng) -> f32 {
         let a = self.a0 + self.succ;
         let b = self.b0 + self.visits - self.succ;
         Beta::new(a.max(1e-3), b.max(1e-3)).unwrap().sample(rng)
@@ -143,7 +143,7 @@ impl Lane {
         Lane { prog, sub_prog, cells: Vec::new(), visits: 0.0, succ: 0.0 }
     }
 
-    fn sample(&self, rng: &mut impl Rng) -> f32 {
+    pub(crate) fn sample(&self, rng: &mut impl Rng) -> f32 {
         let base = Beta::new(1.0 + self.succ, (1.0 + self.visits - self.succ).max(1e-3)).unwrap().sample(rng);
         // Inverse-size rarity bonus so newly discovered milestone states (few cells)
         // immediately receive focused expansions!
@@ -2285,7 +2285,7 @@ impl Archive {
     }
 
     /// Returns `(healthy_cell, damaged_cell)` for `key`, if present.
-    fn find_tiers(&self, key: &[Entry]) -> (Option<usize>, Option<usize>) {
+    pub(crate) fn find_tiers(&self, key: &[Entry]) -> (Option<usize>, Option<usize>) {
         let Some(slot) = self.index.get(&key_hash(key)) else {
             return (None, None);
         };
@@ -3252,21 +3252,88 @@ impl Archive {
         m
     }
 
-    /// Credits an expansion of `src` that did `m`: one visit, a success if it
-    /// added or improved another cell; its group a success if it advanced.
+    /// Credits an expansion of `src` that did `m`: one visit, improvement-weighted
+    /// success (1.0 for faster replacement or stage advance, 0.35/0.25 for pure
+    /// sideways cell addition so spatial sprawl stops saturating Decile 9), and
+    /// Discounted Thompson (`gamma = 0.985`) on `Group` & `Lane` once `visits >= 32`
+    /// so non-stationary saturated lanes cool down automatically.
     pub fn credit(&mut self, src: usize, m: &Merged) {
+        const DISCOUNT: f32 = 0.985;
+        const DISCOUNT_AT: f32 = 32.0;
         let src_group = self.cells[src].group as usize;
         let src_lane = self.cells[src].lane as usize;
+        let cell_hit: f32 = if m.improved > 0 || m.advanced {
+            1.0
+        } else if m.changed > 0 {
+            0.35
+        } else {
+            0.0
+        };
+        let lane_hit: f32 = if m.improved > 0 || m.advanced {
+            1.0
+        } else if m.changed > 0 {
+            0.25
+        } else {
+            0.0
+        };
         let c = &mut self.cells[src];
         c.visits += 1.0;
-        c.succ += (m.changed > 0) as u8 as f32;
+        c.succ += cell_hit;
         let g = &mut self.groups[src_group];
+        if g.visits >= DISCOUNT_AT {
+            g.visits *= DISCOUNT;
+            g.succ *= DISCOUNT;
+        }
         g.visits += 1.0;
         g.succ += m.advanced as u8 as f32;
         if let Some(l) = g.lanes.get_mut(src_lane) {
+            if l.visits >= DISCOUNT_AT {
+                l.visits *= DISCOUNT;
+                l.succ *= DISCOUNT;
+            }
             l.visits += 1.0;
-            l.succ += (m.changed > 0) as u8 as f32;
+            l.succ += lane_hit;
         }
+    }
+
+    /// v129: Warm-start cell & Lane Thompson posteriors using the **median** `(p, visits)`
+    /// across all old cells that condensed many-to-one into each new bucket (capped at
+    /// `<= 16` effective visits so warm priors guide immediately without freezing out new
+    /// atlas lenses or directives).
+    pub(crate) fn apply_median_warm_posteriors(&mut self, samples: &HashMap<usize, Vec<(f32, f32)>>) -> usize {
+        const WARM_VISIT_CAP: f32 = 16.0;
+        let median = |vals: &mut [f32]| -> f32 {
+            vals.sort_by(|a, b| a.total_cmp(b));
+            let n = vals.len();
+            if n % 2 == 1 { vals[n / 2] } else { 0.5 * (vals[n / 2 - 1] + vals[n / 2]) }
+        };
+        let mut lane_ps: HashMap<(usize, usize), Vec<f32>> = HashMap::new();
+        let mut warmed = 0usize;
+        for (&cid, list) in samples {
+            if list.is_empty() || cid >= self.cells.len() {
+                continue;
+            }
+            let mut ps: Vec<f32> = list.iter().map(|&(_, p)| p.clamp(0.01, 0.99)).collect();
+            let mut vs: Vec<f32> = list.iter().map(|&(v, _)| v.clamp(0.0, WARM_VISIT_CAP)).collect();
+            let p_med = median(&mut ps);
+            let v_med = median(&mut vs).min(WARM_VISIT_CAP);
+            let c = &mut self.cells[cid];
+            if v_med > 0.0 {
+                c.visits = v_med;
+                c.succ = (v_med * p_med).clamp(0.0, v_med);
+                lane_ps.entry((c.group as usize, c.lane as usize)).or_default().push(p_med);
+                warmed += 1;
+            }
+        }
+        for ((gi, li), mut ps) in lane_ps {
+            if let Some(l) = self.groups.get_mut(gi).and_then(|g| g.lanes.get_mut(li)) {
+                let p_med = median(&mut ps);
+                let v_lane = (ps.len() as f32).min(WARM_VISIT_CAP);
+                l.visits = v_lane;
+                l.succ = (v_lane * p_med).clamp(0.0, v_lane);
+            }
+        }
+        warmed
     }
 
     /// Whether `c` is eligible for the unvisited exploration bonus: always true for
@@ -3315,10 +3382,9 @@ impl Archive {
                 return Some(bi);
             }
         }
-        // Once we have a first goal hit, tighten the whole segment [lo .. hi)
-        // by sampling uniformly across active cells in [lo .. hi) with Thompson +
-        // slight preference for less-visited / earlier cells!
-        if self.trial_cap < u32::MAX && rng.random_bool(0.75) {
+        // Once we have a first goal hit, mix 35% flat window Thompson with 65%
+        // 3-level Group -> Lane (Lens) -> Cell Thompson so Lens-level bandits stay active!
+        if self.trial_cap < u32::MAX && rng.random_bool(0.35) {
             let mut best: Option<(usize, f32)> = None;
             let wpool = self.window_pool();
             let n = wpool.map_or(self.cells.len(), |p| p.len());
@@ -4662,5 +4728,43 @@ mod v98_riding_harvest_tests {
         // Healthy at f=min_f dominates damaged at f>=min_f, while faster damaged is still wanted.
         assert!(!sb.wanted_tier(&shared_key, min_f, true));
         assert!(sb.wanted_tier(&shared_key, min_f - 1, true));
+    }
+
+    #[test]
+    fn v129_discounted_lens_thompson_and_median_warm_condensation() {
+        let dummy = super::tests::dummy_save();
+        let mut a = Archive::new(&dummy, &dummy, vec![(0, 0, 0)], 0);
+        let c_imp = a.add_cell(vec![(0, 0, 1)].into(), 0, 10, 1.0, 1.0, 0, false, [0, 0, 0], 8, false, 0, 0, 0, 0, 0, 0, None);
+        let c_sprawl = a.add_cell(vec![(0, 0, 2)].into(), 0, 10, 1.0, 1.0, 0, false, [100, 0, 0], 8, false, 0, 0, 0, 0, 0, 0, None);
+
+        // 1. Improvement-weighted credit: real frame improvement (1.0) strictly outranks sideways sprawl (0.35).
+        let imp = Merged { changed: 1, added: 0, improved: 1, advanced: false };
+        let sprawl = Merged { changed: 1, added: 1, improved: 0, advanced: false };
+        for _ in 0..20 {
+            a.credit(c_imp, &imp);
+            a.credit(c_sprawl, &sprawl);
+        }
+        assert!(a.cells[c_imp].p() > 0.90, "improving cell p={}", a.cells[c_imp].p());
+        assert!(a.cells[c_sprawl].p() < 0.45, "sprawl-only cell p={}", a.cells[c_sprawl].p());
+
+        // 2. Discounted Lane Thompson: after early wins then 100 misses, Lane cools below 0.35 (not stuck at 0.50).
+        let miss = Merged::default();
+        for _ in 0..80 {
+            a.credit(c_imp, &imp);
+        }
+        for _ in 0..100 {
+            a.credit(c_imp, &miss);
+        }
+        let lane = &a.groups[0].lanes[a.cells[c_imp].lane as usize];
+        assert!(lane.succ / lane.visits < 0.30, "discounted lane must cool down, got {}/{}", lane.succ, lane.visits);
+
+        // 3. Median many-to-one warm-start: outlier (visits=500, p=0.99) cannot hijack median of 5 cells!
+        let c_warm = a.add_cell(vec![(0, 0, 3)].into(), 0, 10, 1.0, 1.0, 0, false, [200, 0, 0], 8, false, 0, 0, 0, 0, 0, 0, None);
+        let mut samples = HashMap::new();
+        samples.insert(c_warm, vec![(4.0, 0.10), (6.0, 0.20), (8.0, 0.25), (10.0, 0.30), (500.0, 0.99)]);
+        let n = a.apply_median_warm_posteriors(&samples);
+        assert_eq!(n, 1);
+        assert!((a.cells[c_warm].visits - 8.0).abs() < 1e-5, "median visits=8.0, got {}", a.cells[c_warm].visits);
+        assert!((a.cells[c_warm].succ - 2.0).abs() < 1e-5, "median succ=8*0.25=2.0, got {}", a.cells[c_warm].succ);
     }
 }

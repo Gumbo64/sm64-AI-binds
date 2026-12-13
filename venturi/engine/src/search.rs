@@ -2824,6 +2824,17 @@ pub struct Search {
     pub operators: [OpStats; 4],
     /// Expansions and successes by predicted p, in deciles.
     pub calib: [(f32, f32); 10],
+    /// v129: Real frame-improvement successes (`m.improved > 0`) by predicted p decile.
+    pub calib_imp: [f32; 10],
+    /// v129: Per-selector-arm `(picks, changed, improved)` for Thompson telemetry:
+    /// 0=speed_route, 1=speed_explore, 2=speed_escape, 3=trial, 4=frontier, 5=riding, 6=port, 7=seed.
+    arm_stats: [(u64, u64, u64); 8],
+    /// Maps cell index -> last selector arm that picked it (for outcome attribution).
+    last_arm: std::collections::HashMap<usize, u8>,
+    /// Selected-cell visit histogram `(picks, improved)` for `v=0`, `v=1..3`, `v=4..15`, `v=16+`.
+    visit_hist: [(u64, u64); 4],
+    /// Selected-cell temporal window quartiles `Q1..Q4` `(picks, improved)` across `[from .. cap]`.
+    time_quart: [(u64, u64); 4],
     pub ga: GaStats,
     /// Per objective kind, for GA learning and the stats.
     pub kinds: BTreeMap<&'static str, KindStats>,
@@ -3459,6 +3470,11 @@ impl Search {
             rollouts: 0,
             operators: Default::default(),
             calib: [(0.0, 0.0); 10],
+            calib_imp: [0.0; 10],
+            arm_stats: [(0, 0, 0); 8],
+            last_arm: std::collections::HashMap::new(),
+            visit_hist: [(0, 0); 4],
+            time_quart: [(0, 0); 4],
             ga: Default::default(),
             kinds: BTreeMap::new(),
             stage_kinds: BTreeMap::new(),
@@ -3873,8 +3889,10 @@ impl Search {
             off += 8 + 4 * len;
         }
         // Mark only nodes that hold an active fastest bucket in `cells.jsonl`
-        // plus their ancestors back to root 0 (pruning superseded dead branches).
+        // plus their ancestors back to root 0 (pruning superseded dead branches),
+        // AND collect each saved cell's Thompson `(visits, p)` for median warm-start!
         let mut keep = vec![false; n_nodes];
+        let mut node_ts: std::collections::HashMap<usize, (f32, f32)> = std::collections::HashMap::new();
         let cells_txt = std::fs::read_to_string(format!("{dir}/cells.jsonl"))
             .map_err(|e| anyhow::anyhow!("reading {dir}/cells.jsonl: {e}"))?;
         for line in cells_txt.lines() {
@@ -3884,6 +3902,11 @@ impl Search {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(line)
                 && let Some(nid) = v.get("node").and_then(|x| x.as_u64())
             {
+                let visits = v.get("visits").and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
+                let p = v.get("p").and_then(|x| x.as_f64()).unwrap_or(0.5) as f32;
+                if visits > 0.0 && visits.is_finite() && p.is_finite() {
+                    node_ts.insert(nid as usize, (visits, p));
+                }
                 let mut cur = nid as usize;
                 while cur < n_nodes && !keep[cur] {
                     keep[cur] = true;
@@ -3895,6 +3918,7 @@ impl Search {
                 }
             }
         }
+        let mut condensed_ts: std::collections::HashMap<usize, Vec<(f32, f32)>> = std::collections::HashMap::new();
         let mut kids: Vec<Vec<usize>> = vec![Vec::new(); n_nodes];
         for (id, &(p, _)) in records.iter().enumerate() {
             if keep[id] && p >= 0 && (p as usize) < n_nodes {
@@ -3966,7 +3990,9 @@ impl Search {
             }
 
             let edge = &records[child].1;
-            for &pad in edge {
+            let mut last_cid: Option<usize> = None;
+            let edge_len = edge.len();
+            for (ei, &pad) in edge.iter().enumerate() {
                 self.workers[0].game.step_game(pad)?;
                 replayed += 1;
                 cur_frames += 1;
@@ -4024,6 +4050,7 @@ impl Search {
                         riding_harvest: crate::archive::riding_harvest(&st),
                     };
                     if let Some((cid, is_new)) = self.archive.insert(f, cur_frames, cur_parent, &cur_pending, 0, cur_entered) {
+                        last_cid = Some(cid);
                         cur_parent = self.archive.cells[cid].node as usize;
                         cur_pending.clear();
                         cur_entered = false;
@@ -4033,7 +4060,15 @@ impl Search {
                             improved += 1;
                         }
                     }
+                } else if ei + 1 == edge_len {
+                    let (h, d) = self.archive.find_tiers(&key);
+                    last_cid = if st_damaged { d.or(h) } else { h.or(d) };
                 }
+            }
+            if let Some(&(v_old, p_old)) = node_ts.get(&child)
+                && let Some(cid) = last_cid
+            {
+                condensed_ts.entry(cid).or_default().push((v_old, p_old));
             }
             let ckids = std::mem::take(&mut kids[child]);
             if !ckids.is_empty() {
@@ -4055,12 +4090,16 @@ impl Search {
             }
         }
         let dir_path = std::path::Path::new(dir);
+        let warmed = self.archive.apply_median_warm_posteriors(&condensed_ts);
         self.archive.import_cold_backups(dir_path, &cells_txt)?;
         self.restore_ports(dir_path)?;
         self.drain_log();
         self.archive.free_pending();
         let dt = t0.elapsed().as_secs_f64();
-        println!("load-run: {dir}: finished in {dt:.1}s ({} kept nodes)", keep.iter().filter(|&&b| b).count());
+        println!(
+            "load-run: {dir}: finished in {dt:.1}s ({} kept nodes, {warmed} warm median posteriors)",
+            keep.iter().filter(|&&b| b).count()
+        );
         Ok((added, improved, replayed))
     }
 
@@ -4430,17 +4469,23 @@ impl Search {
             || self.can_propagate_from(cell)
     }
 
+    fn note_select_arm(&mut self, cell: usize, arm: u8) -> usize {
+        self.arm_stats[arm as usize].0 += 1;
+        self.last_arm.insert(cell, arm);
+        cell
+    }
+
     /// The base cell of the next expansion.
     fn select(&mut self, explore: bool) -> Option<usize> {
         if let Some(seed) = self.pending_trial_seed.take()
             && self.can_propagate_from(seed as u32)
         {
-            return Some(seed);
+            return Some(self.note_select_arm(seed, 7));
         }
         let pending = self.archive.ports.as_ref().is_some_and(crate::archive_port::Ports::has_pending);
         let touched = pending && self.rng.random_bool(0.15);
         if touched && let Some(cell) = self.select_port() {
-            return Some(cell);
+            return Some(self.note_select_arm(cell, 6));
         }
         let (from, to) = (self.cfg.speed.from_frame, self.cfg.speed.to_frame);
         // v99: unguided, reserve RIDING_POOL_P of the picks for productive shell
@@ -4454,17 +4499,21 @@ impl Search {
             && let Some(cell) = self.archive.select_riding_harvest(&mut self.rng, self.cfg.candidates, from, to)
             && self.can_propagate_from(cell as u32)
         {
-            return Some(cell);
+            return Some(self.note_select_arm(cell, 5));
         }
-        let cell = match &self.speed {
-            Some(sp) if explore => sp.select_explore(&self.archive, &mut self.rng, from, to),
-            Some(sp) if self.cfg.speed.select_route => sp.select(&self.archive, &mut self.rng, from, to),
-            _ if self.trial_active() => {
-                self.archive.select_trial(&mut self.rng, self.cfg.candidates, self.cfg.frontier_bias, from, to)
-            }
-            _ => Some(self.archive.select_with_frontier(&mut self.rng, self.cfg.candidates, self.cfg.frontier_bias)),
+        let (cell, arm) = match &self.speed {
+            Some(sp) if explore => (sp.select_explore(&self.archive, &mut self.rng, from, to), 1u8),
+            Some(sp) if self.cfg.speed.select_route => (sp.select(&self.archive, &mut self.rng, from, to), 0u8),
+            _ if self.trial_active() => (
+                self.archive.select_trial(&mut self.rng, self.cfg.candidates, self.cfg.frontier_bias, from, to),
+                3u8,
+            ),
+            _ => (Some(self.archive.select_with_frontier(&mut self.rng, self.cfg.candidates, self.cfg.frontier_bias)), 4u8),
         };
-        cell.or_else(|| (pending && !touched).then(|| self.select_port()).flatten())
+        if let Some(c) = cell {
+            return Some(self.note_select_arm(c, arm));
+        }
+        (pending && !touched).then(|| self.select_port()).flatten().map(|c| self.note_select_arm(c, 6))
     }
 
     fn select_port(&mut self) -> Option<usize> {
@@ -4717,7 +4766,7 @@ impl Search {
             };
             let n = r.inputs.len() as u64;
             let m = self.archive.merge(r);
-            self.count(op, cell_p, &m, n);
+            self.count(cell as usize, op, cell_p, &m, n);
             self.drain_log();
         }
         // Phase 1a (`--guide-m64`): Automatic cross-game human segment grafting!
@@ -5023,7 +5072,7 @@ impl Search {
         }
     }
 
-    fn count(&mut self, op: Operator, p: f32, m: &Merged, frames: u64) {
+    fn count(&mut self, src: usize, op: Operator, p: f32, m: &Merged, frames: u64) {
         self.rollouts += 1;
         self.frames += frames;
         let s = &mut self.operators[op.index()];
@@ -5032,9 +5081,37 @@ impl Search {
         s.added += m.added as u64;
         s.improved += m.improved as u64;
         s.frames += frames;
-        let b = &mut self.calib[((p * 10.0) as usize).min(9)];
+        let dec = ((p * 10.0) as usize).min(9);
+        let b = &mut self.calib[dec];
         b.0 += 1.0;
         b.1 += (m.changed > 0) as u8 as f32;
+        self.calib_imp[dec] += (m.improved > 0) as u8 as f32;
+        let chg = (m.changed > 0) as u64;
+        let imp = (m.improved > 0) as u64;
+        if let Some(&arm) = self.last_arm.get(&src) {
+            let a = &mut self.arm_stats[arm as usize];
+            a.1 += chg;
+            a.2 += imp;
+        }
+        if let Some(c) = self.archive.cells.get(src) {
+            // Pre-credit visit bucket (subtract the 1.0 credit already added if >= 1).
+            let v = (c.visits - 1.0).max(0.0);
+            let vb = if v < 0.5 { 0 } else if v < 3.5 { 1 } else if v < 15.5 { 2 } else { 3 };
+            self.visit_hist[vb].0 += 1;
+            self.visit_hist[vb].1 += imp;
+            let lo = self.cfg.trial_from.max(self.cfg.speed.from_frame);
+            let hi = if self.archive.trial_cap < u32::MAX {
+                self.archive.trial_cap
+            } else if self.cfg.speed.to_frame > lo {
+                self.cfg.speed.to_frame
+            } else {
+                lo + 1000
+            };
+            let span = hi.saturating_sub(lo).max(1);
+            let q = (((c.frames.saturating_sub(lo)) as u64 * 4) / (span as u64)).min(3) as usize;
+            self.time_quart[q].0 += 1;
+            self.time_quart[q].1 += imp;
+        }
     }
 
     /// One batch: an expansion per worker.
@@ -5114,9 +5191,9 @@ impl Search {
         for (_, d) in done {
             match d {
                 Done::Pellet(op, r) => {
-                    let (p, frames) = (r.p, r.inputs.len() as u64);
+                    let (src, p, frames) = (r.src, r.p, r.inputs.len() as u64);
                     let m = self.archive.merge(r);
-                    self.count(op, p, &m, frames);
+                    self.count(src, op, p, &m, frames);
                 }
                 Done::Ga(g) => self.merge_ga(g),
             }
@@ -5135,7 +5212,7 @@ impl Search {
             Some(m) => (m, false),
             None => (Merged::default(), true),
         };
-        self.count(g.op, p, &m, g.frames);
+        self.count(src, g.op, p, &m, g.frames);
         let s = &mut self.ga;
         if g.op != Operator::Ga {
             s.fallbacks += 1;
@@ -5440,6 +5517,7 @@ impl Search {
                 self.speed
                     .as_ref()
                     .and_then(|sp| sp.select_macro_escape(&self.archive, &mut self.rng, from, to))
+                    .map(|c| self.note_select_arm(c, 2))
                     .or_else(|| self.select(true))
             } else {
                 self.select(explore_step)
@@ -5621,7 +5699,7 @@ impl Search {
                     self.ga.fallbacks += 1;
                 }
                 if let Some(m) = self.archive.merge_batch(src, parts) {
-                    self.count(op, p, &m, sim_frames);
+                    self.count(src, op, p, &m, sim_frames);
                 } else {
                     let s = &mut self.operators[op.index()];
                     s.rollouts += 1;
@@ -6843,10 +6921,111 @@ impl Search {
             .collect()
     }
 
-    /// Predicted vs realised success rate per decile of p.
+    /// Predicted vs realised success rate per decile of p (`changed/improved (n)`).
     pub fn calibration(&self) -> String {
         let parts = self.calib.iter().enumerate().filter(|(_, b)| b.0 > 0.0);
-        parts.map(|(d, b)| format!("{}:{:.2}({})", d, b.1 / b.0, b.0)).collect::<Vec<_>>().join(" ")
+        parts
+            .map(|(d, b)| {
+                let imp = self.calib_imp[d] / b.0;
+                format!("{}:{:.2}/{:.2}({})", d, b.1 / b.0, imp, b.0)
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// v129: Compact Thompson Sampling diagnostics (per-selector-arm yield,
+    /// selected-cell visit histogram, temporal quartile focus, active window health
+    /// & top-10 cell concentration, and operator frame share).
+    pub fn thompson_telemetry(&self) -> String {
+        const ARM_NAMES: [&str; 8] = ["route", "explore", "escape", "trial", "frontier", "riding", "port", "seed"];
+        let arms: Vec<String> = self
+            .arm_stats
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| a.0 > 0)
+            .map(|(i, &(n, chg, imp))| {
+                format!(
+                    "{}={}({:.0}%/{:.0}%)",
+                    ARM_NAMES[i],
+                    n,
+                    chg as f64 * 100.0 / n as f64,
+                    imp as f64 * 100.0 / n as f64
+                )
+            })
+            .collect();
+        const V_NAMES: [&str; 4] = ["v0", "v1-3", "v4-15", "v16+"];
+        let vhist: Vec<String> = self
+            .visit_hist
+            .iter()
+            .enumerate()
+            .filter(|(_, x)| x.0 > 0)
+            .map(|(i, &(n, imp))| format!("{}={}({:.0}%)", V_NAMES[i], n, imp as f64 * 100.0 / n as f64))
+            .collect();
+        let tq: Vec<String> = self
+            .time_quart
+            .iter()
+            .enumerate()
+            .map(|(i, &(n, imp))| {
+                let pct = if n > 0 { imp as f64 * 100.0 / n as f64 } else { 0.0 };
+                format!("Q{}={}({:.0}%)", i + 1, n, pct)
+            })
+            .collect();
+        // Window health: unvisited %, p50, top-10 visit share, active lane count.
+        let (from, to) = (self.cfg.speed.from_frame, self.cfg.speed.to_frame);
+        let mut win_ps: Vec<f32> = Vec::new();
+        let mut win_vis: Vec<f32> = Vec::new();
+        let mut unvisited = 0usize;
+        let mut total_vis = 0.0f64;
+        for c in &self.archive.cells {
+            if !c.dominated && self.archive.in_search_window(c.frames, from, to) {
+                win_ps.push(c.p());
+                win_vis.push(c.visits);
+                total_vis += c.visits as f64;
+                if c.visits == 0.0 {
+                    unvisited += 1;
+                }
+            }
+        }
+        let n_win = win_ps.len();
+        let p50 = if n_win > 0 {
+            win_ps.sort_by(|a, b| a.total_cmp(b));
+            win_ps[n_win / 2]
+        } else {
+            0.0
+        };
+        win_vis.sort_by(|a, b| b.total_cmp(a));
+        let top10_vis: f64 = win_vis.iter().take(10).map(|&v| v as f64).sum();
+        let top10_pct = if total_vis > 0.0 { top10_vis * 100.0 / total_vis } else { 0.0 };
+        let unvis_pct = if n_win > 0 { unvisited as f64 * 100.0 / n_win as f64 } else { 0.0 };
+        let active_lanes: usize = self
+            .archive
+            .groups
+            .iter()
+            .flat_map(|g| g.lanes.iter())
+            .filter(|l| l.visits > 0.0)
+            .count();
+        let op_f: Vec<String> = self
+            .operators
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.frames > 0)
+            .map(|(i, s)| {
+                let pct = if self.frames > 0 { s.frames as f64 * 100.0 / self.frames as f64 } else { 0.0 };
+                format!("{}:{:.0}%", crate::inputs::Operator::ALL[i].name(), pct)
+            })
+            .collect();
+        format!(
+            "arms(chg/imp)=[{}] | visits(imp)=[{}] | quart(imp)=[{}] | win={} unvis={:.1}% p50={:.2} top10={:.1}% lanes={} | op_f=[{}]",
+            arms.join(" "),
+            vhist.join(" "),
+            tq.join(" "),
+            n_win,
+            unvis_pct,
+            p50,
+            top10_pct,
+            active_lanes,
+            op_f.join(" ")
+        )
     }
 
     /// Compact summary of active `RngLens` and critical non-Stage lenses in the archive

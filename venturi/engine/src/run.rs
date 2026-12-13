@@ -1133,7 +1133,8 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
                 last_print = Instant::now();
             }
             if last_write.elapsed().as_secs() > 30 {
-                println!("calibration (p decile: realised rate (n)): {}", search.calibration());
+                println!("calibration (p decile: chg/imp (n)): {}", search.calibration());
+                println!("thompson: {}", search.thompson_telemetry());
                 search.write(&dir)?;
                 last_write = Instant::now();
             }
@@ -1162,6 +1163,7 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
         println!("{adh}");
     }
     println!("calibration: {}", search.calibration());
+    println!("thompson: {}", search.thompson_telemetry());
     println!("operators (expansions/+added/^improved): {}", search.operators_line());
     if let Some(dl) = search.directives_line(16) {
         println!("directives (kind:tried/met/+cells): {dl}");
