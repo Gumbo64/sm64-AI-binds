@@ -370,9 +370,32 @@ class TritonComputeSidecar:
             l_e = sess["lane"].index_select(0, elig_idx)
             p_e = sess["prog"].index_select(0, elig_idx)
 
+            # v132: Lens-Respecting Empirical Bayes + 2-Level Hierarchical GPU Lens Thompson!
+            # Compute each Lens lane's discounted empirical posterior (la, lb) ONCE on GPU,
+            # then shrink each cell's prior toward its OWN Lens lane's empirical yield
+            # (zero spatial/holonomic assumptions; brand-new lanes with lane_tot=0 keep Beta(1,1)).
+            _, inv_lane, lane_counts = torch.unique(l_e, return_inverse=True, return_counts=True)
+            n_lanes = int(lane_counts.numel())
+            lane_succ = torch.zeros(n_lanes, dtype=torch.float32, device="cuda")
+            lane_fail = torch.zeros(n_lanes, dtype=torch.float32, device="cuda")
+            lane_succ.scatter_add_(0, inv_lane, (a_e - 1.0).clamp(min=0.0))
+            lane_fail.scatter_add_(0, inv_lane, (b_e - 1.0).clamp(min=0.0))
+            lane_tot = lane_succ + lane_fail
+            disc = 200.0 / lane_tot.clamp(min=200.0)
+            la = (1.0 + lane_succ * disc).clamp(min=1e-3)
+            lb = (1.0 + lane_fail * disc).clamp(min=1e-3)
+
+            # Empirical Bayes shrinkage prior (w up to 2.0 pseudo-counts from same Lens lane)
+            p_lane = la / (la + lb)
+            w_lane = 2.0 * (lane_tot / (lane_tot + 8.0))
+            p_cell_lane = p_lane.index_select(0, inv_lane)
+            w_cell_lane = w_lane.index_select(0, inv_lane)
+            a_eb = (a_e + w_cell_lane * p_cell_lane).clamp(min=1e-3)
+            b_eb = (b_e + w_cell_lane * (1.0 - p_cell_lane)).clamp(min=1e-3)
+
             # Exact CUDA Beta sampling across 100% of eligible cells simultaneously!
-            ga = torch._standard_gamma(a_e)
-            gb = torch._standard_gamma(b_e)
+            ga = torch._standard_gamma(a_eb)
+            gb = torch._standard_gamma(b_eb)
             score = ga / (ga + gb + 1e-12)
             off_route = ((f_e & 2) != 0).to(torch.float32)
             if mode == 1:  # explore
@@ -390,14 +413,12 @@ class TritonComputeSidecar:
             _, top_local = torch.topk(score, k1, largest=True, sorted=False)
             picks_global = elig_idx.index_select(0, top_local)
 
-            # Half 2 (v131): TRUE 2-Level Hierarchical GPU Lens Thompson Sampling!
-            # Level 1: aggregate each Lens lane's discounted posterior Beta(la, lb) via
-            #          scatter_add_ + max frontier progress + rarity -> ONE Beta draw per lane
-            #          (ZERO extreme-value max_N bias against rare golden lanes!).
-            # Level 2: pick the winning cell inside each selected lane from cell-level Beta!
+            # Half 2: TRUE 2-Level Hierarchical GPU Lens Thompson Sampling!
+            # Level 1: ONE Beta(la, lb) draw per Lens lane (ZERO extreme-value max_N bias).
+            # Level 2: pick the winning cell inside each selected lane from cell-level EB Beta!
             if k2 > 0:
-                ga2 = torch._standard_gamma(a_e)
-                gb2 = torch._standard_gamma(b_e)
+                ga2 = torch._standard_gamma(a_eb)
+                gb2 = torch._standard_gamma(b_eb)
                 score2 = ga2 / (ga2 + gb2 + 1e-12)
                 if mode == 1:
                     score2 = score2 + (0.25 / (1.0 + v_e)) + 0.15 * off_route + 0.08 * p_e
@@ -405,8 +426,6 @@ class TritonComputeSidecar:
                     score2 = score2 + (0.20 / (1.0 + v_e)) + 0.25 * off_route
                 else:
                     score2 = score2 + (0.12 / (1.0 + v_e)) + 0.18 * p_e
-                _, inv_lane, lane_counts = torch.unique(l_e, return_inverse=True, return_counts=True)
-                n_lanes = int(lane_counts.numel())
                 if n_lanes > 1:
                     # Level 2 cell-winner per lane: pack (score_q << 24) | local_idx
                     score_q = (score2.clamp(0.0, 2.5) * 8.0e8).to(torch.int64)
@@ -415,15 +434,7 @@ class TritonComputeSidecar:
                     lane_best = torch.full((n_lanes,), -1, device="cuda", dtype=torch.int64)
                     lane_best.scatter_reduce_(0, inv_lane, packed, reduce="amax", include_self=False)
 
-                    # Level 1 true Lens-level posterior Beta(la, lb), discounted to 200 visits
-                    lane_succ = torch.zeros(n_lanes, dtype=torch.float32, device="cuda")
-                    lane_fail = torch.zeros(n_lanes, dtype=torch.float32, device="cuda")
-                    lane_succ.scatter_add_(0, inv_lane, (a_e - 1.0).clamp(min=0.0))
-                    lane_fail.scatter_add_(0, inv_lane, (b_e - 1.0).clamp(min=0.0))
-                    lane_tot = lane_succ + lane_fail
-                    disc = 200.0 / lane_tot.clamp(min=200.0)
-                    la = (1.0 + lane_succ * disc).clamp(min=1e-3)
-                    lb = (1.0 + lane_fail * disc).clamp(min=1e-3)
+                    # Level 1 true Lens-level posterior Beta(la, lb)
                     lga = torch._standard_gamma(la)
                     lgb = torch._standard_gamma(lb)
                     lane_ts = lga / (lga + lgb + 1e-12)
