@@ -912,6 +912,73 @@ pub(super) fn bounce_policy(
     }))
 }
 
+const SLIDE_KICK: u32 = 0x0180_08aa;
+const SLIDE_KICK_SLIDE: u32 = 0x0080_045a;
+
+/// After the first kick rebound, brake to keep enough runway for a
+/// second launch. Turn away from the landing first, then arc back to
+/// reach dive speed. Reverse lateral pressure at the enemy contact.
+pub(super) fn rebound(
+    start: &St,
+    target: Point,
+    buttons: obrrt_core::ButtonConstraints,
+) -> Option<PadPolicy> {
+    if start.action != SLIDE_KICK
+        || start.vel[1] <= 0.
+        || start.holding
+        || target[1] - start.pos[1] < 200.
+        || !start.objects().iter().any(|o| {
+            o.bhv_name() == "bhvSkeeter" && o.intangible_timer == 0 && start.hdist(o.pos) < 1500.
+        })
+    {
+        return None;
+    }
+    let [dx, _, dz] = sub(target, start.pos);
+    let side = if angle(dx, dz).wrapping_sub(start.yaw) < 0 {
+        1i16
+    } else {
+        -1
+    };
+    let base = climb_policy(target, buttons);
+    Some(PadPolicy::new(move |states, inputs| {
+        let s = states.last().unwrap();
+        let steer = |yaw| {
+            let (x, y) = crate::moves::stick_dir(s, yaw);
+            buttons.apply(GamePad::new(0, x, y))
+        };
+        let yaw = s.yaw as f32 * RAD;
+        match s.action {
+            SLIDE_KICK | SLIDE_KICK_SLIDE => steer(yaw + std::f32::consts::PI),
+            WALKING if s.forward_vel < 29. && s.hdist(target) < 1600. => {
+                let [dx, _, dz] = sub(target, s.pos);
+                let desired = if s.forward_vel < 17. {
+                    states[0].yaw.wrapping_add(side * 16384)
+                } else {
+                    angle(dx, dz)
+                };
+                let turn = desired.wrapping_sub(s.yaw).clamp(-4096, 4096);
+                steer(s.yaw.wrapping_add(turn) as f32 * RAD)
+            }
+            WALKING if s.forward_vel >= 29. && s.prev_button & B_BUTTON == 0 => {
+                let (x, y) = crate::moves::camera_stick(s, target);
+                buttons.apply(GamePad::new(B_BUTTON, x, y))
+            }
+            ROLLOUT => {
+                let bounced = states
+                    .windows(2)
+                    .any(|w| w[0].action == ROLLOUT && w[1].vel[1] > w[0].vel[1] + 5.);
+                let offset = if bounced || s.vel[1] <= -22. {
+                    1.52
+                } else {
+                    -2.48
+                };
+                steer(yaw + offset * side as f32)
+            }
+            _ => base.pad(states, inputs),
+        }
+    }))
+}
+
 /// Launch near the farthest point from which the kick can still clear
 /// the gap. On a drop the kick keeps vy=12 initially, losing 2 per tick.
 /// Do not substitute B for A on SLIDE_KICK_SLIDE (A-only rollout).
@@ -924,6 +991,26 @@ pub(crate) fn kick_policy(target: Point, buttons: obrrt_core::ButtonConstraints)
         // Solve -drop = 12t - t(t-1), including one crouch step.
         let ticks = 6.5 + (42.25 + drop).sqrt();
         let reach = speed + ticks * speed.max(32.) + 0.075 * ticks * (ticks + 1.);
+        // A long drop needs a running dive and rollout before crouching.
+        // Align to the runway first, then budget 11 dive and 16 rollout ticks.
+        let [dx, _, dz] = sub(target, states[0].pos);
+        let axis = if dx.abs() > dz.abs() { 0 } else { 2 };
+        let delta = target[axis] - s.pos[axis];
+        if dx.abs().min(dz.abs()) < 300.
+            && states[0].hdist(target) > 2300.
+            && !s.holding
+            && !protected_motion(s)
+            && (delta.abs() > 1650. || s.action == SLIDE_KICK && s.pos[1] > s.floor_y)
+        {
+            let mut dir = [0.; 3];
+            dir[axis] = delta.signum();
+            let (x, y, _) = exact_stick_for_yaw(angle(dir[0], dir[2]), s.cam_yaw, 31.);
+            let launch = 27. * (speed + 15.).min(48.) + 0.075 * 27. * 28.;
+            let kick = 49. * ticks + 0.075 * ticks * (ticks + 1.);
+            let attack = s.action == DIVE_SLIDE
+                || (s.action == WALKING && speed >= 29. && delta.abs() < launch + kick + 160.);
+            return buttons.apply(GamePad::new(if attack { B_BUTTON } else { 0 }, x, y));
+        }
         let b = match s.action {
             CROUCH_SLIDE if speed >= 10. && prev & B_BUTTON == 0 => B_BUTTON,
             WALKING | 0x0c00_0232
