@@ -1,0 +1,156 @@
+"""CPU shell physics regressions, without ROM, movies or CUDA."""
+
+import math
+import sys
+import unittest
+from pathlib import Path
+
+import torch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import sl_shell_inverse_planner as sl
+
+
+class ShellTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Generate mathematical tables for these fixtures only.
+        cls.model = sl.Shell(
+            {
+                "sine": [math.sin(i * math.tau / 4096) for i in range(5120)],
+                "atan": [
+                    round(math.atan(i / 1024) * 65536 / math.tau) for i in range(1025)
+                ],
+                "floors": [
+                    (
+                        [-1217, 1119, -3205, -1599, 1244, -5055, -4965, 1024, -2303],
+                        [
+                            -0.008634726516902447,
+                            0.9975663423538208,
+                            0.06918608397245407,
+                            -905.0437622070312,
+                        ],
+                    )
+                ],
+            },
+            "cpu",
+        )
+
+    def step(self, state, target, power=1.0, pressed=False, held=False):
+        values = tuple(torch.tensor([v]) for v in state)
+        result, _, _ = self.model.step(
+            values, *(torch.tensor([v]) for v in (target, power, pressed, held))
+        )
+        return tuple(t.item() for t in result)
+
+    def test_deadzone_and_wrap(self):
+        angle, power = self.model.stick(
+            torch.tensor([7, 8, 127]),
+            torch.tensor([-7, 0, 0]),
+            24000,
+            torch.tensor([1, 2, 3]),
+        )
+        self.assertEqual(angle.tolist(), [1, -25152, -25152])
+        self.assertEqual(power.tolist(), [0.0, 4 / 4096, 1.0])
+        self.assertEqual(sl.signed(32768), -32768)
+
+    def test_first_ground_step_after_landing(self):
+        result = self.step(
+            (
+                -2322.968994140625,
+                1169.7740478515625,
+                -4075.484130859375,
+                2.12369966506958,
+                3900,
+                -57.19672393798828,
+                False,
+            ),
+            -23919,
+        )
+        self.assertEqual(
+            result,
+            (
+                -2322.411376953125,
+                1169.5660400390625,
+                -4072.354248046875,
+                3.187084197998047,
+                1852,
+                0.0,
+                False,
+            ),
+        )
+
+    def test_takeoff_locks_yaw_and_brakes(self):
+        result = self.step(
+            (
+                -2431.797119140625,
+                1166.264404296875,
+                -4038.804443359375,
+                15.452461242675781,
+                -14591,
+                0.0,
+                False,
+            ),
+            10639,
+            pressed=True,
+            held=True,
+        )
+        self.assertEqual(
+            result,
+            (
+                -2444.437744140625,
+                1212.127685546875,
+                -4029.888427734375,
+                13.978755950927734,
+                -14591,
+                41.86311340332031,
+                True,
+            ),
+        )
+
+    def test_release_quarters_vertical_velocity(self):
+        state = (
+            -2489.487548828125,
+            1355.580810546875,
+            -4015.067138671875,
+            11.42055606842041,
+            -14591,
+            25.863113403320312,
+            True,
+        )
+        self.assertEqual(
+            self.step(state, -26298, 15.757811546325684 / 32)[5], state[5] / 4
+        )
+        self.assertEqual(self.step(state, -26298, held=True)[5], state[5] - 4)
+
+    def test_touchdown_and_no_second_jump(self):
+        result = self.step(
+            (
+                -2603.850830078125,
+                1195.033935546875,
+                -3906.689208984375,
+                10.567119598388672,
+                -14591,
+                -41.53422164916992,
+                True,
+            ),
+            3156,
+            pressed=True,
+            held=True,
+        )
+        self.assertEqual(
+            result,
+            (
+                -2612.030517578125,
+                1154.7799072265625,
+                -3895.206787109375,
+                10.022089958190918,
+                -14591,
+                -45.53422164916992,
+                False,
+            ),
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
