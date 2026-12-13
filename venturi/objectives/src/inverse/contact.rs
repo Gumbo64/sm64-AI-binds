@@ -73,6 +73,65 @@ impl Contact {
             o.slot == self.slot && (o.id == self.id || penguin)
         })
     }
+    /// Walk in front of the Goomba along the home-to-exit axis. Outside
+    /// its normal chase radius, turn back for contact as invincibility
+    /// expires. This seeds the approach only. Launch still requires the
+    /// real stomp and landing, and the ordinary launch plans stay available.
+    fn escort(self, buttons: ButtonConstraints) -> PadPolicy {
+        const CHASE_RADIUS: f32 = 1000.;
+        const LEAD: f32 = 285.;
+        PadPolicy::new(move |states, _| {
+            let s = states.last().unwrap();
+            let Some(o) = self.live(s) else {
+                return buttons.apply(GamePad::default());
+            };
+            let [dx, _, dz] = sub(self.target, o.home);
+            let length = dx.hypot(dz).max(1.);
+            let forward = [dx / length, 0., dz / length];
+            let from_home = obrrt_core::target::dot(sub(o.pos, o.home), forward);
+            let ahead = obrrt_core::target::dot(sub(s.pos, o.pos), forward);
+            let lane = add(o.home, scale(forward, from_home));
+            let waypoint = if from_home < CHASE_RADIUS {
+                add(lane, scale(forward, LEAD))
+            } else {
+                let vel = states
+                    .iter()
+                    .rev()
+                    .nth(1)
+                    .and_then(|q| self.live(q))
+                    .map(|q| sub(o.pos, q.pos))
+                    .unwrap_or_default();
+                let ticks = ((s.hdist(o.pos) - 45.) / s.forward_vel.max(12.)).clamp(0., 12.);
+                let cross = sub(lane, o.pos);
+                let bias = scale(cross, 11. / cross[0].hypot(cross[2]).max(11.));
+                add(
+                    add(add(o.pos, scale(vel, ticks)), scale(forward, 43.)),
+                    bias,
+                )
+            };
+            if s.action == 0x0c00_0232
+                || (s.invinc_timer > ((s.hdist(o.pos) - 65.) / 14.).round().clamp(1., 14.) as i16
+                    && s.forward_vel <= 0.
+                    && from_home >= CHASE_RADIUS)
+            {
+                return buttons.apply(GamePad::default());
+            }
+            let (x, y) = if from_home >= CHASE_RADIUS {
+                let [x, _, z] = sub(waypoint, s.pos);
+                let (x, y, _) = solver::exact_stick_for_yaw(solver::angle(x, z), s.cam_yaw, 30.);
+                (x, y)
+            } else {
+                crate::moves::camera_stick(s, waypoint)
+            };
+            buttons.apply(
+                if ahead > LEAD && s.hdist(waypoint) < 90. && from_home < CHASE_RADIUS {
+                    GamePad::default()
+                } else {
+                    GamePad::new(0, x, y)
+                },
+            )
+        })
+    }
     fn carry(self, buttons: ButtonConstraints) -> PadPolicy {
         PadPolicy::new(move |states, _| {
             let s = states.last().unwrap();
@@ -296,17 +355,25 @@ impl Objective for Contact {
     }
     fn gen0_policies_with_buttons(
         &self,
-        _: &St,
+        start: &St,
         buttons: ButtonConstraints,
     ) -> Vec<(usize, PadPolicy)> {
         let policy = match self.mode {
             Board | Cross => dynamic::board(self.slot, self.id, self.target, buttons),
             Exit => edge::transfer(self.target, buttons),
             Launch => {
-                return vec![
-                    (100, self.launch(buttons, false)),
-                    (100, self.launch(buttons, true)),
-                ];
+                let mut plans = Vec::new();
+                if self.live(start).is_some_and(|o| {
+                    o.bhv_name() == "bhvGoomba"
+                        && start.hdist(self.target) > 1800.
+                        && start.hdist(o.home) < 1000.
+                        && self.target[1] > start.pos[1] + 150.
+                }) {
+                    plans.push((300, self.escort(buttons)));
+                }
+                plans.push((100, self.launch(buttons, false)));
+                plans.push((100, self.launch(buttons, true)));
+                return plans;
             }
             _ => self.carry(buttons),
         };

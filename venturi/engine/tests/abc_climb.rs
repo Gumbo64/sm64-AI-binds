@@ -90,6 +90,121 @@ fn opening_from_power_on() -> anyhow::Result<()> {
         }
         eprintln!("{opening:?} first contacts {contacts:?}");
         assert!(contacts.iter().all(Option::is_some) && contacts.windows(2).all(|p| p[0] < p[1]));
+
+        // Continue the same game. The spatial route belongs to the atlas.
+        // Always execute the first policy of the highest-weight live Arc.
+        let mut paused = false;
+        let mut kick = false;
+        let mut rebound = false;
+        let mut bounce = false;
+        for milestone in [
+            "strip",
+            "takeoff",
+            "step",
+            "block",
+            "ramp foot",
+            "ramp top",
+            "slippery foot",
+            "slippery top",
+            "turn",
+            "kick",
+            "Skeeter",
+        ] {
+            let st = read_state(&game, f, true);
+            let key = tree.key(&st);
+            let binding = tree
+                .active_bindings(&st, tree.group(&st) as usize, None, &key)
+                .filter(|b| matches!(b.kind, BoundKind::Arc))
+                .max_by(|a, b| a.weight.total_cmp(&b.weight))
+                .unwrap_or_else(|| panic!("no Arc for {milestone} at {f}"));
+            let obj = game
+                .with_memory(|m| obrrt_objectives::inverse::bind(&st, m, binding, None))
+                .unwrap();
+            assert!(obj.base_criteria(&st), "inactive {milestone} at {f}");
+            let plans =
+                materialize_gen0_policies_with_buttons(obj.as_ref(), &st, &game, &mut probe, mask)?;
+            assert!(plans.iter().flatten().all(|p| p.button & A_BUTTON == 0));
+            let mut prev = st.clone();
+            for &pad in &plans[0] {
+                game.step_game(pad)?;
+                f += 1;
+                let cur = read_state(&game, f, false);
+                assert_eq!(cur.zone(), st.zone());
+                paused |= milestone == "step" && cur.play_mode == 2;
+                kick |= cur.action == 0x0180_08aa
+                    && cur.floor_y == 2555.
+                    && cur.pos[1] == cur.floor_y
+                    && cur.vel[1] > 0.;
+                rebound |= kick && cur.pos[1] == 2578. && cur.vel[1] > 0.;
+                bounce |=
+                    rebound && prev.vel[1] < 0. && cur.vel[1] == 26. && cur.action == 0x0100_08a6;
+                prev = cur;
+            }
+            let end = read_state(&game, f, true);
+            eprintln!("{opening:?} {milestone} f{f} {:.2?}", end.pos);
+            assert!(
+                matches!(
+                    obj.eta(&end, &st, &mut Default::default()),
+                    obrrt_core::Eta::Done
+                ),
+                "missed {milestone} at {f} for {:?}",
+                binding.target
+            );
+        }
+        let end = read_state(&game, f, false);
+        assert!(paused && kick && rebound && bounce);
+        assert_eq!((end.pos[1], end.floor_y), (2809., 2809.));
+
+        // Check the lead-in to Trial 8 separately. Contact alone is not
+        // completion of the EnemyLure launch objective.
+        let st = read_state(&game, f, true);
+        let key = tree.key(&st);
+        use obrrt_core::target::{ContactMode, TargetVolume};
+        let b = tree
+            .active_bindings(&st, tree.group(&st) as usize, None, &key)
+            .find(|b| {
+                matches!(b.kind, BoundKind::EnemyLure)
+                    && matches!(&b.target, TargetVolume::Contact {
+                        behavior, mode: ContactMode::Launch, ..
+                    } if behavior == "bhvGoomba")
+            })
+            .unwrap();
+        let obj = game
+            .with_memory(|m| obrrt_objectives::inverse::bind(&st, m, b, None))
+            .unwrap();
+        assert!(obj.base_criteria(&st));
+        let plans =
+            materialize_gen0_policies_with_buttons(obj.as_ref(), &st, &game, &mut probe, mask)?;
+        assert!(plans.iter().flatten().all(|p| p.button & A_BUTTON == 0));
+        let mut health = st.health;
+        let mut recovered = false;
+        let mut contacts = 0;
+        let mut hit = false;
+        for &pad in &plans[0] {
+            game.step_game(pad)?;
+            f += 1;
+            let s = read_state(&game, f, true);
+            assert_eq!(s.zone(), st.zone());
+            let taking_hit = s.action == 0x0002_0464;
+            if taking_hit && !hit {
+                contacts += 1;
+                eprintln!("Goomba contact {contacts} f{f}");
+            }
+            hit = taking_hit;
+            recovered |= contacts > 0 && s.health > health;
+            health = s.health;
+        }
+        let end = read_state(&game, f, true);
+        let TargetVolume::Contact { slot, .. } = &b.target else {
+            unreachable!()
+        };
+        let actor = end.objects().iter().find(|o| o.slot == *slot).unwrap();
+        eprintln!(
+            "Goomba setup f{f} Mario {:.1?} Goomba {:.1?}",
+            end.pos, actor.pos
+        );
+        assert!(contacts >= 3 && recovered && end.health > 0x100);
+        assert!(obrrt_core::dist(actor.home, actor.pos) > 1000.);
     }
     Ok(())
 }
@@ -286,9 +401,8 @@ fn check_climb(cases: &[(usize, Checkpoint, u32, i32)]) -> anyhow::Result<()> {
             materialize_gen0_policies_with_buttons(obj.as_ref(), &st, &game, &mut probe, mask)?;
         assert!(plans.iter().flatten().all(|p| p.button & A_BUTTON == 0));
         // Use lateral braking on short launches, and direct swimming on water entry.
-        let plan = usize::from(
-            matches!(goal, Contact(118 | 107 | 106, Launch)) || matches!(start, 13945),
-        );
+        let plan =
+            usize::from(matches!(goal, Contact(118 | 107 | 106, Launch)) || matches!(start, 13945));
         probe.sync_from(&game)?;
         let mut mem = Default::default();
         let mut eta = obj.eta(&st, &st, &mut mem);

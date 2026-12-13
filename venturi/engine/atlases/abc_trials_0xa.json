@@ -92,6 +92,9 @@
           },
           "directive_weights": {
             "*": 0,
+            "Pause::DiveRecover": 3,
+            "Pause::GtPhase": 2,
+            "Pause::HolpFreeze": 4,
             "Inverse::GoTo": 14,
             "Inverse::Arc": 12,
             "Inverse::SpeedBuild": 10,
@@ -119,6 +122,8 @@
             "Platform::ApexJump": 0
           },
           "directive_rules": [
+            {"min_y": 980, "max_y": 1186, "weights": {"Pause::DiveRecover": 14, "Pause::GtPhase": 6}},
+            {"min_y": 26700, "max_y": 27491, "weights": {"Pause::HolpFreeze": 16}},
             {"min_y": -500, "max_y": 981, "weights": {"Inverse::Arc": 28, "Inverse::GoTo": 24, "Inverse::SpeedBuild": 18, "Tech::DiveRollout": 7}},
             {"min_y": 2450, "max_y": 8612, "weights": {"Enemy::*": 8, "Inverse::EnemyLure": 18, "Inverse::PusherClip": 18}},
             {"min_y": 9300, "max_y": 14100, "weights": {"Platform::Board": 10, "Platform::Ride": 10, "Seesaw::*": 12, "Inverse::DynGeo": 18}},
@@ -130,6 +135,13 @@
           ]
         },
         "children": [
+          {"kind": "PauseGtLens", "name": "StepTiming", "params": {"level": 9, "area": 1, "center": [-7801, 980, 1130], "radius": 46, "gt_mod": 8}},
+          {"kind": "PauseGtLens", "name": "SkeeterTiming", "params": {"level": 9, "area": 1, "center": [-4509, 2578, -6672], "radius": 200, "gt_mod": 8}},
+          {"kind": "PauseGtLens", "name": "SnufitTiming", "params": {"level": 9, "area": 1, "center": [6920, 6079, 6050], "radius": 145, "gt_mod": 8}},
+          {"kind": "PauseGtLens", "name": "Ascent19Timing", "params": {"level": 9, "area": 1, "center": [-4027, 7119, 7441], "radius": 105, "gt_mod": 8}},
+          {"kind": "PauseGtLens", "name": "BatTiming", "params": {"level": 9, "area": 1, "center": [-6550, 9170, -5450], "radius": 145, "gt_mod": 8}},
+          {"kind": "PauseGtLens", "name": "Ascent30Timing", "params": {"level": 9, "area": 1, "center": [1170, 12092, -7448], "radius": 105, "gt_mod": 8}},
+          {"kind": "HolpFreezeLens", "name": "RemoteHolp", "params": {"level": 9, "area": 1, "center": [5138, 27091, -177], "radius": 400}},
           {
             "kind": "Lens",
             "name": "Ascent01",
@@ -196,6 +208,7 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-6300, 980, 1124], "max": [-6200, 981, 1247]}, "weight": 6},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-7896, 1174, 642], "max": [-7704, 1306, 834]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-7896, 1174, 642], "max": [-7704, 1306, 834]}, "weight": 2},
                 {"kind": "Inverse::SpeedBuild", "target": {"kind": "Box", "min": [-7896, 1174, 642], "max": [-7704, 1306, 834]}, "min_speed": 32, "weight": 2}
@@ -232,8 +245,8 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
-                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-2957, 2809, -5838], "max": [-2856, 2929, -5646]}, "weight": 2},
-                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-2957, 2809, -5838], "max": [-2856, 2929, -5646]}, "weight": 2}
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-2957, 2809, -5838], "max": [-2856, 2929, -5599]}, "weight": 5},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-2957, 2809, -5838], "max": [-2856, 2929, -5599]}, "weight": 5}
               ]
             }
           },
@@ -1455,6 +1468,17 @@
           },
           {
             "kind": "Lens",
+            "name": "StepRunway",
+            "params": {
+              "min": [-7780, 980, 1124], "max": [-6200, 981, 1247],
+              "actions": [], "y_tiers": [981], "grid_log2": 0, "yaw_sectors": 0, "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-7800.99, 980, 1178.7], "max": [-7800.75, 981, 1179.2]}, "weight": 9}
+              ]
+            }
+          },
+          {
+            "kind": "Lens",
             "name": "GapTakeoff",
             "params": {
               "min": [-7900, 960, 1100], "max": [-7300, 1030, 1300],
@@ -1462,7 +1486,7 @@
               "actions": [],
               "y_tiers": [1000],
               "bound_directives": [
-                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-7801, 1186, 660], "max": [-7700, 1210, 738]}, "weight": 4}
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-7801, 1186, 660], "max": [-7700, 1210, 738]}, "weight": 8}
               ]
             }
           },
@@ -1507,6 +1531,17 @@
           },
           {
             "kind": "Lens",
+            "name": "UpperApproach",
+            "params": {
+              "min": [-7900, 2365, -4999], "max": [-6200, 2494, -3399],
+              "actions": [], "y_tiers": [2425], "grid_log2": 0, "yaw_sectors": 0, "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-7820, 2366, -5200], "max": [-7778, 2570, -5000]}, "weight": 5}
+              ]
+            }
+          },
+          {
+            "kind": "Lens",
             "name": "SlipperyRamp",
             "params": {
               "min": [-7900, 2365, -5629], "max": [-6200, 2965, -4849],
@@ -1515,6 +1550,28 @@
               "y_tiers": [2665, 2965],
               "bound_directives": [
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-7801, 2965, -5799], "max": [-7400, 2975, -5599]}, "weight": 4}
+              ]
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "BlockBypass",
+            "params": {
+              "min": [-7900, 1186, -863], "max": [-6200, 1314, 738],
+              "actions": [], "y_tiers": [1200], "grid_log2": 0, "yaw_sectors": 0, "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-7801, 1186, -1900], "max": [-7700, 1187, -1442]}, "weight": 6}
+              ]
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "RampApproach",
+            "params": {
+              "min": [-7900, 1186, -3041], "max": [-6200, 1314, -1441],
+              "actions": [], "y_tiers": [1200], "grid_log2": 0, "yaw_sectors": 0, "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-7801, 1187, -3150], "max": [-7400, 1560, -3041]}, "weight": 5}
               ]
             }
           },
@@ -1533,14 +1590,25 @@
           },
           {
             "kind": "Lens",
+            "name": "KickTurn",
+            "params": {
+              "min": [-7900, 2965, -6249], "max": [-7200, 3150, -5599],
+              "actions": [], "y_tiers": [3025], "grid_log2": 0, "yaw_sectors": 0, "speed_step": 0,
+              "bound_directives": [
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-7801, 2965, -6960], "max": [-6930, 2966, -6250]}, "weight": 6}
+              ]
+            }
+          },
+          {
+            "kind": "Lens",
             "name": "GapLaunch",
             "params": {
-              "min": [-7200, 2900, -7200], "max": [-5950, 3150, -5599],
+              "min": [-7900, 2900, -7200], "max": [-5950, 3150, -5599],
               "grid_log2": 0, "yaw_sectors": 0, "speed_step": 0,
               "actions": ["walking", "freefall", "slide_kick"],
               "y_tiers": [3000],
               "bound_directives": [
-                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-4557, 2555, -6750], "max": [-4477, 2600, -6594]}, "weight": 4}
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-4557, 2555, -6750], "max": [-4477, 2600, -6500]}, "weight": 4}
               ]
             }
           },
@@ -1569,6 +1637,7 @@
               "phase_bins": 16,
               "actions": [],
               "bound_directives": [
+                {"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvGoomba", "slot": 141, "mode": "Launch", "pos": [-353, 3038, -6399]}, "weight": 6},
                 {"kind": "Inverse::EnemyLure", "target": {"kind": "EnemyPose", "behavior": "bhvGoomba", "pos": [-1500, 2809, -6190], "yaw": 16384, "frames": 60}, "weight": 2, "actor_slot": 141},
                 {"kind": "Inverse::RngSteer", "target": {"kind": "RuntimeRng"}, "weight": 2}
               ]

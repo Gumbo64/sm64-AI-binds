@@ -26,9 +26,9 @@ pub(super) fn buffered_climb(target: Point, buttons: ButtonConstraints) -> Optio
         return None;
     }
     let base = solver::climb_policy(target, buttons);
-    let overlay = crate::extra::tech::pausebuf::wrap_b_dive_recover(
-        obrrt_core::PadOverlay::new(move |t, p, _| base.pad(t, p)),
-    );
+    let overlay = crate::extra::tech::pausebuf::wrap_b_dive_recover(obrrt_core::PadOverlay::new(
+        move |t, p, _| base.pad(t, p),
+    ));
     Some(PadPolicy::new(move |t, p| {
         buttons.apply(overlay.pad(t, p, GamePad::new(0, 0, 0)))
     }))
@@ -242,7 +242,9 @@ pub(super) fn step_policy(
     buttons: ButtonConstraints,
 ) -> Option<PadPolicy> {
     let d = sub(target, s.pos);
-    if !matches!(s.action, LAND_STOP | FREEFALL)
+    let setup =
+        matches!(s.action, solver::WALKING | ACT_IDLE) && s.forward_vel <= 0. && d[1] > 190.;
+    if !(setup || matches!(s.action, LAND_STOP | FREEFALL))
         || s.holding
         || !(100. ..=230.).contains(&d[1])
         || !(200. ..=550.).contains(&s.hdist(target))
@@ -289,7 +291,21 @@ pub(super) fn step_policy(
         // A high step near the limit of the floor snap requires a full
         // speed rollout. Stay within the sub-unit truncation strip until
         // the final dive. Release B while paused to save the last slide.
-        if states[0].action == FREEFALL && d[1] > 190. {
+        if d[1] > 190. && states[0].action != LAND_STOP {
+            if st.action == solver::WALKING && st.forward_vel <= 0. {
+                return buttons.apply(GamePad::new(0, 0, 0));
+            }
+            if st.action == ACT_IDLE {
+                let gap = dot(sub(edge, st.pos), outward) + 1.;
+                let dir = add(forward, scale(outward, (gap / 5.).max(0.017)));
+                let rel = dir[0].atan2(dir[2]) - st.cam_yaw as f32 * RAD;
+                let raw = |v: f32| {
+                    let n = (120. * v).round() as i8;
+                    n + 6 * n.signum()
+                };
+                let (x, y) = (raw(rel.sin()), raw(-rel.cos()));
+                return buttons.apply(GamePad::new(B_BUTTON | START_BUTTON, x, y));
+            }
             match st.action {
                 FREEFALL => {
                     let yaw = st.yaw as f32 * RAD;
@@ -312,7 +328,17 @@ pub(super) fn step_policy(
                 DIVE_SLIDE if st.forward_vel < 30. => return steer(0, 0.21),
                 DIVE_SLIDE if st.forward_vel < 47. => {
                     // Reduce forward slide acceleration to leave a quarter-step for the last dive.
-                    let dir = add(forward, scale(outward, 0.85));
+                    let dir = add(
+                        forward,
+                        scale(
+                            outward,
+                            if states[0].action == FREEFALL {
+                                0.85
+                            } else {
+                                0.70
+                            },
+                        ),
+                    );
                     let (x, y) =
                         stick_for_yaw_and_mag(solver::angle(dir[0], dir[2]), st.cam_yaw, 4.8);
                     return buttons.apply(GamePad::new(0, x, y));
@@ -430,13 +456,24 @@ pub(super) fn uphill(
     }
     let mut side = [forward[2], 0., -forward[0]];
     let outside = |dir| {
-        let p = add(s.pos, scale(dir, 4.));
+        let p = add(s.pos, scale(dir, 32.));
         geo::floor_below(floors, p[0], p[2], p[1] + 5.).is_none_or(|y| y < p[1] - 100.)
     };
     if !outside(side) {
         side = scale(side, -1.);
     }
     let use_edge = outside(side) && s.floor_type == 0x2e;
+    // Project the remaining coast onto the uphill axis. Start the
+    // sidestep before speed decays into the climb-down range.
+    let margin = floors
+        .iter()
+        .filter(|t| dot(t.n, s.floor_normal) > 0.999)
+        .flat_map(|t| t.v)
+        .map(|v| dot(sub(v, s.pos), side))
+        .filter(|d| (-1. ..32.).contains(d))
+        .min_by(f32::total_cmp)
+        .unwrap_or(0.);
+    let boundary = add(s.pos, scale(side, margin));
     Some(PadPolicy::new(move |states, _| {
         let st = states.last().unwrap();
         if !use_edge && st.action == solver::WALKING && st.forward_vel <= 8. {
@@ -452,6 +489,21 @@ pub(super) fn uphill(
                 }
                 FREEFALL => (0, -0.25),
                 DIVE_SLIDE => (0, 0.65),
+                solver::WALKING | LAND_STOP
+                    if margin > 3. && !states.iter().any(|s| s.action == FREEFALL) =>
+                {
+                    let gap = dot(sub(boundary, st.pos), side) + 1.;
+                    let coast = st.forward_vel * st.forward_vel * ny / 7.;
+                    let aim = if gap < 0.8 {
+                        if st.forward_vel < 15. { 0.04 } else { 0. }
+                    } else {
+                        (gap / (coast - 65.).max(6.)).clamp(0.02, 0.16)
+                    };
+                    let dir = add(forward, scale(side, aim));
+                    let (x, y, _) =
+                        solver::exact_stick_for_yaw(solver::angle(dir[0], dir[2]), st.cam_yaw, 31.);
+                    return buttons.apply(GamePad::new(0, x, y));
+                }
                 solver::WALKING if st.forward_vel < 15. => (0, 0.075),
                 _ => (0, 0.),
             }
@@ -753,4 +805,189 @@ pub(super) fn add_transfer_policies(
     {
         policies.push((40, pound_step(target, buttons)));
     }
+}
+
+/// A long, level gap needs a capped dive landing at the very lip.
+/// Detect the near-side corner, build speed with side dives, then turn
+/// parallel to the edge during freefall landing.
+pub(super) fn runway(
+    start: &St,
+    volume: &obrrt_core::target::Volume,
+    floors: &[geo::Tri],
+    buttons: ButtonConstraints,
+) -> Option<PadPolicy> {
+    let obrrt_core::target::Volume::Box { center, half, .. } = *volume else {
+        return None;
+    };
+    if start.holding || start.action != LAND_STOP || (center[1] - start.pos[1]).abs() > 1. {
+        return None;
+    }
+    let delta = sub(center, start.pos);
+    let along = if delta[0].abs() > delta[2].abs() {
+        0
+    } else {
+        2
+    };
+    let cross = 2 - along;
+    let mut forward = [0.; 3];
+    forward[along] = delta[along].signum();
+    if half[0] < 1. && half[2] < 1. && delta[cross].abs() < 100. {
+        return Some(walk(center, forward, buttons));
+    }
+    let lip = floors
+        .iter()
+        .filter(|t| t.n[1] > 0.99)
+        .flat_map(|t| t.v)
+        .filter(|p| (p[1] - start.pos[1]).abs() < 1. && dot(sub(*p, start.pos), forward) > 500.)
+        .min_by(|a, b| start.hdist(*a).total_cmp(&start.hdist(*b)))?;
+    let gap = dot(sub(center, lip), forward) - half[along];
+    if (buttons.forbid | buttons.hold) & B_BUTTON != 0 {
+        return None;
+    }
+    let mut outward = [0.; 3];
+    outward[cross] = (lip[cross] - start.pos[cross]).signum();
+    if gap > 200.
+        && gap < 700.
+        && (lip[cross] - start.pos[cross]).abs() < 1.
+        && floors
+            .iter()
+            .flat_map(|t| t.v)
+            .any(|p| p[1] > lip[1] + 130. && p[cross] == lip[cross] && p[along] == lip[along])
+    {
+        outward[cross] = (lip[cross] - center[cross]).signum();
+        // Bypass a raised block by rolling along its outside wall.
+        let far = add(lip, scale(forward, gap));
+        return Some(PadPolicy::new(move |states, _| {
+            let s = states.last().unwrap();
+            let left = dot(sub(lip, s.pos), forward);
+            let end = dot(sub(far, s.pos), forward);
+            let mut b = 0;
+            let mut dir = forward;
+            if s.action == solver::WALKING && left > 950. && s.forward_vel <= 32. {
+                let (x, y) = stick_for_yaw_and_mag(solver::angle(dir[0], dir[2]), s.cam_yaw, 28.);
+                return buttons.apply(GamePad::new(0, x, y));
+            }
+            if s.action == 0x0188_088a && s.vel[1] == 16. {
+                let (x, y) = stick_for_yaw_and_mag(solver::angle(dir[0], dir[2]), s.cam_yaw, 25.);
+                return buttons.apply(GamePad::new(0, x, y));
+            }
+            match s.action {
+                solver::WALKING if left < 550. => b = B_BUTTON,
+                DIVE_SLIDE => {
+                    b = B_BUTTON;
+                    dir = add(forward, scale(outward, 0.13));
+                }
+                ROLLOUT if end < 60. => dir = scale(outward, -1.),
+                _ => {}
+            }
+            let (x, y, _) =
+                solver::exact_stick_for_yaw(solver::angle(dir[0], dir[2]), s.cam_yaw, 31.);
+            buttons.apply(GamePad::new(b, x, y))
+        }));
+    }
+    if !(800. ..=860.).contains(&gap) || (lip[cross] - start.pos[cross]).abs() > 60. {
+        return None;
+    }
+    let outside = add(add(lip, scale(outward, 5.)), scale(forward, -5.));
+    if geo::floor_below(floors, outside[0], outside[2], lip[1] + 1.)
+        .is_some_and(|h| h >= lip[1] - 1.)
+    {
+        return None;
+    }
+    Some(run_across(lip, forward, outward, buttons))
+}
+fn run_across(
+    target: Point,
+    forward: Point,
+    outward: Point,
+    buttons: ButtonConstraints,
+) -> PadPolicy {
+    PadPolicy::new(move |states, _| {
+        let s = states.last().unwrap();
+
+        let v = s.forward_vel;
+        let side = dot(sub(s.pos, target), outward);
+        let left = dot(sub(target, s.pos), forward);
+        // A full ground dive consumes roughly 540 units. Reserve the
+        // preceding segment for two side dives and a walking turn.
+        let angle = if s.action == FREEFALL {
+            if v > 42. {
+                -1.15
+            } else {
+                let drift = {
+                    let yaw = s.yaw as f32 * RAD;
+                    dot([yaw.sin(), 0., yaw.cos()], outward)
+                } * (v + 15.).min(48.);
+                -((drift + side * 4. + 0.15) / 10.)
+                    .clamp(-1., 1.)
+                    .asin()
+                    .max(0.13)
+            }
+        } else if s.action == 0x0400_0471 {
+            -0.135
+        } else if s.action == DIVE_SLIDE && left > 540. {
+            if v > 46. { 0.31 } else { 1.25 }
+        } else if left > 540. && !states.iter().any(|s| s.action == FREEFALL) {
+            if side > -1. {
+                0.075
+            } else {
+                (-side + 0.2) / (left - 930.).max(18.)
+            }
+        } else {
+            0.
+        };
+        let dir = add(scale(forward, angle.cos()), scale(outward, angle.sin()));
+        let yaw = solver::angle(dir[0], dir[2]);
+        let (x, y, _) = solver::exact_stick_for_yaw(yaw, s.cam_yaw, 31.);
+        let mut pad = GamePad::new(0, x, y);
+        match s.action {
+            LAND_STOP => pad = GamePad::new(0, 0, 0),
+            FREEFALL if v < 42. && left > 850. => pad.button = B_BUTTON,
+            solver::WALKING if left < 565. && v >= 30. => pad.button = B_BUTTON,
+            DIVE_SLIDE if left < 50. => pad.button = B_BUTTON,
+            _ => {}
+        }
+        buttons.apply(pad)
+    })
+}
+
+/// Coast into a narrow takeoff. Facing outward at walking speed below
+/// ten would start a ledge climb. Instead, use the minimum nonzero
+/// inward stick and release on the negative-speed part of its cycle.
+fn walk(target: Point, forward: Point, buttons: ButtonConstraints) -> PadPolicy {
+    PadPolicy::new(move |states, _| {
+        let s = states.last().unwrap();
+        let mut delta = sub(target, s.pos);
+        let v = s.forward_vel;
+        let dx = dot(delta, forward).abs();
+        if dx < 6. && (s.action == ACT_IDLE || s.action == solver::WALKING) {
+            let (x, y) = if v < -0.5 && (v > -0.65 || (v > -0.7 && dx < 1.2 && dx > 0.95)) {
+                (0, 0)
+            } else {
+                let (x, y, _) = solver::exact_stick_for_yaw(
+                    solver::angle(-forward[0], -forward[2]),
+                    s.cam_yaw,
+                    31.,
+                );
+                (x.signum() * 8, y.signum() * 8)
+            };
+            return buttons.apply(GamePad::new(0, x, y));
+        }
+        delta = sub(delta, scale(forward, if dx > 52. { 30. } else { 1.5 }));
+        let d = delta[0].hypot(delta[2]);
+        let yaw = solver::angle(delta[0], delta[2]);
+        let next = v + 1.1 - v / 43.;
+        let (x, y) = if s.action == LAND_STOP
+            || s.action == DECELERATING
+            || (v > 0. && d < next * (next + 1.) * 0.5 + 1.)
+        {
+            (0, 0)
+        } else if d < 50. {
+            stick_for_yaw_and_mag(yaw, s.cam_yaw, ((2. * d + 0.25).sqrt() - 1.6).max(0.5))
+        } else {
+            let (x, y, _) = solver::exact_stick_for_yaw(yaw, s.cam_yaw, 31.);
+            (x, y)
+        };
+        buttons.apply(GamePad::new(0, x, y))
+    })
 }

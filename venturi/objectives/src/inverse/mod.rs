@@ -442,6 +442,12 @@ impl Objective for InverseGoTo {
                 let target = v.center();
                 let limit = (s.hdist(target) / 24.).ceil() as usize;
                 let mut policies = Vec::new();
+                if let Some(policy) = solver::rebound(s, target, buttons) {
+                    policies.push((180, policy));
+                }
+                if let Some(policy) = edge::runway(s, &v, &self.collision.floors, buttons) {
+                    policies.push((180, policy));
+                }
                 edge::add_transfer_policies(s, target, buttons, &mut policies);
                 if let Some(edge) = edge::EdgeRun::detect(s, target, &self.collision.floors)
                     && let Some(policy) = edge.policy(target, buttons)
