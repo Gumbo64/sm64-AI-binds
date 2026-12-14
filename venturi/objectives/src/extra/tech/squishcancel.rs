@@ -34,6 +34,7 @@ use obrrt_core::buttons::{A_BUTTON, B_BUTTON, Z_TRIG};
 use obrrt_core::layout::{ACT_FLAG_AIR, ACT_IDLE};
 use obrrt_core::{ACT_SQUISHED, DenseKeep, Eta, GaBudget, GamePad, Mem, Objective, PadOverlay, Precision, St, dist};
 
+use crate::inverse::bullyfst;
 use crate::inverse::lipsquish::{self, Carry, LipCtx, LipTarget, PYRAMID2_PIVOT, SURFACE_BURNING};
 
 const ACT_DISAPPEARED: u32 = 0x0000_1300;
@@ -247,6 +248,98 @@ fn over_pyramid2(s: &St, ctx: &LipCtx) -> bool {
             && s.action & ACT_FLAG_AIR != 0)
 }
 
+// ---------------------------------------------------------------------------
+// v22: BitFS Pyramid 1 open-air stomp-squish mode
+// ---------------------------------------------------------------------------
+
+/// Pyramid 1 pivot (slot 84) in BitFS area 1.
+const PYRAMID1_PIVOT: [f32; 3] = [-1945.0, -3225.0, -715.0];
+
+/// Live context for the Pyramid 1 open-air stomp-squish.
+#[derive(Clone, Copy, Debug)]
+pub struct StompSquishCtx {
+    pub pyramid_slot: u16,
+    pub pyramid_normal: [f32; 3],
+    pub bully_slot: u16,
+    pub bully_pos: [f32; 3],
+    pub bully_action: i32,
+}
+
+/// **BitFS Pyramid 1 stomp-squish mode** (v22): detects whether the game state
+/// satisfies the prerequisites for the open-air stomp-squish bypass proven by
+/// Neon #2 (DIAG 1). Returns `Some(ctx)` when:
+/// - Mario is in BitFS area 1, alive, above lava
+/// - Pyramid 1 (slot 84) is loaded with `|nx| >= 0.263` (steep East rim)
+/// - Bully 27 (slot 27) is alive (action < 100) within 600u of Pyramid 1
+/// - Mario is within approach range (1200u of Pyramid 1)
+pub fn stomp_squish_mode(s: &St) -> Option<StompSquishCtx> {
+    if s.zone() != (19, 1) || !s.alive() || lipsquish::on_lava(s) {
+        return None;
+    }
+    let pyr = s.objects().iter().find(|o|
+        o.slot == 84
+            && o.bhv_name() == "bhvBitfsTiltingInvertedPyramid"
+            && o.pos == PYRAMID1_PIVOT
+    )?;
+    if pyr.pyramid_normal[0].abs() < bullyfst::UPHILL_DIVE_MIN_TILT_NX {
+        return None;
+    }
+    let bully = s.objects().iter().find(|o|
+        o.slot == 27
+            && o.bhv_name() == "bhvSmallBully"
+            && o.action < 100
+    )?;
+    let bully_pyr_dist = ((bully.pos[0] - PYRAMID1_PIVOT[0]).powi(2)
+        + (bully.pos[2] - PYRAMID1_PIVOT[2]).powi(2)).sqrt();
+    if bully_pyr_dist > 600.0 {
+        return None;
+    }
+    let mario_pyr_dist = ((s.pos[0] - PYRAMID1_PIVOT[0]).powi(2)
+        + (s.pos[2] - PYRAMID1_PIVOT[2]).powi(2)).sqrt();
+    if mario_pyr_dist > 1200.0 {
+        return None;
+    }
+    Some(StompSquishCtx {
+        pyramid_slot: pyr.slot,
+        pyramid_normal: pyr.pyramid_normal,
+        bully_slot: bully.slot,
+        bully_pos: bully.pos,
+        bully_action: bully.action,
+    })
+}
+
+/// Whether the ONLY nearby squisher is Pyramid 1 and stomp-squish conditions
+/// are NOT met. Used to prevent the 472/0 broken directive spam: the generic
+/// proactive approach (b3) fires endlessly near Pyramid 1 when the tilt is
+/// too flat or Bully 27 is missing/dead.
+fn near_pyramid1_without_stomp(s: &St) -> bool {
+    if s.zone() != (19, 1) {
+        return false;
+    }
+    let pyr1_near = s.objects().iter().any(|o|
+        o.slot == 84
+            && o.bhv_name() == "bhvBitfsTiltingInvertedPyramid"
+            && o.pos == PYRAMID1_PIVOT
+            && dist(s.pos, o.pos) <= PROACTIVE_SQUISHER_DIST
+    );
+    if !pyr1_near {
+        return false;
+    }
+    stomp_squish_mode(s).is_none()
+}
+
+/// Stomp-squish ETA: approach Pyramid 1 → build speed for ACT_DIVE → 3-frame
+/// stomp on Bully 27 → 4.132× release → ACT_FREEFALL_LAND OOB-hold.
+fn stomp_squish_eta(s: &St, ctx: &StompSquishCtx) -> f64 {
+    let mario_pyr_dist = dist(s.pos, PYRAMID1_PIVOT);
+    let approach = (mario_pyr_dist / s.forward_vel.abs().max(16.0)) as f64;
+    let nx_deficit = (bullyfst::UPHILL_DIVE_MIN_TILT_NX - ctx.pyramid_normal[0].abs())
+        .max(0.0) as f64 / 0.01;
+    let dive_frames = 8.0;
+    let stomp_frames = 3.0;
+    (15.0 + approach.max(nx_deficit) + dive_frames + stomp_frames).clamp(15.0, 90.0)
+}
+
 /// **BitFS Track-lip mode** (`inverse::lipsquish`): Pyramid 2 is loaded and
 /// Mario is either riding/crossing it with a usable two-component diagonal
 /// tilt (`nx >= 0.15, nz >= 0.15, nx + nz >= 0.45`), or standing on the Track
@@ -381,6 +474,12 @@ impl SquishCancel {
         if lip_mode(s).is_some() {
             return true;
         }
+        // (b5) BitFS Pyramid-1 open-air stomp-squish mode (v22): eligible
+        // when pyramid tilt and bully positioning satisfy the steep-ceiling
+        // stomp-squish prerequisites (prevents the v21 472/0 broken directive).
+        if stomp_squish_mode(s).is_some() {
+            return true;
+        }
         // (b1) Low-ceiling dynamic pinch (INPUT_SQUISHED triggers at <= 150u).
         if (0.0..=PINCH_ACTIVATION_GAP).contains(&gap)
             && (has_dynamic_surf || nearest_squisher(s, 900.0).is_some())
@@ -393,7 +492,12 @@ impl SquishCancel {
         }
         // (b3) Phase-0 proactive approach: fast movement / diving / falling / laggy action
         // within 750u of any dynamic squisher (TTC solids/hands, Thwomps, Whomps, Bullies, etc.).
-        if is_proactive_approach_action(s) && nearest_squisher(s, PROACTIVE_SQUISHER_DIST).is_some() {
+        // v22: skip when the only nearby squisher is Pyramid 1 without stomp-squish
+        // conditions met (this was the 472/0 broken directive in v21).
+        if is_proactive_approach_action(s)
+            && nearest_squisher(s, PROACTIVE_SQUISHER_DIST).is_some()
+            && !near_pyramid1_without_stomp(s)
+        {
             return true;
         }
         false
@@ -481,6 +585,11 @@ impl Objective for SquishCancel {
             return Eta::Frames(lip_eta(s, &ctx, &t));
         }
 
+        // v22: BitFS Pyramid 1 stomp-squish mode (open-air stomp bypass).
+        if let Some(ctx) = stomp_squish_mode(s) {
+            return Eta::Frames(stomp_squish_eta(s, &ctx));
+        }
+
         // Phase 1: Inside dynamic pinch zone (0..180u clearance -> 11.0..22.0 frames).
         let gap = s.ceil_gap().max(0.0);
         let has_dynamic_surf = s.floor_obj.is_some() || s.ceil_obj.is_some();
@@ -517,10 +626,14 @@ impl Objective for SquishCancel {
         if s.action != ACT_SQUISHED
             && let Some((ctx, t)) = lip_mode(s)
         {
-            // Track-carry staging box just west of the raised corner (not the
-            // pyramid pivot, which sits under the pyramid above the lava).
             let [x, z] = ctx.carry_aim(&t);
             return Some([x, s.pos[1], z]);
+        }
+        // v22: stomp-squish mode steers toward the bully (approach for stomp).
+        if s.action != ACT_SQUISHED
+            && let Some(ctx) = stomp_squish_mode(s)
+        {
+            return Some(ctx.bully_pos);
         }
         if s.action == ACT_SQUISHED || s.ceil_gap() <= PINCH_ACTIVATION_GAP {
             if let Some((nx, nz)) = steep_escape_xz(s) {
@@ -599,6 +712,11 @@ impl Objective for SquishCancel {
             if let Some((ctx, t)) = lip_mode(s) {
                 return lip_pad(s, &ctx, &t, genome);
             }
+            // v22: stomp-squish mode: steer toward Bully 27 for the open-air
+            // stomp. Dive (B) when aligned and fast enough, otherwise walk.
+            if let Some(ctx) = stomp_squish_mode(s) {
+                return stomp_squish_pad(s, &ctx, genome);
+            }
             // Approaching / inside the low-ceiling pinch or closing dynamic ceiling: mark key.
             let near_pinch = s.ceil_gap() <= PINCH_ACTIVATION_GAP
                 || (s.ceil_obj.is_some() && s.ceil_gap() <= 260.0);
@@ -617,6 +735,28 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     if SquishCancel::applies(b) {
         out.push(Arc::new(SquishCancel));
     }
+}
+
+/// Stomp-squish pad controller (v22): steers Mario toward Bully 27 on
+/// Pyramid 1 for the uphill ACT_DIVE → 3-frame open-air stomp. Zero A.
+/// Once aligned and at `fv >= 29`, press B for ACT_DIVE across the steep
+/// underside; the genome perturbs approach angle.
+fn stomp_squish_pad(s: &St, ctx: &StompSquishCtx, genome: GamePad) -> (GamePad, bool) {
+    let (dx, dz) = (ctx.bully_pos[0] - s.pos[0], ctx.bully_pos[2] - s.pos[2]);
+    let d = dx.hypot(dz);
+    let aim_yaw = world_yaw(dx, dz).wrapping_add((genome.stick_x as i32 * 16) as i16);
+    let yaw_err = aim_yaw.wrapping_sub(s.yaw).unsigned_abs();
+    let (sx, sy) = stick_along(s, aim_yaw);
+    let btn = if s.action == ACT_WALKING && s.forward_vel >= 29.0
+        && yaw_err < 0x1800 && d > 80.0 && d < 500.0
+    {
+        B_BUTTON
+    } else if matches!(s.action, ACT_DIVE | ACT_DIVE_SLIDE) {
+        0
+    } else {
+        0
+    };
+    (GamePad::new(btn, sx, sy), d < 400.0 || matches!(s.action, ACT_DIVE | ACT_DIVE_SLIDE))
 }
 
 /// Lip-mode Track-carry controller (zero A; uses a zero-A `Z` -> `Z|B` slide
@@ -955,6 +1095,69 @@ mod tests {
         // The same `-x` load on the outbound pass keeps the legacy target.
         let out = bitfs_lip_state([-0.40, 0.84, 0.30], [-2110., -3040., -600.], false);
         assert_eq!(lip_mode(&out).map(|(_, t)| t.pass), Some(lipsquish::TrackPass::Outbound));
+    }
+
+    // -----------------------------------------------------------------------
+    // v22: stomp-squish eligibility gate
+    // -----------------------------------------------------------------------
+
+    fn bitfs_stomp_state(nx: f32, nz: f32, bully_action: i32, mario_pos: [f32; 3]) -> St {
+        let mut pyr = obj("bhvBitfsTiltingInvertedPyramid", 84, [-1945.0, -3225.0, -715.0], 0, 0);
+        pyr.pyramid_normal = [nx, 0.85, nz];
+        let bully = obj("bhvSmallBully", 27, [-1830.0, -3071.0, -600.0], bully_action, 0);
+        let mut s = st(19, 1, mario_pos, ACT_WALKING);
+        s.forward_vel = 32.0;
+        with(s, vec![pyr, bully])
+    }
+
+    /// v22: stomp-squish mode fires when Pyramid 1 tilt |nx| >= 0.263 and
+    /// Bully 27 is alive near the pyramid. Rejects flat tilts (the v21 472/0 fix).
+    #[test]
+    fn stomp_squish_eligibility_gate() {
+        // Steep tilt + live bully: eligible.
+        let steep = bitfs_stomp_state(-0.34, -0.42, 1, [-1800.0, -2950.0, -650.0]);
+        assert!(stomp_squish_mode(&steep).is_some(), "steep tilt + live bully should be eligible");
+        assert!(SquishCancel::applies(&steep), "SquishCancel should apply for stomp-squish");
+
+        // Flat tilt (|nx| = 0.10 < 0.263): NOT eligible.
+        let flat = bitfs_stomp_state(0.10, -0.05, 1, [-1800.0, -2950.0, -650.0]);
+        assert!(stomp_squish_mode(&flat).is_none(), "|nx|=0.10 too flat for stomp-squish");
+
+        // Dead bully (action = 100): NOT eligible.
+        let dead = bitfs_stomp_state(-0.34, -0.42, 100, [-1800.0, -2950.0, -650.0]);
+        assert!(stomp_squish_mode(&dead).is_none(), "dead bully should block stomp-squish");
+
+        // Bully too far from pyramid: NOT eligible.
+        let mut far_bully = bitfs_stomp_state(-0.34, -0.42, 1, [-1800.0, -2950.0, -650.0]);
+        Arc::make_mut(far_bully.objects.as_mut().unwrap())[1].pos = [0.0, -2900.0, 0.0];
+        assert!(stomp_squish_mode(&far_bully).is_none(), "bully 2000u away should block stomp-squish");
+    }
+
+    /// v22: the near_pyramid1_without_stomp guard prevents 472/0 spam.
+    /// When near Pyramid 1 with flat tilt and no bully, the generic (b3)
+    /// proactive approach must NOT fire.
+    #[test]
+    fn pyramid1_flat_tilt_blocks_proactive_approach() {
+        // Flat Pyramid 1 (|nx| = 0.08), no bully: (b3) must NOT fire.
+        let pyr = obj("bhvBitfsTiltingInvertedPyramid", 84, [-1945.0, -3225.0, -715.0], 0, 0);
+        let mut s = st(19, 1, [-1900.0, -2950.0, -650.0], ACT_WALKING);
+        s.forward_vel = 32.0;
+        let flat_no_bully = with(s, vec![pyr]);
+        assert!(!SquishCancel::applies(&flat_no_bully),
+            "flat Pyramid 1 with no bully must NOT trigger SquishCancel");
+
+        // Steep Pyramid 1 + live bully: SHOULD fire (via stomp-squish b5).
+        let steep = bitfs_stomp_state(-0.34, -0.42, 1, [-1800.0, -2950.0, -650.0]);
+        assert!(SquishCancel::applies(&steep));
+    }
+
+    /// v22: stomp-squish ETA is finite and in a reasonable range.
+    #[test]
+    fn stomp_squish_eta_range() {
+        let s = bitfs_stomp_state(-0.34, -0.42, 1, [-1800.0, -2950.0, -650.0]);
+        let ctx = stomp_squish_mode(&s).expect("should be eligible");
+        let eta = stomp_squish_eta(&s, &ctx);
+        assert!((15.0..=90.0).contains(&eta), "stomp-squish ETA = {eta}");
     }
 
     #[test]

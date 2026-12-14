@@ -482,6 +482,50 @@ pub fn is_pu_friction_hazard(b_fv: f32) -> bool {
     mario_aligned || bully_aligned
 }
 
+// --- v22: Open-Air Stomp-Squish & ACT_FREEFALL_LAND OOB-Hold Re-Bounce ---
+//
+// Neon #2 proved live in JP WASM (`NEON_BITFS_V19_REBOUNCE_PU18.md` §4.1–4.3):
+//   1. `push_mario_out_of_object` teleports Mario 115u horizontally IGNORING
+//      ceilHeight, bypassing the `y_M + 160 > ceilHeight` entry barrier.
+//   2. The stomp branch (`INT_ATTACK_NOT_FROM_BELOW`) leaves `invincTimer = 0`.
+//   3. In ACT_FREEFALL_LAND on Pyramid 1 top, Q-step 1 OOB-cancel holds Mario
+//      in place for 2 frames (`invincTimer: 2 -> 1 -> 0`), feeding exact 3.000×
+//      back to Bully 27.
+
+/// `push_mario_out_of_object(m, o, 5.0f)` minimum separation after push:
+/// `bully_radius + mario_radius + push_padding = 73 + 37 + 5 = 115`.
+pub const STOMP_PUSH_DIST: f32 = SMALL_BULLY_RADIUS + MARIO_RADIUS + PUSH_PADDING;
+
+/// Stomp branch (`INT_ATTACK_NOT_FROM_BELOW`): `invincTimer` stays 0.
+pub const STOMP_INVINC_TIMER: u32 = 0;
+
+/// Grounded bully hit sets `invincTimer = 2` (2-frame cooldown).
+pub const GROUNDED_HIT_INVINC_COOLDOWN: u32 = 2;
+
+/// `ACT_FREEFALL_LAND` (`0x0400_0471`): the ground action on Pyramid 1's
+/// top face after the stomp-squish release. Q-step 1 OOB-cancel
+/// (`GROUND_STEP_HIT_WALL_STOP_QSTEPS`) holds Mario in place (`d = 4.8u`)
+/// for the 2-frame `invincTimer` cooldown, then feeds exact 3.000× back.
+pub const ACT_FREEFALL_LAND: u32 = 0x0400_0471;
+
+/// Speed after the ACT_FREEFALL_LAND OOB-hold 2f re-bounce. The chain is:
+/// bully at `V` → stomp-squish releases Mario at `4.132 × V` →
+/// ACT_FREEFALL_LAND OOB-hold (2f invincTimer cooldown) → grounded
+/// re-bounce transfers `(53/73) × 4.132 × V = 3.000 × V` back to bully.
+/// Avoids PU-friction hazard speeds (`is_pu_friction_hazard`).
+pub fn oob_hold_rebounce_speed(bully_fv: f32) -> f32 {
+    bully_fv * REBOUNCE_MULTIPLIER
+}
+
+/// Number of stomp-squish → OOB-hold re-bounce cycles from initial bully
+/// speed `v0` to reach Q-step 4 `PU(0, +36)` Mario speed (`2,359,296 u/f`).
+/// Each cycle multiplies by 3.000×.
+pub fn stomp_squish_cycles_to_qstep4(v0: f32) -> u32 {
+    let mario_target = PU_LIFT_QSTEP4_SPEED;
+    let bully_target = mario_target / bully_to_mario(SMALL_BULLY_RADIUS);
+    cycles_to_pu_speed(v0, bully_target)
+}
+
 // --- v20: Mirror Pyramid 2 (slot 83) × Track 85 Squish Pockets (DISPROVED v21) ---
 //
 // v21 correction (`NEON_BITFS_V19_REBOUNCE_PU18.md` DIAG 0B): across all
@@ -1392,6 +1436,46 @@ mod tests {
     fn pu_friction_hazard_detects_aligned_speeds() {
         assert!(is_pu_friction_hazard(PU_BULLY_WRAP_FV / bully_to_mario(SMALL_BULLY_RADIUS)));
         assert!(!is_pu_friction_hazard(790_000.0), "790k should be safe (non-aligned)");
+    }
+
+    #[test]
+    fn v22_stomp_push_dist_matches_decomp() {
+        assert!((STOMP_PUSH_DIST - 115.0).abs() < 1e-3,
+            "push_mario_out_of_object min = bully_r + mario_r + padding = 73+37+5 = 115");
+        assert_eq!(STOMP_INVINC_TIMER, 0, "stomp leaves invincTimer = 0");
+        assert_eq!(GROUNDED_HIT_INVINC_COOLDOWN, 2);
+    }
+
+    #[test]
+    fn v22_oob_hold_rebounce_at_diag2_speeds() {
+        for &(b_fv, expected_m_fv, expected_rb_fv) in &[
+            (51.5f32, 212.8, 140.2),
+            (500.0, 2066.0, 1495.6),
+            (50_000.0, 206_603.8, 149_994.2),
+            (790_000.0, 3_264_339.8, 2_369_994.0),
+        ] {
+            let m_fv = b_fv * STEEP_SQUISH_RELEASE_FACTOR;
+            assert!((m_fv - expected_m_fv).abs() / expected_m_fv < 0.01,
+                "b_fv={b_fv}: m_fv={m_fv}, expected {expected_m_fv}");
+            if !is_pu_friction_hazard(b_fv) {
+                let rb = oob_hold_rebounce_speed(b_fv);
+                assert!((rb - expected_rb_fv).abs() / expected_rb_fv < 0.01,
+                    "b_fv={b_fv}: rebounce={rb}, expected {expected_rb_fv}");
+            }
+        }
+    }
+
+    #[test]
+    fn v22_stomp_squish_speed_chain_to_qstep4() {
+        let v0 = 51.5f32;
+        let cycles = stomp_squish_cycles_to_qstep4(v0);
+        assert!(cycles >= 7 && cycles <= 9,
+            "from v0={v0}: {cycles} cycles to Q-step 4 speed");
+        let final_bully = speed_after_rebounces(v0, cycles);
+        let mario_target = PU_LIFT_QSTEP4_SPEED;
+        let bully_needed = mario_target / bully_to_mario(SMALL_BULLY_RADIUS);
+        assert!(final_bully >= bully_needed,
+            "after {cycles} cycles: bully_fv={final_bully:.0} >= needed {bully_needed:.0}");
     }
 
     #[test]
