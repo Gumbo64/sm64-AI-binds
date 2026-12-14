@@ -228,6 +228,19 @@ pub fn projected_exit_frames(pos: [f32; 3], yaw: i16, exit: [f32; 3]) -> f32 {
     dx.hypot(dz) / 56.0 + target.wrapping_sub(yaw).unsigned_abs() as f32 / 2048.0
 }
 
+/// Speed-aware exit projection: uses the rider's actual speed instead of the
+/// fixed 56 u/f estimate, giving a tighter funnel when the shell is fast
+/// (the common case at the meadow exit approach).
+fn projected_exit_at_speed(pos: [f32; 3], yaw: i16, v: f32, exit: [f32; 3]) -> f32 {
+    let (dx, dz) = (exit[0] - pos[0], exit[2] - pos[2]);
+    if dx == 0.0 && dz == 0.0 {
+        return 0.0;
+    }
+    let target = (dx.atan2(dz) * (65536.0 / TAU)).round() as i32 as i16;
+    let speed = v.max(20.0);
+    dx.hypot(dz) / speed + target.wrapping_sub(yaw).unsigned_abs() as f32 / (TURN_RATE as f32)
+}
+
 fn hd(a: [f32; 3], b: [f32; 3]) -> f32 {
     (a[0] - b[0]).hypot(a[2] - b[2])
 }
@@ -582,12 +595,13 @@ pub fn steer(scene: &Scene) -> Option<Steer> {
                             let approach = (hd(scene.rider.p, exit) - hd(r.end.p, exit))
                                 / (MAX_SPEED * SEG as f32);
                             let gain = if funnel > 0.0 {
-                                projected_exit_frames(scene.rider.p, scene.rider.yaw as i16, exit)
-                                    - projected_exit_frames(r.end.p, r.end.yaw as i16, exit)
+                                projected_exit_at_speed(scene.rider.p, scene.rider.yaw as i16, scene.rider.v, exit)
+                                    - projected_exit_at_speed(r.end.p, r.end.yaw as i16, r.end.v, exit)
                             } else {
                                 0.0
                             };
-                            ramp * approach + funnel * gain / SEG as f32
+                            let urgency = if left <= 3 { 1.5 } else { 1.0 };
+                            ramp * approach + urgency * funnel * gain / SEG as f32
                         });
                         let more = if refill {
                             let proximity = bags[HORIZON].iter()
