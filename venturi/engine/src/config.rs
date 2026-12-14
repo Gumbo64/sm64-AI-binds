@@ -768,6 +768,8 @@ pub struct Config {
     /// `--forbid-buttons` / `--hold-buttons`: hard button constraints applied to every
     /// search-generated input (`noise`, `fitted`, `press_through`, `ga`, `Inverse::*`).
     pub buttons: obrrt_core::ButtonConstraints,
+    /// Require both analog axes to be neutral on generated frames.
+    pub forbid_stick: bool,
 }
 
 fn env<T: std::str::FromStr>(name: &str) -> Option<T> {
@@ -788,6 +790,15 @@ pub fn obrrt2_ga_params() -> GaParams {
 }
 
 impl Config {
+    #[inline]
+    pub fn constrain(&self, mut pad: obrrt_core::GamePad) -> obrrt_core::GamePad {
+        if self.forbid_stick {
+            pad.stick_x = 0;
+            pad.stick_y = 0;
+        }
+        self.buttons.apply(pad)
+    }
+
     pub fn new(variant: Variant) -> Config {
         Config {
             variant,
@@ -806,6 +817,7 @@ impl Config {
             async_workers: false,
             save_budget_mb: crate::archive::DEFAULT_SAVE_BUDGET_MB,
             buttons: obrrt_core::ButtonConstraints::default(),
+            forbid_stick: false,
         }
     }
 

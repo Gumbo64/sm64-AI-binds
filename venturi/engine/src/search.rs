@@ -27,9 +27,53 @@ use crate::archive::{Archive, Found, Merged, Rollout};
 use crate::config::Config;
 use crate::ga::{GaOut, GaStats, KindStats, Observation, Probe};
 
-use crate::inputs::{Operator, plan};
+use crate::inputs::Operator;
 use crate::objective::Tree;
 use objective_scattershot::objectives::busy::is_pure_time_stop_cutscene;
+
+/// Sample runs of button states directly when there is no analog input.
+pub fn plan(archive: &Archive, cfg: &Config, src: usize, rng: &mut SmallRng) -> (Operator, Vec<GamePad>) {
+    let cell = &archive.cells[src];
+    if !cfg.forbid_stick || cell.busy {
+        let (op, mut pads) = crate::inputs::plan(archive, cfg, src, rng);
+        if cfg.forbid_stick {
+            for p in &mut pads {
+                *p = cfg.constrain(*p);
+            }
+        }
+        return (op, pads);
+    }
+    let len = rng.random_range(cfg.min_len..=cfg.max_len);
+    let fit = rng.random_bool(cfg.fit_prob);
+    let tail = if fit { archive.tail(cell.node as usize, cfg.fit_frames) } else { Vec::new() };
+    let op = if fit { Operator::Fitted } else { Operator::Noise };
+    let free = !(cfg.buttons.forbid | cfg.buttons.hold);
+    if free == 0 {
+        return (op, vec![cfg.constrain(GamePad::default()); len]);
+    }
+    // Fit the transition rate to recent inputs. Clamp it so a stationary
+    // prefix still explores taps and an alternating prefix can learn holds.
+    let changes = tail.windows(2).filter(|w| (w[0].button ^ w[1].button) & free != 0).count();
+    let rate = if tail.len() > 1 {
+        (changes as f64 / (tail.len() - 1) as f64).clamp(0.05, 0.9)
+    } else {
+        rng.random_range(0.08..0.85)
+    };
+    let mut state = tail.last().map_or(0, |p| p.button & free);
+    let first = rng.random_range(0..len.clamp(1, 12));
+    let mut pads = Vec::with_capacity(len);
+    for i in 0..len {
+        if i == first || (i > first && rng.random_bool(rate)) {
+            let mut choices = free;
+            for _ in 0..rng.random_range(0..free.count_ones()) {
+                choices &= choices - 1;
+            }
+            state ^= choices & choices.wrapping_neg();
+        }
+        pads.push(cfg.constrain(GamePad::new(state, 0, 0)));
+    }
+    (op, pads)
+}
 
 type Counts = BTreeMap<&'static str, u64>;
 
@@ -555,7 +599,10 @@ pub(crate) fn play_on_loaded_from_view<V: RolloutView>(
         // `PressThrough` advances with clean neutral frames while preserving A/stick
         // advance taps for dialogs, menus, act select, and post-unfreeze escape.
         if cell_busy && cur_pure_ts && deaths && !pin_terminal {
-            inputs[t] = cfg.buttons.apply(GamePad::default());
+            inputs[t] = cfg.constrain(GamePad::default());
+        }
+        if cfg.forbid_stick && next_frames > cfg.trial_from {
+            inputs[t] = cfg.constrain(inputs[t]);
         }
         if game.step_game(inputs[t]).is_err() {
             inputs.truncate(t);
@@ -731,7 +778,7 @@ pub(crate) fn play_on_loaded_from_view<V: RolloutView>(
             if frames >= view.trial_cap() {
                 break;
             }
-            let pad = cfg.buttons.apply(GamePad::default());
+            let pad = cfg.constrain(GamePad::default());
             if game.step_game(pad).is_err() {
                 break;
             }
@@ -822,7 +869,7 @@ pub(crate) fn play_on_loaded_from_view<V: RolloutView>(
             if frames >= view.trial_cap() {
                 break;
             }
-            let pad = cfg.buttons.apply(GamePad::default());
+            let pad = cfg.constrain(GamePad::default());
             if game.step_game(pad).is_err() {
                 break;
             }
@@ -1347,7 +1394,7 @@ pub(crate) fn play_guide_graft_view<V: RolloutView>(
                 wait_ok = false;
                 break;
             }
-            let pad = cfg.buttons.apply(GamePad::new(0, 0, 0));
+            let pad = cfg.constrain(GamePad::new(0, 0, 0));
             inputs.push(pad);
             if game.step_game(pad).is_err() {
                 inputs.truncate(step_t);
@@ -1431,7 +1478,7 @@ pub(crate) fn play_guide_graft_view<V: RolloutView>(
         {
             let step_t = inputs.len();
             if cell_frames + step_t as u32 + 1 < view.trial_cap() {
-                let pad = cfg.buttons.apply(route.inputs[0]);
+                let pad = cfg.constrain(route.inputs[0]);
                 inputs.push(pad);
                 let frames = cell_frames + step_t as u32 + 1;
                 if let Some(next) = game.step_game(pad).ok()
@@ -1479,7 +1526,7 @@ pub(crate) fn play_guide_graft_view<V: RolloutView>(
             } else if !cur_ctrl && route.pts[j].controllable && sync_hold < 30 {
                 sync_hold += 1;
                 let step_t = inputs.len();
-                let pad = cfg.buttons.apply(if cur_st.in_dialog() || cur_st.menu_mode >= 0 || cur_st.act_select {
+                let pad = cfg.constrain(if cur_st.in_dialog() || cur_st.menu_mode >= 0 || cur_st.act_select {
                     if ((cell_frames + step_t as u32) & 1) == 0 {
                         GamePad::new(obrrt_core::buttons::A_BUTTON, 0, 0)
                     } else {
@@ -1891,7 +1938,7 @@ pub(crate) fn play_guide_transplant_view<V: RolloutView>(
         if min_j == 0 && !route.inputs.is_empty() && cells_before_guide(route.pts[0].frame, cell_frames) {
             let step_t = inputs.len();
             if cell_frames + step_t as u32 + 1 < view.trial_cap() {
-                let pad = cfg.buttons.apply(route.inputs[0]);
+                let pad = cfg.constrain(route.inputs[0]);
                 inputs.push(pad);
                 let frames = cell_frames + step_t as u32 + 1;
                 if let Some(next) = game.step_game(pad).ok()
@@ -1933,7 +1980,7 @@ pub(crate) fn play_guide_transplant_view<V: RolloutView>(
             } else if !cur_ctrl && route.pts[j].controllable && sync_hold < 30 {
                 sync_hold += 1;
                 let step_t = inputs.len();
-                let pad = cfg.buttons.apply(if cur_st.in_dialog() || cur_st.menu_mode >= 0 || cur_st.act_select {
+                let pad = cfg.constrain(if cur_st.in_dialog() || cur_st.menu_mode >= 0 || cur_st.act_select {
                     if ((cell_frames + step_t as u32) & 1) == 0 {
                         GamePad::new(obrrt_core::buttons::A_BUTTON, 0, 0)
                     } else {
@@ -2046,7 +2093,7 @@ pub(crate) fn play_guide_transplant_view<V: RolloutView>(
                     let mut ok = true;
                     let mut last_s = start_st.clone();
                     for (k, &cpad) in cand_pads.iter().enumerate() {
-                        let applied = cfg.buttons.apply(cpad);
+                        let applied = cfg.constrain(cpad);
                         if game.step_game(applied).is_err() {
                             ok = false;
                             break;
@@ -2095,7 +2142,7 @@ pub(crate) fn play_guide_transplant_view<V: RolloutView>(
                     let mut rep_st = cur_st.clone();
                     let mut rep_hit_goal = false;
                     for rpad in win_pads {
-                        let applied = cfg.buttons.apply(rpad);
+                        let applied = cfg.constrain(rpad);
                         let bt = inputs.len();
                         if cell_frames + bt as u32 + 1 >= view.trial_cap() {
                             break;
@@ -2266,7 +2313,7 @@ pub(crate) fn play_press_through_with_guide_view<V: RolloutView>(
                 } else if !cur_ctrl && route.pts[cur_j].controllable && sync_hold < 30 {
                     sync_hold += 1;
                     guide_j = Some(cur_j);
-                    let p = cfg.buttons.apply(if cur_st.in_dialog() || cur_st.menu_mode >= 0 || cur_st.act_select {
+                    let p = cfg.constrain(if cur_st.in_dialog() || cur_st.menu_mode >= 0 || cur_st.act_select {
                         if ((cell_frames + step_t as u32) & 1) == 0 {
                             GamePad::new(obrrt_core::buttons::A_BUTTON, 0, 0)
                         } else {
@@ -2303,7 +2350,7 @@ pub(crate) fn play_press_through_with_guide_view<V: RolloutView>(
                     break;
                 }
                 let p = if is_pure_time_stop_cutscene(&cur_st) {
-                    cfg.buttons.apply(GamePad::default())
+                    cfg.constrain(GamePad::default())
                 } else {
                     press_pads[press_i]
                 };
@@ -2575,7 +2622,7 @@ pub(crate) fn play_suffix_on_route_view<V: RolloutView>(
                 prefix_ok = false;
                 break;
             }
-            let pad = cfg.buttons.apply(raw);
+            let pad = cfg.constrain(raw);
             inputs.push(pad);
             if game.step_game(pad).is_err() {
                 inputs.truncate(step_t);
@@ -2693,7 +2740,7 @@ pub(crate) fn play_suffix_on_route_view<V: RolloutView>(
                 crate::speed::inverse_step_pad(&cur_st, r, r_idx, last, cfg)
             } else {
                 let si = r_idx - e_idx;
-                cfg.buttons.apply(suffix[si])
+                cfg.constrain(suffix[si])
             };
             r_idx += 1;
             inputs.push(pad);
@@ -4401,8 +4448,8 @@ impl Search {
     ///    non-boot frame (or returning all 1,680 filtered frames on standard
     ///    SM64 where Lakitu's intro is still running at f1,680).
     pub fn boot_seed_pads(&mut self) -> Result<Vec<GamePad>> {
-        let buttons = self.cfg.buttons;
-        let neutral = buttons.apply(GamePad::default());
+        let cfg = &self.cfg;
+        let neutral = cfg.constrain(GamePad::default());
         self.archive.restore(&mut self.coord_game, 0)?;
         let mut probe = Vec::with_capacity(60);
         for f in 1..=60u32 {
@@ -4417,7 +4464,7 @@ impl Search {
         let raw = skip_menu_pads();
         let mut pads = Vec::with_capacity(raw.len());
         for (i, pad) in raw.into_iter().enumerate() {
-            let p = buttons.apply(pad);
+            let p = cfg.constrain(pad);
             self.coord_game.step_game(p)?;
             pads.push(p);
             let st = read_state(&self.coord_game, (i + 1) as u32, self.tree.objects);

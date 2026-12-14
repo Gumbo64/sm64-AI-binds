@@ -41,7 +41,8 @@ use sm64_binds::{GamePad, SM64Game, SaveState};
 
 use crate::archive::{Archive, Rollout};
 use crate::config::{Config, Harvest};
-use crate::inputs::{Operator, plan};
+use crate::inputs::Operator;
+use crate::search::plan;
 use crate::objective::Tree;
 use crate::search::{Worker, play_on};
 
@@ -1098,10 +1099,16 @@ fn eligible_with_bindings_opts(
     // unbound `Registry` `WallKick::Climb` instances so Mario climbs the target wall
     // instead of random nearby walls.
     let mut draws = crate::directive_bandit::Draws::default();
+    // Keep ordinary searches (including their RNG stream) unchanged.
+    let bonly = tree.filter(|t| ["BOnly::PunchAdvance", "BOnly::WaitAndTap"].iter()
+        .any(|k| t.config.directive_weights.get(*k).is_some_and(|&w| w > 0.0)))
+        .map(|_| obrrt_objectives::bonly::generate(rng));
+    let bonly_enabled = bonly.is_some();
     let scored: Vec<(Arc<dyn Objective>, f64, Option<f64>)> = (obrrt_objectives::Registry
         .generate(st, rng)
         .into_iter()
         .filter(|o| !(has_bound_wallkick && o.kind() == "WallKick::Climb"))
+        .chain(bonly.into_iter().flatten())
         .chain(obrrt_spec::extra(st))
         .chain(bindings))
         .filter_map(|o| {
@@ -1212,7 +1219,7 @@ fn eligible_with_bindings_opts(
                 t.directive_weight(st, okind)
                     .or_else(|| kind_alias(okind).and_then(|a| t.directive_weight(st, a)))
             });
-            let atlas_w = if pre_100c_course && is_100c_star && raw_atlas_w.is_some_and(|w| w <= 0.0) {
+            let atlas_w = if !bonly_enabled && pre_100c_course && is_100c_star && raw_atlas_w.is_some_and(|w| w <= 0.0) {
                 Some(40.0)
             } else {
                 raw_atlas_w
