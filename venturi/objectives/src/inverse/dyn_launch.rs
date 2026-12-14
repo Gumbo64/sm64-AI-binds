@@ -4,6 +4,9 @@ use super::{
     dyngeo::{TiltingPyramid, TrackStep, WhompKinematics},
     *,
 };
+mod control;
+pub use super::dyngeo::{PhaseControlLever, phase_lever};
+pub use control::*;
 use geo::{DynKinematicModel, Phase, SurfaceSource};
 use obrrt_core::{
     Obj,
@@ -78,6 +81,9 @@ impl PlatformForecast {
         out
     }
 
+    /// Fast snapshot projection under constant contact. Unknown RNG draws
+    /// truncate deterministic cycles. Use conditioned for arbitrary scripts,
+    /// controller changes, time stops and exact future collision meshes.
     pub fn live(s: &St, mem: &[u8], o: &Obj, dest: Point, horizon: u16) -> Option<Self> {
         let base = resolve::object_address(o);
         let word = |offset| resolve::word(mem, base + offset);
@@ -140,14 +146,153 @@ impl PlatformForecast {
         }
         // Other platforms use an actual exposed floor vertex and the current
         // angular/linear rates. Refit on each restored state.
-        let mesh = geo::live_surfaces_for_object(mem, o.slot as usize);
-        let vertex = mesh
-            .iter()
-            .filter(|f| f.tri.n[1] > 0.5)
-            .flat_map(|f| f.tri.v)
-            .min_by(|a, b| dist(*a, dest).total_cmp(&dist(*b, dest)))?;
-        let rel = sub(vertex, o.pos);
         let v = [OBJ_oVelX, OBJ_oVelY, OBJ_oVelZ].map(|k| f32::from_bits(word(k).unwrap_or(0)));
+        if o.bhv_name() == "bhvCheckerboardPlatformSub" {
+            let mut checker = dyngeo::Checkerboard {
+                pos: o.pos,
+                action: o.action,
+                timer: o.timer,
+                travel: word(0xfc)? as i32,
+                turn_speed: f32::from_bits(word(0x1ac)?),
+                axis: quarter_step::direction(word(OBJ_oMoveAngleYaw)? as i16),
+                pitch: o.pitch_roll[0] as i16,
+                move_pitch: word(0xc4)? as i16,
+            };
+            let model = resolve::motion(mem, o, true, s.ttc_speed)?;
+            let mut angles = face(o);
+            let vertex = support_vertex(mem, o, dest);
+            let contact = if aboard(s, o) { Some(s.pos) } else { vertex };
+            for t in 0..=horizon {
+                angles[0] = checker.pitch as f32 * std::f32::consts::TAU / 65536.;
+                let edge = contact.map(|p| model.project(p, angles, checker.pos));
+                out.push(checker.pos, edge.unwrap_or(checker.pos), None);
+                // A single top-face contact cannot be carried through a flip.
+                out.samples.last_mut()?.exposed =
+                    edge.is_some() && checker.pitch == o.pitch_roll[0] as i16;
+                if t == horizon || !checker.step() {
+                    break;
+                }
+            }
+            return Some(out);
+        }
+        let linear_cycle = matches!(
+            o.bhv_name(),
+            "bhvHmcElevatorPlatform"
+                | "bhvRrElevatorPlatform"
+                | "bhvElevator"
+                | "bhvWdwExpressElevator"
+                | "bhvSlidingPlatform2"
+                | "bhvBitfsSinkingPlatforms"
+                | "bhvWfSlidingPlatform"
+                | "bhvWfSlidingTowerPlatform"
+                | "bhvWfElevatorTowerPlatform"
+                | "bhvThwomp"
+                | "bhvThwomp2"
+                | "bhvGrindel"
+        );
+        let vertex = support_vertex(mem, o, dest);
+        let rel = sub(
+            if linear_cycle {
+                vertex.unwrap_or(o.pos)
+            } else {
+                vertex?
+            },
+            o.pos,
+        );
+        if linear_cycle {
+            let raw = word(0xf4)?;
+            let mut cycle = dyngeo::LinearCycle {
+                limits: [
+                    f32::from_bits(raw),
+                    f32::from_bits(word(0xf8)?),
+                    f32::from_bits(word(0xfc)?),
+                ],
+                mode: word(0x100)? as i32,
+                mario_y: s.pos[1],
+                airborne: s.action_has(ACT_FLAG_AIR),
+                pos: o.pos,
+                action: o.action,
+                timer: o.timer,
+                velocity: if o.bhv_name() == "bhvSlidingPlatform2" {
+                    f32::from_bits(word(0x100)?)
+                } else if o.bhv_name() == "bhvWfSlidingPlatform" {
+                    v[0]
+                } else {
+                    v[1]
+                },
+                random_timer: raw as i32,
+            };
+            let axis = quarter_step::direction(word(OBJ_oMoveAngleYaw)? as i16);
+            let speed = f32::from_bits(if o.bhv_name() == "bhvWfSlidingTowerPlatform" {
+                word(0x10c)?
+            } else {
+                raw
+            });
+            let rider = aboard(s, o);
+            let contact = if rider { sub(s.pos, o.pos) } else { rel };
+            for t in 0..=horizon {
+                out.push(cycle.pos, add(cycle.pos, contact), None);
+                out.samples.last_mut()?.exposed = vertex.is_some();
+                if t == horizon || !cycle.step(o, rider, axis, speed) {
+                    break;
+                }
+            }
+            out.samples[0].velocity = v;
+            return Some(out);
+        }
+        if matches!(
+            o.bhv_name(),
+            "bhvTTCPendulum"
+                | "bhvSeesawPlatform"
+                | "bhvWfRotatingWoodenPlatform"
+                | "bhvFerrisWheelAxle"
+        ) {
+            let model = resolve::motion(mem, o, true, s.ttc_speed)?;
+            let mut angles = face(o);
+            let unit = std::f32::consts::TAU / 65536.;
+            let mut pendulum = model.pendulum;
+            let mut plank = dyngeo::Seesaw {
+                pitch: o.pitch_roll[0],
+                vel: model.seesaw_velocity.unwrap_or_default(),
+            };
+            let lever = aboard(s, o).then(|| {
+                dyngeo::seesaw_lever(
+                    o.pos,
+                    word(OBJ_oMoveAngleYaw).unwrap_or_default() as i32,
+                    s.pos,
+                )
+            });
+            let mut phase = o.timer + if o.action == 1 { 62 } else { 0 };
+            let point = if aboard(s, o) { s.pos } else { vertex? };
+            for t in 0..=horizon {
+                out.push(
+                    o.pos,
+                    if t == 0 {
+                        point
+                    } else {
+                        model.project(point, angles, o.pos)
+                    },
+                    None,
+                );
+                if let Some(p) = &mut pendulum {
+                    if p.step(&mut |_| None).is_err() {
+                        break;
+                    }
+                    angles[2] = p.roll() as i16 as f32 * unit;
+                } else if model.seesaw_velocity.is_some() {
+                    plank.step(lever);
+                    angles[0] = plank.pitch as i16 as f32 * unit;
+                } else if o.bhv_name() == "bhvFerrisWheelAxle" {
+                    angles[2] += 400. * unit;
+                } else {
+                    if phase % 190 >= 62 {
+                        angles[1] += 256. * unit;
+                    }
+                    phase += 1;
+                }
+            }
+            return Some(out);
+        }
         let spin = [0x114, OBJ_oAngleVelYaw, 0x11c].map(|k| word(k).unwrap_or(0) as i16 as f32);
         let rate = dot(spin, spin).sqrt() * std::f32::consts::TAU / 65536.;
         let rot = DynKinematicModel::Rotate1D {
@@ -168,6 +313,7 @@ impl PlatformForecast {
             normal: o.pyramid_normal,
             mario_on: o.pyramid_mario_on_platform != 0,
         };
+        let rel = if aboard(s, o) { sub(s.pos, o.pos) } else { rel };
         let local = dyngeo::align_terrain_normal(pyramid.normal).map(|a| dot(a, rel));
         for t in 0..=horizon {
             let dt = t as f32;
@@ -176,14 +322,6 @@ impl PlatformForecast {
                     break;
                 };
                 p
-            } else if matches!(o.bhv_name(), "bhvThwomp" | "bhvThwomp2" | "bhvGrindel") {
-                let left = (41 + ((o.beh_params >> 16) & 255) as i32 - o.timer).max(0) as f32;
-                let dy = match o.action {
-                    0 => 10. * dt.min(left) + if dt > left { 5. } else { 0. },
-                    2 => (dt * v[1] - 2. * dt * (dt + 1.)).max(o.home[1] - o.pos[1]),
-                    _ => 0.,
-                };
-                add(o.pos, [0., dy, 0.])
             } else {
                 add(
                     o.pos,
@@ -192,9 +330,9 @@ impl PlatformForecast {
                         .map_or([0.; 3], |p| p.pos),
                 )
             };
-            let r = if o.bhv_name().contains("Tilting") {
+            let r = if o.bhv_name().ends_with("TiltingInvertedPyramid") {
                 let [x, _, z] = pyramid.normal;
-                pyramid.step(Some(sub(s.pos, o.pos)));
+                pyramid.step(aboard(s, o).then(|| sub(s.pos, o.pos)));
                 dyngeo::linear_mul(&tilt.pose(Phase::NormalXZ(x, z))?.axes, local)
             } else if rate > 0. {
                 dyngeo::linear_mul(&rot.pose(Phase::Angle(dt * rate))?.axes, rel)
@@ -213,6 +351,7 @@ fn is_whomp(o: &Obj) -> bool {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Move {
+    Jump,
     LongJump,
     LongJumpDive,
     JumpDive,
@@ -276,6 +415,12 @@ impl Launch {
 /// Optional vertical barrier, normal to X. A wall kick requires a real wall.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Options {
+    /// First legal departure, then shortest flight.
+    pub earliest: bool,
+    /// Earliest tick at which boarding has completed.
+    pub boarded_at: u16,
+    /// Enable a plain held-A jump using measured forward speed.
+    pub jump_speed: Option<f32>,
     pub rim: Option<(f32, f32)>,
     pub edge_grind: bool,
     pub wallkick: bool,
@@ -300,6 +445,12 @@ pub fn solve_optimal_launch(
     let mut limit = u32::MAX;
     let goal = dest.center();
     for (t, sample) in f.samples.iter().enumerate() {
+        if t < usize::from(opt.boarded_at) {
+            continue;
+        }
+        if opt.earliest && best.is_some() {
+            break;
+        }
         if t as u32 >= limit {
             break;
         }
@@ -317,6 +468,12 @@ pub fn solve_optimal_launch(
         }
         let carry = dot(direction(delta), sample.velocity);
         for (movement, speed, vy, g) in [
+            (
+                Jump,
+                32.,
+                42. + opt.jump_speed.unwrap_or_default() * 0.25,
+                4.,
+            ),
             (LongJump, 42., 30., 2.),
             (LongJumpDive, 46., 30., 2.),
             (JumpDive, 39., 50., 4.),
@@ -325,6 +482,9 @@ pub fn solve_optimal_launch(
             (Backflip, 16., 62., 4.),
             (WallKick1Bounce, 30., 50., 4.),
         ] {
+            if movement == Jump && opt.jump_speed.is_none() {
+                continue;
+            }
             let (speed, vy, reach, loss) = if let Some(fv) = opt.rider_speed {
                 // A slide jump keeps 80% speed. Model the dive after the
                 // ascent, allowing a hit just inside the near cylinder lip.
@@ -354,6 +514,18 @@ pub fn solve_optimal_launch(
                 continue;
             }
             let mut n = ((reach + loss - carry) / speed).ceil().max(1.);
+            // Vertical translation already enters through this tick’s top_y.
+            // platform_displacement.c adds velocity only in XZ. A slowed
+            // approach may reach the target later in the same jump.
+            if opt.earliest
+                && !opt.landing
+                && opt.rider_speed.is_none()
+                && movement != WallKick1Bounce
+            {
+                while n <= 90. && !dest.contains([goal[0], edge[1] + height(vy, g, n), goal[2]]) {
+                    n += 1.;
+                }
+            }
             if opt.landing {
                 // Last integer frame at or above the landing plane. Air
                 // control can bleed excess horizontal speed before touchdown.
@@ -532,6 +704,9 @@ pub(super) fn bind(
         _ => dest.explicit()?,
     };
     let opt = Options {
+        earliest: !is_whomp(o) && o.bhv_name() != "bhvPlatformOnTrack",
+        boarded_at: 0,
+        jump_speed: None,
         edge_grind: *allow_edge_grind,
         wallkick: *allow_wallkick,
         rider_speed: None,
@@ -1110,4 +1285,12 @@ impl Ride {
         };
         stick(s, solver::angle(tx - x, tz - z), b)
     }
+}
+
+fn support_vertex(mem: &[u8], o: &Obj, dest: Point) -> Option<Point> {
+    geo::live_surfaces_for_object(mem, o.slot as usize)
+        .iter()
+        .filter(|f| f.tri.n[1] > 0.5)
+        .flat_map(|f| f.tri.v)
+        .min_by(|a, b| dist(*a, dest).total_cmp(&dist(*b, dest)))
 }

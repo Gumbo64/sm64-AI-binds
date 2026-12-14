@@ -2948,9 +2948,11 @@ dependencies = [
 name = "obrrt-objectives"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "obrrt-core",
  "rand 0.9.5",
  "serde_json",
+ "sm64-binds",
 ]
 
 [[package]]

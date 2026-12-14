@@ -5,6 +5,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+anyhow.workspace = true
+sm64-binds.workspace = true
 rand.workspace = true
 obrrt-core.workspace = true
 serde_json.workspace = true

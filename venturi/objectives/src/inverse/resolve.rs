@@ -20,7 +20,7 @@ pub(super) fn object_address(o: &Obj) -> usize {
     addrs().gObjectPool as usize + o.slot as usize * OBJECT_SIZE
 }
 
-fn motion(mem: &[u8], o: &Obj, platform: bool, ttc_speed: u8) -> Option<Motion> {
+pub(super) fn motion(mem: &[u8], o: &Obj, platform: bool, ttc_speed: u8) -> Option<Motion> {
     let addr = object_address(o);
     let f = |k| word(mem, addr + k).map(f32::from_bits);
     let a = |k| word(mem, addr + k).map(|x| x as i32 as f32);

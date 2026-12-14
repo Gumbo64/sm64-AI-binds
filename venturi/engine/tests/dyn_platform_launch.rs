@@ -504,3 +504,304 @@ fn live_close() -> anyhow::Result<()> {
         "missed WF:S5 after {limit} frames, slam {slam:?}, board {board:?}, GP {gp:?}, rise {rise:?}, launch {jump:?}"
     )
 }
+
+fn platform(s: &St, slot: u16) -> &obrrt_core::Obj {
+    s.objects().iter().find(|o| o.slot == slot).unwrap()
+}
+
+#[test]
+fn tower_board_and_thwomp_cycle() -> anyhow::Result<()> {
+    let mut game = game()?;
+    let pads = venturi::util::load_m64(&asset("venturi/ref/tas/full-120star-2026-U.m64"))?;
+    let start = 17349;
+    for &pad in &pads[..17341] {
+        game.step_game(pad)?;
+    }
+    let mut previous = read_state(&game, 17341, true);
+    let mut arc = BoardingArc::new(127, previous.pos);
+    for i in 17341..start {
+        game.step_game(pads[i])?;
+        let now = read_state(&game, i as u32 + 1, true);
+        let velocity = [now.vel[0], previous.vel[1], now.vel[2]];
+        assert_ne!(now.action, 0x0800034b);
+        assert!(
+            game.with_memory(|m| arc.advance(m, velocity, Approach::Air))
+                .unwrap()
+                .is_none()
+        );
+        previous = now;
+    }
+    let s = read_state(&game, start as u32, true);
+    // The next contact is the upper tower wall at the wall-kick window.
+    let dest = [570., 4715., -226.];
+    let goal = Volume::Cylinder {
+        center: dest,
+        r: 50.,
+        half_y: 1.,
+    };
+    let live = |slot| {
+        game.with_memory(|m| PlatformForecast::live(&s, m, platform(&s, slot), dest, 120))
+            .unwrap()
+    };
+    let sliding = live(126);
+    let solid = live(127);
+    let rise = live(75);
+    let brick = live(88);
+    let checker = live(107);
+    assert_eq!(platform(&s, 126).bhv_name(), "bhvWfSlidingTowerPlatform");
+    assert_eq!(platform(&s, 127).bhv_name(), "bhvWfSolidTowerPlatform");
+    assert_eq!(
+        phase_lever(platform(&s, 126), s.ttc_speed),
+        PhaseControlLever::PeriodicGt { period: 256 }
+    );
+    assert_eq!(
+        phase_lever(platform(&s, 146), s.ttc_speed),
+        PhaseControlLever::MarioTriggered
+    );
+    assert_eq!(platform(&s, 75).bhv_name(), "bhvThwomp2");
+    let thwomp =
+        PlatformForecast::conditioned(&mut game, start as u32, 75, dest, 120, |t, _, _| {
+            pads[start + t as usize]
+        })?;
+    assert_eq!(thwomp.lever, PhaseControlLever::RngDriven);
+    assert_eq!(thwomp.thwomp_draws, [34, 89]);
+    assert!(rise.at(33).is_some() && rise.at(34).is_none());
+    let rng = thwomp.align(0, 40, 60, 0, [0.; 3]).unwrap();
+    assert_eq!((rng.action, rng.ticks), (PhaseAction::ToggleBeforeDraw, 33));
+    // The double jump releases A on the last frame. Its reduced gravity
+    // velocity is installed after the four collision probes.
+    let v = [-29.568527, s.vel[1], -15.59418];
+    let board = game.with_memory(|m| {
+        assert!(plan_bare_clip_board(m, 127, s.pos, [v], Approach::Air).is_none());
+        plan_bare_clip_board(m, 127, s.pos, [v], Approach::AirSnap).unwrap()
+    });
+    assert_eq!(board.quarter, 4);
+    assert_eq!(
+        game.with_memory(|m| arc.advance(m, v, Approach::AirSnap))
+            .unwrap()
+            .unwrap()
+            .pos,
+        board.pos
+    );
+    assert!((-78. ..-77.9).contains(&board.clearance));
+    let mut grabs = 0;
+    let mut arrival = None;
+    let mut post_draw = None;
+    for t in 1..=120u16 {
+        game.step_game(pads[start + usize::from(t) - 1])?;
+        let state = read_state(&game, start as u32 + u32::from(t), true);
+        for (slot, f) in [
+            (126, &sliding),
+            (127, &solid),
+            (75, &thwomp.platform),
+            (88, &brick),
+            (107, &checker),
+        ] {
+            if t > 60 && matches!(slot, 126 | 127) {
+                continue;
+            }
+            let predicted = f.at(t).unwrap().pos;
+            let actual = platform(&state, slot).pos;
+            assert!(
+                dist(predicted, actual) < 1.,
+                "slot {slot} t={t} {predicted:?} vs {actual:?}"
+            );
+        }
+        if t == 34 {
+            post_draw = game
+                .with_memory(|m| PlatformForecast::live(&state, m, platform(&state, 75), dest, 60));
+            assert!(post_draw.as_ref().unwrap().at(54).is_some());
+            assert!(post_draw.as_ref().unwrap().at(55).is_none());
+        }
+        if let Some(p) = post_draw.as_ref().and_then(|f| f.at(t - 34)) {
+            assert_eq!(p.pos, platform(&state, 75).pos);
+        }
+        if let Some(p) = rise.at(t) {
+            assert_eq!(p.pos, platform(&state, 75).pos);
+        }
+        if t == 1 {
+            assert_eq!(state.pos, board.pos);
+            assert_eq!(state.floor_obj, Some(127));
+            let f =
+                PlatformForecast::conditioned(&mut game, state.frame, 127, dest, 1, |_, _, _| {
+                    pads[start + 1]
+                })?;
+            let opt = Options {
+                earliest: true,
+                triple_ready: state.action == 0x04000472,
+                ..Default::default()
+            };
+            let plan = f.departure(&goal, opt).unwrap();
+            assert_eq!((plan.t, plan.movement, plan.air), (0, Move::TripleJump, 18));
+            arrival = Some(t + plan.t + plan.air);
+        }
+        if t == 2 {
+            assert_eq!(state.action, 0x01000882);
+        }
+        if Some(t) == arrival {
+            assert_eq!(state.action, 0x000008a7);
+            assert!(goal.contains(state.pos));
+        }
+        if t == arrival.unwrap() + 1 {
+            assert_eq!(state.action, 0x03000886);
+        }
+        if t <= arrival.unwrap() {
+            grabs += usize::from(state.action == 0x0800034b);
+        }
+    }
+    assert_eq!(grabs, 0);
+    Ok(())
+}
+
+#[test]
+fn rotating_bridge_immediate_jump() -> anyhow::Result<()> {
+    let mut game = game()?;
+    let pads = venturi::util::load_m64(&asset("venturi/ref/tas/full-120star-2026-U.m64"))?;
+    for &pad in &pads[..19141] {
+        game.step_game(pad)?;
+    }
+    let before = read_state(&game, 19141, true);
+    game.step_game(pads[19141])?;
+    let s = read_state(&game, 19142, true);
+    let board = game
+        .with_memory(|m| {
+            plan_bare_clip_board(
+                m,
+                82,
+                before.pos,
+                [[36.494034, before.vel[1], 28.2409]],
+                Approach::AirSnap,
+            )
+        })
+        .unwrap();
+    assert_eq!((board.quarter, board.pos), (4, s.pos));
+    assert_eq!(s.floor_obj, Some(82));
+    assert_eq!(platform(&s, 82).bhv_name(), "bhvWfRotatingWoodenPlatform");
+    let goal = Volume::Cylinder {
+        center: [-270., 2912., 3078.],
+        r: 20.,
+        half_y: 2.,
+    };
+    let jump = obrrt_core::GamePad::new(obrrt_core::buttons::A_BUTTON, 0, 0);
+    let f =
+        PlatformForecast::conditioned(&mut game, s.frame, 82, goal.center(), 90, |_, _, _| jump)?;
+    assert_eq!(f.lever, PhaseControlLever::PeriodicGt { period: 380 });
+    let opt = Options {
+        earliest: true,
+        jump_speed: Some(s.forward_vel),
+        ..Default::default()
+    };
+    let plan = f.departure(&goal, opt).unwrap();
+    assert_eq!((plan.t, plan.movement, plan.air), (0, Move::Jump, 10));
+    let mut grabs = 0;
+    for t in 1..=90u16 {
+        game.step_game(jump)?;
+        let state = read_state(&game, s.frame + u32::from(t), true);
+        let o = platform(&state, 82);
+        assert_eq!(f.angles[usize::from(t)][1], o.yaw as i16);
+        assert!(dist(f.platform.at(t).unwrap().pos, o.pos) < 1.);
+        if t == 1 {
+            assert_eq!(state.action, 0x03000880);
+        }
+        if t <= plan.air {
+            grabs += usize::from(state.action == 0x0800034b);
+        }
+        if t == plan.air {
+            assert!(goal.contains(state.pos));
+        }
+    }
+    assert_eq!(grabs, 0);
+    Ok(())
+}
+
+#[test]
+fn ttc_random_surface_updates() -> anyhow::Result<()> {
+    let mut game = game()?;
+    let pads = venturi::util::load_m64(&asset(concat!(
+        "venturi/runs/ds_swarm/shared_notes/",
+        "us_v135_cf4_120star_128778_nosave_v083R_267170_FRAMES_WR.m64"
+    )))?;
+    let start = 122100;
+    for &pad in &pads[..start] {
+        game.step_game(pad)?;
+    }
+    let s = read_state(&game, start as u32, true);
+    assert_eq!(
+        s.ttc_speed,
+        obrrt_objectives::inverse::dyngeo::TTC_SPEED_RANDOM
+    );
+    let mut predictions = Vec::new();
+    for name in [
+        "bhvTTCPendulum",
+        "bhvTTCCog",
+        "bhvTTCElevator",
+        "bhvTTCMovingBar",
+        "bhvTTCSpinner",
+        "bhvTTCRotatingSolid",
+        "bhvTTC2DRotator",
+    ] {
+        let o = s
+            .objects()
+            .iter()
+            .find(|o| o.bhv_name() == name)
+            .unwrap_or_else(|| panic!("missing {name}"));
+        let f =
+            PlatformForecast::conditioned(&mut game, s.frame, o.slot, s.pos, 120, |t, _, _| {
+                pads[start + t as usize]
+            })?;
+        assert_eq!(f.lever, PhaseControlLever::RngDriven);
+        assert_eq!(f.angles.len(), 121);
+        predictions.push((o.slot, f));
+    }
+    for t in 1..=120u16 {
+        game.step_game(pads[start + usize::from(t) - 1])?;
+        let state = read_state(&game, s.frame + u32::from(t), true);
+        for (slot, f) in &predictions {
+            let o = platform(&state, *slot);
+            assert!(dist(o.pos, f.platform.at(t).unwrap().pos) < 1.);
+            assert_eq!(
+                f.angles[t as usize],
+                [o.pitch_roll[0] as i16, o.yaw as i16, o.pitch_roll[1] as i16]
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn level_step_triggers_tumbling_bridge() -> anyhow::Result<()> {
+    let mut game = game()?;
+    let pads = venturi::util::load_m64(&asset("venturi/ref/tas/full-120star-2026-U.m64"))?;
+    for &pad in &pads[..19226] {
+        game.step_game(pad)?;
+    }
+    let before = read_state(&game, 19226, true);
+    assert_eq!(before.floor_obj, Some(141));
+    game.step_game(pads[19226])?;
+    let state = read_state(&game, 19227, true);
+    let slot = 11;
+    let board = game
+        .with_memory(|m| {
+            plan_bare_clip_board(
+                m,
+                slot,
+                before.pos,
+                [[state.vel[0], 0., state.vel[2]]],
+                Approach::Ground,
+            )
+        })
+        .unwrap();
+    assert_eq!(board.clearance, 0.);
+    assert_eq!(state.floor_obj, Some(slot));
+    assert_eq!(state.action & ACT_FLAG_AIR, 0);
+    assert_ne!(state.action, 0x0800034b);
+    let o = platform(&state, slot);
+    assert_eq!(o.bhv_name(), "bhvTumblingBridgePlatform");
+    assert_eq!(o.action, 0);
+    let align =
+        solve_phase_alignment(phase_lever(o, state.ttc_speed), 0, 1..=1, 0, [0.; 3], None).unwrap();
+    assert_eq!(align.action, PhaseAction::Stand);
+    game.step_game(align.pad(&state, o).unwrap())?;
+    assert_eq!(platform(&read_state(&game, 19228, true), slot).action, 1);
+    Ok(())
+}

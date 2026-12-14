@@ -20,7 +20,7 @@
 //! | 5 | `activated_bf_plat.inc.c` | [`BackAndForth::step`] | [`BackAndForth::frames_until`], [`bf_ride_frames`] |
 //! | 6 | `platform_on_track.inc.c` | [`TrackPlatform::step`] | [`TrackPlatform::arrival`] |
 use obrrt_core::rng::random_u16;
-use obrrt_core::target::Point;
+use obrrt_core::target::{Point, add, scale};
 
 // ---------------------------------------------------------------------------
 // 1. Tilting inverted pyramid (bhvBitfsTiltingInvertedPyramid / LLL)
@@ -1822,7 +1822,11 @@ impl WhompKinematics {
             )
             .map(f32::trunc)
         };
-        let left = if obrrt_core::version::current() == obrrt_core::Version::Jp { -200. } else { -150. };
+        let left = if obrrt_core::version::current() == obrrt_core::Version::Jp {
+            -200.
+        } else {
+            -150.
+        };
         let a = vertex(left, 430., -100.);
         let b = vertex(150., 430., -100.);
         WhompFaces {
@@ -1866,9 +1870,321 @@ impl WhompKinematics {
         self.pos[1] += self.vy;
         if self.pos[1] < self.floor_y {
             self.pos[1] = self.floor_y;
-            if self.vy < 0. { self.vy *= -0.5; }
+            if self.vy < 0. {
+                self.vy *= -0.5;
+            }
         }
         self.timer += 1;
         Some(self.faces())
+    }
+}
+
+/// Object-loop timers are local to the loaded object. Global time is a
+/// usable phase coordinate only while the object is updating continuously.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PhaseControlLever {
+    PeriodicGt {
+        period: u32,
+    },
+    RngDriven,
+    MarioTriggered,
+    MarioWeightCoupled,
+    FreePushable,
+    /// Path, parent or parameter dependent. Use the sampled trajectory.
+    Scripted,
+}
+
+pub fn phase_lever(o: &obrrt_core::Obj, setting: u8) -> PhaseControlLever {
+    use PhaseControlLever::*;
+    let periodic = |period| PeriodicGt { period };
+    let spin = |rate: u32| periodic(65536 >> rate.trailing_zeros().min(16));
+    match o.bhv_name() {
+        "bhvThwomp" | "bhvThwomp2" | "bhvGrindel" => RngDriven,
+        "bhvTTCCog"
+        | "bhvTTCSpinner"
+        | "bhvTTCRotatingSolid"
+        | "bhvTTCPendulum"
+        | "bhvTTC2DRotator"
+        | "bhvTTCElevator"
+        | "bhvTTCMovingBar" => match setting {
+            TTC_SPEED_RANDOM => RngDriven,
+            TTC_SPEED_STOPPED => periodic(1),
+            _ if o.bhv_name() == "bhvTTCElevator" => {
+                let distance = match o.beh_params >> 16 {
+                    0 => 500,
+                    n => 100 * n,
+                };
+                periodic(2 * (1 + distance / if setting == TTC_SPEED_FAST { 10 } else { 6 }))
+            }
+            _ if o.bhv_name() == "bhvTTCCog" => {
+                spin(if setting == TTC_SPEED_FAST { 400 } else { 200 })
+            }
+            _ if o.bhv_name() == "bhvTTCSpinner" => {
+                spin(if setting == TTC_SPEED_FAST { 600 } else { 200 })
+            }
+            _ => Scripted,
+        },
+        // Each Tox Box route consists of 8-tick rolls and 21-tick rests.
+        "bhvToxBox" => match (o.beh_params >> 16) & 255 {
+            0 => periodic(24 * 8 + 27 * 21),
+            1 => periodic(16 * 8 + 18 * 21),
+            2 => periodic(16 * 8 + 19 * 21),
+            _ => Scripted,
+        },
+        // Twenty 8-tick sections plus 16 ramp ticks and 32 rest ticks per direction.
+        "bhvSpindel" => periodic(416),
+        "bhvBitfsSinkingPlatforms" => periodic(256),
+        "bhvFerrisWheelAxle" | "bhvFerrisWheelPlatform" => spin(400),
+        "bhvRrRotatingBridgePlatform" => spin(128),
+        "bhvSlidingPlatform2" => {
+            let params = o.beh_params >> 16;
+            let speed = if matches!((params >> 7) & 7, 5 | 6) {
+                10
+            } else {
+                15
+            };
+            periodic(2 * (11 + 50 * (params & 63) / speed))
+        }
+        "bhvWfSolidTowerPlatform" | "bhvWdwExpressElevatorPlatform" => periodic(1),
+        "bhvWfSlidingTowerPlatform" => periodic(256),
+        "bhvWfSlidingPlatform" if o.action == 0 => RngDriven,
+        "bhvWfSlidingPlatform" => periodic(152),
+        "bhvWfRotatingWoodenPlatform" => periodic(380),
+        "bhvRotatingPlatform" => spin((o.beh_params >> 24) << 4),
+        "bhvSeesawPlatform"
+        | "bhvBitfsTiltingInvertedPyramid"
+        | "bhvLllTiltingInvertedPyramid"
+        | "bhvLllRollingLog"
+        | "bhvTtmRollingLog" => MarioWeightCoupled,
+        "bhvPushableMetalBox" => FreePushable,
+        "bhvWfElevatorTowerPlatform"
+        | "bhvElevator"
+        | "bhvHmcElevatorPlatform"
+        | "bhvRrElevatorPlatform"
+        | "bhvWdwExpressElevator"
+        | "bhvPlatformOnTrack"
+        | "bhvWfTumblingBridge"
+        | "bhvLllTumblingBridge"
+        | "bhvTumblingBridgePlatform"
+        | "bhvWhompKingBoss"
+        | "bhvSmallWhomp" => MarioTriggered,
+        _ => Scripted,
+    }
+}
+
+/// Snapshot fast path. Stop *before* an unknown random_float call. A
+/// controller-conditioned forecast can instead run through the draw.
+pub(super) struct LinearCycle {
+    pub limits: Point,
+    pub mode: i32,
+    pub mario_y: f32,
+    pub airborne: bool,
+    pub pos: Point,
+    pub action: i32,
+    pub timer: i32,
+    pub velocity: f32,
+    pub random_timer: i32,
+}
+
+impl LinearCycle {
+    pub fn step(&mut self, o: &obrrt_core::Obj, aboard: bool, axis: Point, speed: f32) -> bool {
+        let old = self.action;
+        match o.bhv_name() {
+            "bhvThwomp" | "bhvThwomp2" | "bhvGrindel" => match old {
+                0 if self.timer > 40 + ((o.beh_params >> 16) & 255) as i32 => {
+                    self.pos[1] += 5.;
+                    self.action = 1;
+                }
+                0 => self.pos[1] += 10.,
+                1 | 4 if self.timer == 0 => return false,
+                1 | 4 if self.timer > self.random_timer => {
+                    self.action = if old == 1 { 2 } else { 0 }
+                }
+                2 => {
+                    self.velocity -= 4.;
+                    self.pos[1] += self.velocity;
+                    if self.pos[1] < o.home[1] {
+                        self.pos[1] = o.home[1];
+                        self.velocity = 0.;
+                        self.action = 3;
+                    }
+                }
+                3 if self.timer > 9 => self.action = 4,
+                _ => {}
+            },
+            "bhvWdwExpressElevator" => match old {
+                0 if aboard => self.action = 1,
+                1 => {
+                    self.pos[1] -= 20.;
+                    if self.timer > 132 {
+                        self.action = 2;
+                    }
+                }
+                2 if self.timer > 110 => self.action = 3,
+                3 => {
+                    self.pos[1] += 10.;
+                    if self.pos[1] >= o.home[1] {
+                        self.pos[1] = o.home[1];
+                        self.action = 4;
+                    }
+                }
+                4 if !aboard => self.action = 0,
+                _ => {}
+            },
+            "bhvElevator" | "bhvHmcElevatorPlatform" | "bhvRrElevatorPlatform" => {
+                let [low, high, mid] = self.limits;
+                let mode = self.mode;
+                let above = if aboard {
+                    self.pos[1] > mid
+                } else {
+                    self.mario_y > mid
+                };
+                match old {
+                    0 => {
+                        self.velocity = 0.;
+                        let down = if mode == 2 {
+                            self.pos[1] > mid
+                        } else {
+                            above || mode == 1
+                        };
+                        if mode != 2 {
+                            self.pos[1] = if down { high } else { low };
+                        }
+                        if aboard {
+                            self.action = if down { 2 } else { 1 };
+                        }
+                    }
+                    1 | 2 => {
+                        let goal = if old == 1 { 10. } else { -10. };
+                        self.velocity = approach_by_increment(goal, self.velocity, 2.);
+                        self.pos[1] += self.velocity;
+                        if old == 1 && self.pos[1] > high {
+                            self.pos[1] = high;
+                            self.action = if mode == 0 && self.mario_y < mid && !aboard {
+                                2
+                            } else {
+                                3
+                            };
+                        } else if old == 2 && self.pos[1] < low {
+                            self.pos[1] = low;
+                            self.action = if mode == 1 {
+                                4
+                            } else if mode == 0 && above {
+                                1
+                            } else {
+                                3
+                            };
+                        }
+                    }
+                    3 | 4 => {
+                        self.velocity = 0.;
+                        if !aboard && !self.airborne {
+                            self.action = old - 3;
+                        }
+                    }
+                    _ => return false,
+                }
+            }
+            "bhvSlidingPlatform2" => {
+                let [direction, length, offset] = &mut self.limits;
+                if self.timer > 10 {
+                    *offset += self.velocity;
+                    if *offset > 0. || *offset < -*length {
+                        *offset = offset.clamp(-*length, 0.);
+                        self.velocity = -self.velocity;
+                        self.timer = 0;
+                    }
+                }
+                self.pos = if *direction != 0. {
+                    add(o.home, [0., *offset * *direction, 0.])
+                } else {
+                    add(o.home, scale(axis, *offset))
+                };
+            }
+            "bhvBitfsSinkingPlatforms" => {
+                let sin = super::quarter_step::direction(self.random_timer as i16)[0];
+                self.pos[1] = (self.pos[1] as f64 - sin as f64 * 0.58) as f32;
+                self.random_timer = self.random_timer.wrapping_add(256);
+            }
+            "bhvWfElevatorTowerPlatform" => match old {
+                0 if aboard => self.action = 1,
+                1 | 3 if self.timer > 140 => self.action = (old + 1) % 4,
+                1 => self.pos[1] += 5.,
+                2 if self.timer > 60 => self.action = 3,
+                3 => self.pos[1] -= 5.,
+                _ => {}
+            },
+            "bhvWfSlidingTowerPlatform" => {
+                let sign = if old == 0 { -1. } else { 1. };
+                self.pos = add(self.pos, scale(axis, sign * speed));
+                if self.timer > (380. / speed) as i32 {
+                    self.action ^= 1;
+                }
+            }
+            "bhvWfSlidingPlatform" => {
+                if old != 0 && self.timer as f32 >= 500. / speed {
+                    self.velocity = 0.;
+                    self.pos[0] = o.home[0] + if old == 1 { 510. } else { 0. };
+                }
+                if matches!((old, self.timer), (0, 101..) | (1, 60) | (2, 90)) {
+                    self.action = if old == 1 { 2 } else { 1 };
+                    self.velocity = if self.action == 1 { speed } else { -speed };
+                }
+                self.pos[0] += self.velocity;
+            }
+            _ => return false,
+        }
+        self.timer = if self.action == old {
+            self.timer + 1
+        } else {
+            0
+        };
+        true
+    }
+}
+
+/// checkerboard_platform.inc.c. Both turns advance face pitch positively,
+/// but the sign of the circular translation alternates.
+pub(super) struct Checkerboard {
+    pub pos: Point,
+    pub action: i32,
+    pub timer: i32,
+    pub travel: i32,
+    pub turn_speed: f32,
+    pub axis: Point,
+    pub pitch: i16,
+    pub move_pitch: i16,
+}
+
+impl Checkerboard {
+    pub fn step(&mut self) -> bool {
+        let old = self.action;
+        let sign = if old <= 2 { 1. } else { -1. };
+        match old {
+            1 | 3 => {
+                self.move_pitch = 0;
+                self.pos[1] += 10. * sign;
+                if self.timer > self.travel {
+                    self.action += 1;
+                }
+            }
+            2 | 4 => {
+                self.pitch = self.pitch.wrapping_add(512);
+                self.move_pitch = self.move_pitch.wrapping_add(512);
+                let [sin, _, cos] = super::quarter_step::direction(self.move_pitch);
+                self.pos = add(self.pos, scale(self.axis, sign * sin * self.turn_speed));
+                self.pos[1] += sign * cos * self.turn_speed;
+                if self.timer == 63 {
+                    self.action = if old == 2 { 3 } else { 1 };
+                }
+            }
+            _ => return false,
+        }
+        self.timer = if old == self.action {
+            self.timer + 1
+        } else {
+            0
+        };
+        true
     }
 }
