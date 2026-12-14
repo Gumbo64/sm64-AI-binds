@@ -64,6 +64,11 @@ const CRASH_COST: f32 = 1000.0;
 const ASTRAY_COST: f32 = 3.0;
 /// Coins owed above which the exit tour is not planned (the supply turns over).
 const TOUR_MAX_NEED: usize = 8;
+/// Coins owed above which the exit-funnel corridor bias is inactive.
+/// Below this, the approach-to-exit weight ramps up so the last 10–25
+/// coins are collected along the corridor toward the exit, keeping
+/// the final leg short.
+const FUNNEL_MAX_NEED: usize = 25;
 /// Under four potential contacts, let the coin planner make finer turns.
 pub(super) const STACK_MIN: usize = 4;
 
@@ -530,10 +535,16 @@ pub fn steer(scene: &Scene) -> Option<Steer> {
                         let return_cost = if r.exit_at.is_some_and(|(_, n)| n != scene.need) { CRASH_COST } else { 0.0 };
                         // Within two horizons of the quota, gradually pay
                         // one pickup per segment of progress toward the exit.
+                        // The funnel term strengthens this once need drops
+                        // below FUNNEL_MAX_NEED so the last coins sweep
+                        // into the exit rather than away from it.
                         let home = scene.exit.map_or(0.0, |exit| {
                             let left = scene.need - r.picks.len();
-                            (1.0 - left as f32 / (2 * HORIZON) as f32).max(0.0)
-                                * (hd(scene.rider.p, exit) - hd(r.end.p, exit)) / (MAX_SPEED * SEG as f32)
+                            let ramp = (1.0 - left as f32 / (2 * HORIZON) as f32).max(0.0);
+                            let funnel = (1.0 - left as f32 / FUNNEL_MAX_NEED as f32).max(0.0);
+                            let approach = (hd(scene.rider.p, exit) - hd(r.end.p, exit))
+                                / (MAX_SPEED * SEG as f32);
+                            (ramp + funnel) * approach
                         });
                         let more = if refill {
                             let proximity = bags[HORIZON].iter()
@@ -649,6 +660,37 @@ mod tests {
         assert!(!sc.landing_cloud());
         sc.coins[0] = Mote { p: [DENSITY_RADIUS - 20.0, 300.0, 0.0], v: [10.0, -15.0, 0.0], ..falling };
         assert!(!sc.landing_cloud());
+    }
+
+    #[test]
+    fn exit_funnel_strengthens_approach_weight() {
+        let old_ramp = |left: usize| (1.0 - left as f32 / (2 * HORIZON) as f32).max(0.0);
+        let new_weight = |left: usize| {
+            let ramp = old_ramp(left);
+            let funnel = (1.0 - left as f32 / FUNNEL_MAX_NEED as f32).max(0.0);
+            ramp + funnel
+        };
+        assert_eq!(new_weight(30), old_ramp(30));
+        assert_eq!(new_weight(FUNNEL_MAX_NEED), old_ramp(FUNNEL_MAX_NEED));
+        assert!(new_weight(15) > old_ramp(15));
+        assert!(new_weight(10) > old_ramp(10));
+        assert!(new_weight(TOUR_MAX_NEED + 1) > 1.0);
+    }
+
+    #[test]
+    fn exit_funnel_home_exceeds_one_pickup_near_tour() {
+        // The combined ramp+funnel weight near the tour boundary is
+        // strong enough that one segment of exit progress outweighs a
+        // single discounted coin pickup (0.97^HORIZON ≈ 0.48).
+        let coin_at_horizon = DISCOUNT.powi(HORIZON as i32);
+        let left = TOUR_MAX_NEED + 1;
+        let ramp = (1.0 - left as f32 / (2 * HORIZON) as f32).max(0.0);
+        let funnel = (1.0 - left as f32 / FUNNEL_MAX_NEED as f32).max(0.0);
+        let home_per_seg = ramp + funnel;
+        assert!(
+            home_per_seg > coin_at_horizon,
+            "one segment of exit progress ({home_per_seg}) must beat a horizon-discounted pickup ({coin_at_horizon})"
+        );
     }
 
     #[test]
