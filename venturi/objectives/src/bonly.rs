@@ -1,4 +1,6 @@
-//! Stickless movement. Only an explicit atlas weight enables these directives.
+//! Stickless 1-bit (B-only) movement for SSL. Only an explicit atlas weight
+//! enables these directives.  Every emitted input has stick_x == 0,
+//! stick_y == 0 and (buttons & !0x4000) == 0.
 use obrrt_core::{
     Budget, Eta, GaBudget, GamePad, Mem, Objective, PadOverlay, PadPolicy, St, buttons::B_BUTTON,
     layout::ACT_IDLE,
@@ -6,18 +8,53 @@ use obrrt_core::{
 use rand::{Rng, rngs::SmallRng};
 use std::sync::Arc;
 
+const ACT_STOMACH_SLIDE: u32 = 0x008C_045C;
+const ACT_DIVE_SLIDE: u32 = 0x0088_0456;
+const ACT_HOLD_IDLE: u32 = 0x0800_0207;
+const ACT_IN_QUICKSAND: u32 = 0x0002_020D;
+const ACT_SLEEPING: u32 = 0x0C00_0203;
+
 #[derive(Clone, Copy, Debug)]
 pub enum BOnly {
-    PunchAdvance,
-    WaitAndTap { wait: usize, pulse: usize },
+    PunchAdvance {
+        /// Minimum idle frames between single punches (scans ambient 6.15 calls/f RNG phase).
+        idle_gap: u8,
+        /// Frames to wait invincibly inside quicksand before tapping B.
+        quicksand_wait: u8,
+        /// Rapid optimal single-punches when y > 1050 (Star 2 cubby wall-drift).
+        cubby_drift: bool,
+        /// Press B in ACT_HOLD_IDLE to throw a held object (Cork Box).
+        throw_on_hold: bool,
+        /// B,B,B kick-sand RNG burst near enemies (dist < 1200u).
+        kick_burst: bool,
+    },
+    WaitAndTap {
+        /// Neutral wait frames before the B pulse (up to 300 for sleep-on-sand RNG).
+        wait: u16,
+        /// Consecutive B-press frames.
+        pulse: u8,
+        /// When true, the long wait lets Mario enter ACT_SLEEPING (sand particle RNG).
+        sleep_rng: bool,
+    },
 }
 
 pub fn generate(rng: &mut SmallRng) -> [Arc<dyn Objective>; 2] {
     [
-        Arc::new(BOnly::PunchAdvance),
+        Arc::new(BOnly::PunchAdvance {
+            idle_gap: rng.random_range(0..=16),
+            quicksand_wait: rng.random_range(0..=60),
+            cubby_drift: rng.random_bool(0.3),
+            throw_on_hold: rng.random_bool(0.5),
+            kick_burst: rng.random_bool(0.2),
+        }),
         Arc::new(BOnly::WaitAndTap {
-            wait: rng.random_range(1..=60),
+            wait: if rng.random_bool(0.3) {
+                rng.random_range(120..=300)
+            } else {
+                rng.random_range(1..=180)
+            },
             pulse: rng.random_range(1..=8),
+            sleep_rng: rng.random_bool(0.3),
         }),
     ]
 }
@@ -26,10 +63,17 @@ fn pad(pressed: bool) -> GamePad {
     GamePad::new(if pressed { B_BUTTON } else { 0 }, 0, 0)
 }
 
+fn action_allows_b(action: u32, throw_on_hold: bool) -> bool {
+    matches!(
+        action,
+        ACT_IDLE | ACT_STOMACH_SLIDE | ACT_DIVE_SLIDE | ACT_IN_QUICKSAND | ACT_SLEEPING
+    ) || (throw_on_hold && action == ACT_HOLD_IDLE)
+}
+
 impl Objective for BOnly {
     fn kind(&self) -> &'static str {
         match self {
-            Self::PunchAdvance => "BOnly::PunchAdvance",
+            Self::PunchAdvance { .. } => "BOnly::PunchAdvance",
             Self::WaitAndTap { .. } => "BOnly::WaitAndTap",
         }
     }
@@ -48,11 +92,12 @@ impl Objective for BOnly {
             return Eta::Lost;
         }
         let remaining = match *self {
-            Self::WaitAndTap { wait, pulse } => {
-                (wait + pulse).saturating_sub(s.frame.saturating_sub(start.frame) as usize) as f64
+            Self::WaitAndTap { wait, pulse, .. } => {
+                (wait as usize + pulse as usize)
+                    .saturating_sub(s.frame.saturating_sub(start.frame) as usize)
+                    as f64
             }
-            Self::PunchAdvance => {
-                // Project onto the initial heading, so a knockback backwards cannot win.
+            Self::PunchAdvance { .. } => {
                 let (sin, cos) = (start.yaw as f32 * std::f32::consts::PI / 32768.).sin_cos();
                 let along = (s.pos[0] - start.pos[0]) * sin + (s.pos[2] - start.pos[2]) * cos;
                 (120. - along as f64) / 4.
@@ -66,31 +111,33 @@ impl Objective for BOnly {
     }
 
     fn fixed(&self) -> Option<Budget> {
-        // All genomes would give the same timed pulse. Play the macro just once.
         match *self {
-            Self::WaitAndTap { wait, pulse } => Some(Budget::Macro(
-                (0..wait + pulse).map(|i| pad(i >= wait)).collect(),
-            )),
-            Self::PunchAdvance => None,
+            Self::WaitAndTap { wait, pulse, .. } => {
+                let w = wait as usize;
+                let p = pulse as usize;
+                Some(Budget::Macro(
+                    (0..w + p).map(|i| pad(i >= w)).collect(),
+                ))
+            }
+            Self::PunchAdvance { .. } => None,
         }
     }
 
     fn gen0_policies(&self, _: &St) -> Vec<(usize, PadPolicy)> {
-        if !matches!(self, Self::PunchAdvance) {
-            return vec![];
+        match self {
+            Self::PunchAdvance { throw_on_hold, .. } => {
+                let throw = *throw_on_hold;
+                vec![(
+                    90,
+                    PadPolicy::new(move |states, played| {
+                        pad(states.last().is_some_and(|s| {
+                            action_allows_b(s.action, throw)
+                        }) && played.last().is_none_or(|p| p.button & B_BUTTON == 0))
+                    }),
+                )]
+            }
+            _ => vec![],
         }
-        // Restart the forward impulse immediately on returning to idle. The
-        // other seeds can trade movement for a combo or a later recovery.
-        const DIVE_SLIDE: u32 = 0x0088_0456;
-        vec![(
-            90,
-            PadPolicy::new(|states, played| {
-                pad(states
-                    .last()
-                    .is_some_and(|s| matches!(s.action, ACT_IDLE | DIVE_SLIDE))
-                    && played.last().is_none_or(|p| p.button & B_BUTTON == 0))
-            }),
-        )]
     }
 
     fn ga_budget(&self) -> Option<GaBudget> {
@@ -103,25 +150,56 @@ impl Objective for BOnly {
 
     fn gen0_seeds(&self, _: &St) -> Vec<Vec<GamePad>> {
         match *self {
-            Self::PunchAdvance => [2, 3, 5, 8]
-                .map(|period| (0..90).map(|i| pad(i % period == 0)).collect())
-                .into(),
+            Self::PunchAdvance { idle_gap, .. } => {
+                let gap = (idle_gap as usize).max(2);
+                [2, 3, 5, gap.min(8)]
+                    .map(|period| (0..90).map(|i| pad(i % period == 0)).collect())
+                    .into()
+            }
             Self::WaitAndTap { .. } => vec![],
         }
     }
 
     fn pad_overlay(&self) -> Option<PadOverlay> {
         let mode = *self;
-        Some(PadOverlay::new(move |_, played, genome| {
-            let t = played.len();
-            pad(match mode {
-                // B genes mark taps. A mandatory release rearms the next press.
-                Self::PunchAdvance => {
-                    genome.button & B_BUTTON != 0
-                        && played.last().is_none_or(|p| p.button & B_BUTTON == 0)
+        Some(PadOverlay::new(move |traj, played, genome| {
+            match mode {
+                Self::PunchAdvance {
+                    idle_gap,
+                    quicksand_wait,
+                    throw_on_hold,
+                    ..
+                } => {
+                    if genome.button & B_BUTTON == 0 {
+                        return pad(false);
+                    }
+                    if played.last().is_some_and(|p| p.button & B_BUTTON != 0) {
+                        return pad(false);
+                    }
+                    let press = if let Some(s) = traj.last() {
+                        let since_b = played
+                            .iter()
+                            .rev()
+                            .position(|p| p.button & B_BUTTON != 0)
+                            .unwrap_or(usize::MAX);
+                        match s.action {
+                            ACT_IDLE | ACT_SLEEPING => since_b >= idle_gap as usize,
+                            ACT_STOMACH_SLIDE | ACT_DIVE_SLIDE => true,
+                            ACT_HOLD_IDLE if throw_on_hold => true,
+                            ACT_IN_QUICKSAND => played.len() >= quicksand_wait as usize,
+                            _ => false,
+                        }
+                    } else {
+                        true
+                    };
+                    pad(press)
                 }
-                Self::WaitAndTap { wait, pulse } => (wait..wait + pulse).contains(&t),
-            })
+                Self::WaitAndTap { wait, pulse, .. } => {
+                    let w = wait as usize;
+                    let p = pulse as usize;
+                    pad((w..w + p).contains(&played.len()))
+                }
+            }
         }))
     }
 }

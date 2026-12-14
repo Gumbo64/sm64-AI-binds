@@ -2,12 +2,18 @@
 """Generate true alternate-RNG + alternate-GT US power-on SSL Area 1 prefixes.
 
 No RAM edits: tweaks 1-3 frames in Castle Basement (L6A3) right before entering
-the SSL wall, then uses neutral inputs + a single A press on Act Select until
-the exact first frame of L8A1 (SSL Area 1, SPAWN_NO_SPIN_AIRBORNE).
+the SSL wall, then uses neutral inputs + a single A press on the act select
+until the exact first frame of L8A1 (SSL Area 1, SPAWN_NO_SPIN_AIRBORNE).
 
-Outputs (untracked, under venturi/runs/ssl_bonly/):
+The WASM headless emulator does NOT process joystick navigation on the act
+selector, so the loaded act is always sInitSelectedActNum (determined by the
+save file's SSL star flags). To enter with Act 4, we use a later entry point
+(save_frame=74285, ssl_mask=0x77) where sInitSelectedActNum=4 naturally.
+
+Outputs (untracked, under venturi/runs/ssl_bonly/ or shared_notes/):
   - us_ssl_act1_alt_rng_gt.m64  (Act 1, stars=59, SSL mask=0x00, cf=4)
   - us_ssl_act2_alt_rng_gt.m64  (Act 2, stars=60, SSL mask=0x01, cf=4)
+  - us_ssl_act4_alt_rng_gt.m64  (Act 4, stars=65, SSL mask=0x77, cf=4)
 """
 from __future__ import annotations
 
@@ -104,7 +110,12 @@ def find_alt_entry(
     act_wait_frames: int = 19,
     pre_advanced: bool = False,
 ):
-    """Advance once to save_frame (unless pre_advanced), then probe small pre-wall-entry tweaks."""
+    """Advance once to save_frame (unless pre_advanced), then probe small pre-wall-entry tweaks.
+
+    The act selector in the WASM headless emulator does NOT process joystick navigation,
+    so the loaded act is always sInitSelectedActNum (determined by ssl_mask). To enter
+    with a specific act, use a save_frame where the star flags naturally produce that act.
+    """
     if not pre_advanced:
         for i in range(save_frame):
             step_pad(game, base_inputs[i])
@@ -206,9 +217,9 @@ def find_alt_entry(
             if not reached_l8:
                 continue
 
-            # Wait on act select screen: wait until act_timer >= act_wait_frames, then press A once
+            # Wait on act select, then press A once timer threshold is met.
             pressed_a = False
-            for _ in range(160):
+            for tick in range(300):
                 st = read_state(game)
                 if st["level"] == 8 and st["area"] == 1 and st["action"] == 0x00001924:
                     break
@@ -316,6 +327,46 @@ def main():
     if not args.dry_run:
         save_m64(out2, hdr, inp2)
         print(f"Wrote {out2}")
+
+    # Act 4: use entry 6's save point (save_frame=74285, stars=65, ssl_mask=0x77)
+    # where sInitSelectedActNum=4, so the WASM emulator naturally loads Act 4.
+    # Act 4/5/6 spawns Tweesters at (1017, -200, 3832) & (3066, -200, 400).
+    print("\n=== Generating Act 4 alternate-RNG+GT seed ===")
+    game = gen.create_game()
+    for i in range(74285):
+        step_pad(game, ref_inputs[i])
+    cands4 = find_alt_entry(
+        gen,
+        game,
+        ref_inputs,
+        save_frame=74285,
+        orig_rng=0xF2D0,
+        orig_gt=74421,
+        expected_act=4,
+        expected_stars=65,
+        expected_ssl_mask=0x77,
+        tweak_offsets=[0, 2, 4, 6, 8, 10, 12],
+        act_wait_frames=20,
+        pre_advanced=True,
+    )
+    if not cands4:
+        raise RuntimeError("No Act 4 alt-RNG+GT candidate found!")
+
+    best4 = cands4[0]
+    mode4, off4, st4, inp4 = best4
+    out4_bonly = os.path.join(OUT_DIR, "us_ssl_act4_alt_rng_gt.m64")
+    out4_shared = os.path.join(
+        HOST_VENTURI, "runs/ds_swarm/shared_notes/us_ssl_act4_alt_rng_gt.m64"
+    )
+    print(
+        f"\nSELECTED Act 4: {mode4} @ +{off4} -> F={len(inp4)} "
+        f"rng=0x{st4['rng']:04x} gt={st4['gt']} cf={st4['cf']}"
+    )
+    if not args.dry_run:
+        save_m64(out4_bonly, hdr, inp4)
+        print(f"Wrote {out4_bonly}")
+        save_m64(out4_shared, hdr, inp4)
+        print(f"Wrote {out4_shared}")
 
 
 if __name__ == "__main__":

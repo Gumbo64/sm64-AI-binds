@@ -25,7 +25,7 @@ fn atlas() {
 
 #[test]
 fn wait_and_tap() {
-    let overlay = BOnly::WaitAndTap { wait: 9, pulse: 3 }
+    let overlay = BOnly::WaitAndTap { wait: 9, pulse: 3, sleep_rng: false }
         .pad_overlay()
         .unwrap();
     let mut played = vec![];
@@ -121,12 +121,12 @@ fn live_punch_advance() -> anyhow::Result<()> {
             })
             .collect();
         assert_eq!(keys.len(), 8);
-        sample.coins = 10;
-        let ten = tree.key(&sample);
-        sample.coins = 19;
-        assert_eq!(tree.key(&sample), ten);
-        sample.coins = 20;
-        assert_ne!(tree.key(&sample), ten);
+        sample.coins = 3;
+        let three = tree.key(&sample);
+        sample.coins = 5;
+        assert_eq!(tree.key(&sample), three);
+        sample.coins = 6;
+        assert_ne!(tree.key(&sample), three);
     }
     let mut rng = SmallRng::seed_from_u64(9);
     let choices =
@@ -143,7 +143,10 @@ fn live_punch_advance() -> anyhow::Result<()> {
         assert!(!inputs.is_empty());
         inputs.iter().for_each(legal);
     }
-    let directive = BOnly::PunchAdvance;
+    let directive = BOnly::PunchAdvance {
+        idle_gap: 2, quicksand_wait: 0, cubby_drift: false,
+        throw_on_hold: false, kick_burst: false,
+    };
     let (limit, policy) = directive.gen0_policies(&start).pop().unwrap();
     let mut states = vec![start.clone()];
     let mut played = vec![];

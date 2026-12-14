@@ -5,7 +5,7 @@
     "directive_weights": {
       "*": 0.0,
       "BOnly::PunchAdvance": 3.0,
-      "BOnly::WaitAndTap": 1.0
+      "BOnly::WaitAndTap": 1.5
     }
   },
   "atlas": {
@@ -17,8 +17,8 @@
         "kind": "Stage",
         "name": "Course_SSL",
         "params": {
-          "level": 8, "area": 1, "grid_log2": 5, "y_grid_log2": 6,
-          "key_coins": true, "coin_step": 10
+          "level": 8, "area": 1, "grid_log2": 8, "y_grid_log2": 8,
+          "key_coins": true, "coin_step": 3
         },
         "children": [
           {
@@ -27,7 +27,7 @@
             "params": {
               "min": [-8192, -8192, -8192], "max": [8192, 8192, 8192],
               "grid_log2": 0, "actions": [], "speed_step": 0, "yaw_sectors": 0,
-              "yaw_toward": [0, 1], "yaw_fine_deg": 180, "yaw_fine_sectors": 8
+              "yaw_toward": [0, 1], "yaw_fine_deg": 180, "yaw_fine_sectors": 16
             }
           },
           {
@@ -42,7 +42,8 @@
             "kind": "Lens",
             "name": "PyramidHeight",
             "params": {
-              "grid_log2": 0, "actions": [], "speed_step": 0, "yaw_sectors": 0, "silent_if_star": ["SSL:2"],
+              "grid_log2": 0, "actions": [], "speed_step": 0, "yaw_sectors": 0,
+              "silent_if_star": ["SSL:2"],
               "center": [-2050, 1200, -580], "radius": 2600,
               "y_tiers": [200, 500, 800, 1050]
             }
@@ -53,8 +54,8 @@
         "kind": "Stage",
         "name": "Course_SSL_Pyramid",
         "params": {
-          "level": 8, "area": 2, "grid_log2": 5, "y_grid_log2": 6,
-          "key_coins": true, "coin_step": 10
+          "level": 8, "area": 2, "grid_log2": 7, "y_grid_log2": 7,
+          "key_coins": true, "coin_step": 3
         },
         "children": [
           {
@@ -63,7 +64,7 @@
             "params": {
               "min": [-8192, -8192, -8192], "max": [8192, 8192, 8192],
               "grid_log2": 0, "actions": [], "speed_step": 0, "yaw_sectors": 0,
-              "yaw_toward": [0, 1], "yaw_fine_deg": 180, "yaw_fine_sectors": 8
+              "yaw_toward": [0, 1], "yaw_fine_deg": 180, "yaw_fine_sectors": 16
             }
           }
         ]
