@@ -4,6 +4,7 @@
 //! Depends only on `obrrt-core`. Adding an objective type = a new file here
 //! plus a line in [`Registry::generate`].
 
+pub mod bonly;
 mod boss;
 mod breakable;
 mod coin;

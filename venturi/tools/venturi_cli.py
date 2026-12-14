@@ -2732,7 +2732,7 @@ CHILD_ENV_ALLOW = ("OSS_ROM", "VENTURI_ALLOW_STALE", "VENTURI_WASM_OVERRIDE", "R
 WRAPPER_OWNED_FLAGS = ("--minutes", "--rng-seed", "--rom", "--rom-file", "--wasm-override", "--threads", "--save-budget-mb", "--out",
                        "--export-m64", "--seed", "--load-m64", "--load-run", "--transplant-run",
                        "--trial-from", "--trial-goal",
-                       "--speed-from", "--rng-targets", "--forbid-buttons", "--hold-buttons",
+                       "--speed-from", "--rng-targets", "--forbid-stick", "--forbid-buttons", "--hold-buttons",
                        "--dry-run", "--allow-long", "--background",
                        "--no-rebuild", "--no-gpu", "--archive-run", "--no-archive",
                        "--expect-stars", "--expect-grand-star")
@@ -3841,6 +3841,16 @@ def _prepare_guide(extra, target_rom, seed):
         print(f"[venturi_cli] WARN: could not compare the guide start and seed endpoint: {exc}", file=sys.stderr)
 
 
+def _check_stickless_export(path, start, forbid, hold):
+    _, pads = read_m64(path)
+    if not 0 <= start <= len(pads):
+        raise CliError(f"--trial-from {start} outside export of {len(pads)} inputs")
+    for i in range(start, len(pads)):
+        buttons, x, y = pads[i]
+        if x or y or buttons & forbid or buttons & hold != hold:
+            raise CliError(f"Illegal export input at index {i}: stick=({x},{y}) buttons={buttons:#06x}")
+
+
 def cmd_run(args):
     """Idiot-proof atlas_search launcher: freshness check, atlas lint, ROM match, duration guard, auto-verify."""
     atlas = args.atlas
@@ -3885,6 +3895,8 @@ def cmd_run(args):
         native += ["--rng-targets", _parse_rng_targets(args.rng_targets)]
     forbid_mask = _parse_button_mask("--forbid-buttons", args.forbid_buttons) if getattr(args, "forbid_buttons", None) is not None else 0
     hold_mask = _parse_button_mask("--hold-buttons", args.hold_buttons) if getattr(args, "hold_buttons", None) is not None else 0
+    if args.forbid_stick:
+        native.append("--forbid-stick")
     if forbid_mask & hold_mask:
         raise CliError(f"--forbid-buttons (0x{forbid_mask:04x}) and --hold-buttons (0x{hold_mask:04x}) overlap on 0x{forbid_mask & hold_mask:04x}")
     if getattr(args, "forbid_buttons", None) is not None:
@@ -4110,6 +4122,8 @@ def cmd_run(args):
 
     # 5. Auto-verify exported .m64 from Frame 0
     if os.path.isfile(export_m64):
+        if args.forbid_stick:
+            _check_stickless_export(export_m64, args.trial_from or 0, forbid_mask, hold_mask)
         if custom_rom_file:
             sys.stderr.write(
                 f"[venturi_cli] Custom --rom-file export written: {export_m64} "
@@ -5130,6 +5144,8 @@ def main(argv=None):
     sp.add_argument("--rng-targets", metavar="HEX_LIST",
                     help="gRandomSeed16 targets (e.g. 0x89a8,0x6c64) for the Rng::Toggle directive (atlas_search --rng-targets). "
                          "RngLens target_seeds must still be set in the atlas JSON")
+    sp.add_argument("--forbid-stick", action="store_true",
+                    help="force neutral stick and check exported inputs from --trial-from onward")
     sp.add_argument("--forbid-buttons", metavar="MASK|NAMES",
                     help="buttons always cleared on generated inputs (e.g. A, A,Z, 0x8000 for strict 0xA searches)")
     sp.add_argument("--hold-buttons", metavar="MASK|NAMES",
