@@ -1,7 +1,7 @@
 {
   "version": "jp",
   "name": "Bitfs0xAJpAtlas",
-  "doc": "Bowser in the Fire Sea (BitFS) 0xA (A-Button Challenge) Atlas for JP. The v16 lower route focuses on the shelf, Track 85 and slot 84. Retains the tilt, squish and platform directives. Use --forbid-buttons A in BitFS.",
+  "doc": "Bowser in the Fire Sea (BitFS) 0xA (A-Button Challenge) Atlas for JP. The v17 lower route focuses on the shelf, Track 85, slot 84 and the Bully 27 squish-cancel bridge from Pyramid 1 to the Upper Deck. Rebalanced: GoTo weight halved, PyramidOscillate and EnemyLure boosted, PusherClip nerfed, Pyramid2Tilt max_dist tightened. Use --forbid-buttons A in BitFS.",
   "atlas": {
     "kind": "Root",
     "name": "Bitfs0xAJpAtlas",
@@ -102,7 +102,7 @@
           "bound_directives": [
             {
               "kind": "Inverse::DynGeo",
-              "weight": 5.0,
+              "weight": 3.0,
               "target": {
                 "kind": "ElevatorRide",
                 "slot": 75
@@ -110,7 +110,7 @@
             },
             {
               "kind": "Inverse::DynGeo",
-              "weight": 4.0,
+              "weight": 2.0,
               "target": {
                 "kind": "SeesawPitch",
                 "slot": 73,
@@ -119,7 +119,7 @@
             },
             {
               "kind": "Inverse::Arc",
-              "weight": 4.0,
+              "weight": 2.0,
               "target": {
                 "kind": "Platform",
                 "beh_hint": "bhvActivatedBackAndForthPlatform"
@@ -144,7 +144,7 @@
             },
             {
               "kind": "Inverse::GoTo",
-              "weight": 3.0,
+              "weight": 2.0,
               "target": {
                 "kind": "Box",
                 "min": [
@@ -161,7 +161,7 @@
             },
             {
               "kind": "Inverse::GoTo",
-              "weight": 5.0,
+              "weight": 2.0,
               "target": {
                 "kind": "Box",
                 "min": [
@@ -178,7 +178,7 @@
             },
             {
               "kind": "Inverse::GoTo",
-              "weight": 6.0,
+              "weight": 2.0,
               "target": {
                 "kind": "Box",
                 "min": [
@@ -195,7 +195,7 @@
             },
             {
               "kind": "Inverse::Arc",
-              "weight": 6.0,
+              "weight": 2.0,
               "target": {
                 "kind": "Box",
                 "min": [
@@ -212,7 +212,7 @@
             },
             {
               "kind": "Inverse::GoTo",
-              "weight": 6.0,
+              "weight": 2.0,
               "target": {
                 "kind": "Box",
                 "min": [
@@ -229,7 +229,7 @@
             },
             {
               "kind": "Inverse::Arc",
-              "weight": 5.0,
+              "weight": 2.0,
               "target": {
                 "kind": "Box",
                 "min": [
@@ -246,7 +246,7 @@
             },
             {
               "kind": "Inverse::GoTo",
-              "weight": 5.0,
+              "weight": 1.0,
               "target": {
                 "kind": "Box",
                 "min": [
@@ -263,7 +263,7 @@
             },
             {
               "kind": "Inverse::GoTo",
-              "weight": 4.0,
+              "weight": 1.0,
               "target": {
                 "kind": "Box",
                 "min": [
@@ -280,7 +280,7 @@
             },
             {
               "kind": "Inverse::GoTo",
-              "weight": 4.0,
+              "weight": 1.0,
               "target": {
                 "kind": "Box",
                 "min": [
@@ -299,15 +299,15 @@
           "directive_weights": {
             "Pause::DiveRecover": 10.0,
             "Pause::GtPhase": 8.0,
-            "Inverse::GoTo": 14.0,
-            "Inverse::Arc": 14.0,
-            "Inverse::DynGeo": 16.0,
-            "Inverse::SpeedBuild": 10.0,
-            "Inverse::PusherClip": 12.0,
-            "Inverse::EnemyLure": 12.0,
-            "BitFS::PyramidOscillate": 18.0,
+            "Inverse::GoTo": 7.0,
+            "Inverse::Arc": 10.0,
+            "Inverse::DynGeo": 18.0,
+            "Inverse::SpeedBuild": 12.0,
+            "Inverse::PusherClip": 4.0,
+            "Inverse::EnemyLure": 16.0,
+            "BitFS::PyramidOscillate": 24.0,
             "BitFS::SeesawCrest": 24.0,
-            "Tech::SquishCancel": 24.0,
+            "Tech::SquishCancel": 20.0,
             "Platform::Board": 28.0,
             "Platform::Ride": 24.0,
             "Seesaw::Board": 20.0,
@@ -343,9 +343,9 @@
           {
             "kind": "BitFSPyramidTilt",
             "name": "BitFSPyramid2Tilt",
-            "doc": "4 magnitude tiers (0.30/0.40/0.48/0.52, silent below 0.30) x 4 sign quadrants <=16v, zero spatial grid; prevents Go-Explore from overwriting high-tilt Pyramid 2 oscillations.",
+            "doc": "4 magnitude tiers (0.30/0.40/0.48/0.52, silent below 0.30) x 4 sign quadrants <=16v, zero spatial grid; max_dist 400 keeps cell share <40%. Prevents Go-Explore from overwriting high-tilt Pyramid 2 oscillations.",
             "params": {
-              "max_dist": 800.0,
+              "max_dist": 400.0,
               "slot": 84,
               "extreme_only": true
             },
@@ -632,7 +632,7 @@
                     },
                     {
                       "kind": "Inverse::EnemyLure",
-                      "weight": 4,
+                      "weight": 2,
                       "target": {
                         "kind": "EnemyPose",
                         "behavior": "bhvSmallBully",
@@ -648,7 +648,7 @@
                     },
                     {
                       "kind": "Inverse::PusherClip",
-                      "weight": 4,
+                      "weight": 1,
                       "target": {
                         "kind": "Slab",
                         "center": [
