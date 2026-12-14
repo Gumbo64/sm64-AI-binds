@@ -27,6 +27,241 @@ pub const OP_STATS: u32 = 6;
 pub const OP_GPU_RNG_SCREEN: u32 = 8;
 pub const OP_GPU_MARIO_SCATTERSHOT: u32 = 9;
 pub const OP_GPU_THOMPSON_BATCH: u32 = 10;
+pub const OP_GPU_QSTEP_GEO_SCREEN: u32 = 11;
+
+pub const OP11_HDR_BYTES: usize = 88;
+
+/// Bitflags for Op 11 (`qstep_geo_screen`) matching `tools/gpu_matrix/gpu_kernels.py`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct QStepScreenFlags(pub u32);
+
+impl QStepScreenFlags {
+    pub const PU_CELLS: Self = Self(1 << 0);
+    pub const SNAP_78U: Self = Self(1 << 1);
+    pub const POCKET_207: Self = Self(1 << 2);
+    pub const STEEP_GAP: Self = Self(1 << 3);
+    pub const SEAM_200U: Self = Self(1 << 4);
+    pub const CLIFF_CROSS: Self = Self(1 << 5);
+    pub const FLAG_VEL_FROM_YAW: Self = Self(1 << 6);
+
+    #[inline]
+    pub const fn empty() -> Self {
+        Self(0)
+    }
+
+    #[inline]
+    pub const fn bits(self) -> u32 {
+        self.0
+    }
+
+    #[inline]
+    pub const fn from_bits_truncate(bits: u32) -> Self {
+        Self(bits & 0x7F)
+    }
+
+    #[inline]
+    pub const fn contains(self, other: Self) -> bool {
+        (self.0 & other.0) == other.0
+    }
+}
+
+impl std::ops::BitOr for QStepScreenFlags {
+    type Output = Self;
+    #[inline]
+    fn bitor(self, rhs: Self) -> Self {
+        Self(self.0 | rhs.0)
+    }
+}
+
+impl std::ops::BitOrAssign for QStepScreenFlags {
+    #[inline]
+    fn bitor_assign(&mut self, rhs: Self) {
+        self.0 |= rhs.0;
+    }
+}
+
+impl std::ops::BitAnd for QStepScreenFlags {
+    type Output = Self;
+    #[inline]
+    fn bitand(self, rhs: Self) -> Self {
+        Self(self.0 & rhs.0)
+    }
+}
+
+impl std::ops::BitAndAssign for QStepScreenFlags {
+    #[inline]
+    fn bitand_assign(&mut self, rhs: Self) {
+        self.0 &= rhs.0;
+    }
+}
+
+/// Geometry screening parameters packed into Op 11's `<2I20f` (88 B) header.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct QStepScreenSpec {
+    pub check_mask: QStepScreenFlags,
+    pub pu_ix_bounds: [f32; 2],
+    pub pu_iz_bounds: [f32; 2],
+    pub floor_y: f32,
+    /// `[px_min, px_max, pz_min, pz_max]`
+    pub pocket_bounds: [f32; 4],
+    /// `[gap_x, gap_y, gap_z, gap_hw]`
+    pub gap_target: [f32; 4],
+    /// `[seam_x, seam_z, seam_r, seam_top_y]`
+    pub seam_target: [f32; 4],
+    /// `[cliff_nx, cliff_nz, cliff_d]`
+    pub cliff_plane: [f32; 3],
+}
+
+impl Default for QStepScreenSpec {
+    fn default() -> Self {
+        Self {
+            check_mask: QStepScreenFlags::PU_CELLS
+                | QStepScreenFlags::SNAP_78U
+                | QStepScreenFlags::POCKET_207,
+            pu_ix_bounds: [-8191.0, 8191.0],
+            pu_iz_bounds: [-8191.0, 8191.0],
+            floor_y: 0.0,
+            pocket_bounds: [-1.0, 1.0, -1.0, 1.0],
+            gap_target: [0.0, 0.0, 0.0, 0.5],
+            seam_target: [0.0, 0.0, 8.0, 100.0],
+            cliff_plane: [0.0, 1.0, 0.0],
+        }
+    }
+}
+
+/// Result returned by [`GpuSidecarClient::qstep_geo_screen`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QStepScreenResult {
+    pub gpu_us: u32,
+    pub n_hits: u32,
+    pub hit_mask: Vec<u32>,
+    pub hit_q: Vec<i32>,
+}
+
+/// Pack Op 11 header (`<2I20f`, 88 bytes) into `dst[..88]`.
+#[inline]
+pub fn pack_op11_header(n_candidates: u32, spec: &QStepScreenSpec, dst: &mut [u8; OP11_HDR_BYTES]) {
+    dst[0..4].copy_from_slice(&n_candidates.to_le_bytes());
+    dst[4..8].copy_from_slice(&spec.check_mask.bits().to_le_bytes());
+    let floats = [
+        spec.pu_ix_bounds[0],
+        spec.pu_ix_bounds[1],
+        spec.pu_iz_bounds[0],
+        spec.pu_iz_bounds[1],
+        spec.floor_y,
+        spec.pocket_bounds[0],
+        spec.pocket_bounds[1],
+        spec.pocket_bounds[2],
+        spec.pocket_bounds[3],
+        spec.gap_target[0],
+        spec.gap_target[1],
+        spec.gap_target[2],
+        spec.gap_target[3],
+        spec.seam_target[0],
+        spec.seam_target[1],
+        spec.seam_target[2],
+        spec.seam_target[3],
+        spec.cliff_plane[0],
+        spec.cliff_plane[1],
+        spec.cliff_plane[2],
+    ];
+    for (i, f) in floats.iter().enumerate() {
+        let o = 8 + i * 4;
+        dst[o..o + 4].copy_from_slice(&f.to_le_bytes());
+    }
+}
+
+/// Exact CPU reference matching `gpu_kernels.py::cpu_qstep_geo_screen` and Triton Op 11.
+pub fn cpu_qstep_geo_screen(
+    spec: &QStepScreenSpec,
+    px: &[f32],
+    py: &[f32],
+    pz: &[f32],
+    vx: &[f32],
+    vy: &[f32],
+    vz: &[f32],
+    yaw: &[i32],
+) -> Result<(Vec<u32>, Vec<i32>)> {
+    let n = px.len();
+    if py.len() != n || pz.len() != n || vx.len() != n || vy.len() != n || vz.len() != n || yaw.len() != n {
+        bail!("cpu_qstep_geo_screen: mismatched SoA slice lengths");
+    }
+    let mut hit_mask = Vec::with_capacity(n);
+    let mut hit_q = Vec::with_capacity(n);
+    let req = spec.check_mask.bits() & 0x3F;
+    let vel_from_yaw = spec.check_mask.contains(QStepScreenFlags::FLAG_VEL_FROM_YAW);
+    let [pu_ix_min, pu_ix_max] = spec.pu_ix_bounds;
+    let [pu_iz_min, pu_iz_max] = spec.pu_iz_bounds;
+    let fy = spec.floor_y;
+    let [px_min, px_max, pz_min, pz_max] = spec.pocket_bounds;
+    let [gx, gy, gz, ghw] = spec.gap_target;
+    let [sx, sz, sr, stop_y] = spec.seam_target;
+    let [cnx, cnz, cd] = spec.cliff_plane;
+
+    for i in 0..n {
+        let (vx_i, vz_i) = if vel_from_yaw {
+            let idx = ((yaw[i] & 0xFFFF) >> 4) as f32;
+            let ang = idx * (2.0f32 * std::f32::consts::PI / 4096.0f32);
+            let fv = vx[i];
+            (fv * ang.sin(), fv * ang.cos())
+        } else {
+            (vx[i], vz[i])
+        };
+        let dx = vx_i * 0.25f32;
+        let dy = vy[i] * 0.25f32;
+        let dz = vz_i * 0.25f32;
+
+        let mut cells_ok_all = true;
+        let mut out_m = 0u32;
+        let mut out_q = -1i32;
+
+        for q in 0..4i32 {
+            let sk = (q + 1) as f32;
+            let pk = q as f32;
+            let qx = px[i] + dx * sk;
+            let qy = py[i] + dy * sk;
+            let qz = pz[i] + dz * sk;
+            let prev_x = px[i] + dx * pk;
+            let prev_z = pz[i] + dz * pk;
+
+            let ix = ((qx as i32) as i16) as i32;
+            let iz = ((qz as i32) as i16) as i32;
+            let in_sm64 = ix > -8192 && ix < 8192 && iz > -8192 && iz < 8192;
+            let in_pu_box = (ix as f32) >= pu_ix_min
+                && (ix as f32) <= pu_ix_max
+                && (iz as f32) >= pu_iz_min
+                && (iz as f32) <= pu_iz_max;
+            cells_ok_all &= in_sm64;
+            let b_pu = cells_ok_all && in_pu_box;
+
+            let b_snap = qy >= (fy - 78.0f32) && qy <= fy;
+            let b_pocket = qx >= px_min && qx <= px_max && qz >= pz_min && qz <= pz_max;
+            let b_gap = (qx - gx).abs() <= ghw && (qz - gz).abs() <= ghw && (qy - gy).abs() <= 40.0f32;
+            let b_seam = (qx - sx).abs() <= sr
+                && (qz - sz).abs() <= sr
+                && (qy + 30.0f32) <= stop_y
+                && (qy + 150.0f32) > stop_y;
+            let prev_proj = prev_x * cnx + prev_z * cnz;
+            let curr_proj = qx * cnx + qz * cnz;
+            let b_cliff = prev_proj <= cd && curr_proj > cd;
+
+            let q_bits = u32::from(b_pu)
+                | (u32::from(b_snap) << 1)
+                | (u32::from(b_pocket) << 2)
+                | (u32::from(b_gap) << 3)
+                | (u32::from(b_seam) << 4)
+                | (u32::from(b_cliff) << 5);
+            let is_hit = if req != 0 { (q_bits & req) == req } else { q_bits != 0 };
+            if is_hit && out_q < 0 {
+                out_q = q;
+                out_m = q_bits;
+            }
+        }
+        hit_mask.push(out_m);
+        hit_q.push(out_q);
+    }
+    Ok((hit_mask, hit_q))
+}
 
 /// Incremental cell state delta sent to Op 10 (`GPU_THOMPSON_BATCH`, 32 B packed).
 #[derive(Clone, Copy, Debug)]
@@ -73,6 +308,8 @@ pub struct GpuSidecarStats {
     pub op8_calls: AtomicU64,
     pub op9_calls: AtomicU64,
     pub op9_seeds: AtomicU64,
+    pub op11_calls: AtomicU64,
+    pub op11_candidates: AtomicU64,
     pub gpu_us: AtomicU64,
     pub errors: AtomicU64,
 }
@@ -109,7 +346,14 @@ impl GpuSidecarClient {
     }
 
     pub fn call(&self, op: u32, payload: &[u8]) -> Result<Vec<u8>> {
-        TL_STREAM.with(|cell| -> Result<Vec<u8>> {
+        let mut out = Vec::new();
+        self.call_into(op, payload, &mut out)?;
+        Ok(out)
+    }
+
+    /// Zero-allocation-friendly TCP RPC writing the reply bytes into `out_rep`.
+    pub fn call_into(&self, op: u32, payload: &[u8], out_rep: &mut Vec<u8>) -> Result<()> {
+        TL_STREAM.with(|cell| -> Result<()> {
             let mut slot = cell.borrow_mut();
             let need_connect = match slot.as_ref() {
                 Some((a, _)) if a == &self.addr => false,
@@ -126,7 +370,7 @@ impl GpuSidecarClient {
                 let _ = s.set_write_timeout(Some(Duration::from_secs(5)));
                 *slot = Some((self.addr.clone(), s));
             }
-            let res = (|| -> Result<Vec<u8>> {
+            let res = (|| -> Result<()> {
                 let stream = &mut slot.as_mut().unwrap().1;
                 let mut hdr = [0u8; 8];
                 hdr[0..4].copy_from_slice(&op.to_le_bytes());
@@ -138,11 +382,11 @@ impl GpuSidecarClient {
                 let mut len_b = [0u8; 4];
                 stream.read_exact(&mut len_b)?;
                 let rlen = u32::from_le_bytes(len_b) as usize;
-                let mut out = vec![0u8; rlen];
+                out_rep.resize(rlen, 0);
                 if rlen > 0 {
-                    stream.read_exact(&mut out)?;
+                    stream.read_exact(out_rep)?;
                 }
-                Ok(out)
+                Ok(())
             })();
             if res.is_err() {
                 *slot = None;
@@ -410,6 +654,131 @@ impl GpuSidecarClient {
         }
         Ok((gpu_us, n_elig, ids))
     }
+
+    /// **Op 11 (`GPU_QSTEP_GEO_SCREEN`)**: zero-allocation-friendly unrolled 4-quarter-step
+    /// geometry screen (`q = 0..=3`) using caller-owned scratch and output buffers.
+    ///
+    /// Wire format (`OP11_HDR_FMT = "<2I20f"`, 88 B header + 28 B/candidate SoA body):
+    /// - Req: `(n_cand, check_mask, pu_ix[2], pu_iz[2], floor_y, pocket[4], gap[4], seam[4], cliff[3])`
+    ///        `+ px[N] + py[N] + pz[N] + vx[N] + vy[N] + vz[N] + yaw[N]`
+    /// - Rep: `<III (gpu_us, n_out, n_hits)` `+ hit_mask: u32[n_out]` `+ hit_q: i32[n_out]`
+    /// Returns `(gpu_us, n_hits)`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn qstep_geo_screen_into(
+        &self,
+        spec: &QStepScreenSpec,
+        px: &[f32],
+        py: &[f32],
+        pz: &[f32],
+        vx: &[f32],
+        vy: &[f32],
+        vz: &[f32],
+        yaw: &[i32],
+        scratch_req: &mut Vec<u8>,
+        scratch_rep: &mut Vec<u8>,
+        out_mask: &mut Vec<u32>,
+        out_q: &mut Vec<i32>,
+    ) -> Result<(u32, u32)> {
+        let n = px.len();
+        if py.len() != n || pz.len() != n || vx.len() != n || vy.len() != n || vz.len() != n || yaw.len() != n {
+            bail!(
+                "Op 11 SoA length mismatch: px={n} py={} pz={} vx={} vy={} vz={} yaw={}",
+                py.len(),
+                pz.len(),
+                vx.len(),
+                vy.len(),
+                vz.len(),
+                yaw.len()
+            );
+        }
+        let n_u32 = u32::try_from(n).context("Op 11 candidate count exceeds u32")?;
+        let need_req = OP11_HDR_BYTES + n * 28;
+        scratch_req.clear();
+        if scratch_req.capacity() < need_req {
+            scratch_req.reserve(need_req - scratch_req.capacity());
+        }
+        let mut hdr = [0u8; OP11_HDR_BYTES];
+        pack_op11_header(n_u32, spec, &mut hdr);
+        scratch_req.extend_from_slice(&hdr);
+        for arr in [px, py, pz, vx, vy, vz] {
+            for &v in arr {
+                scratch_req.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        for &y in yaw {
+            scratch_req.extend_from_slice(&y.to_le_bytes());
+        }
+
+        self.call_into(OP_GPU_QSTEP_GEO_SCREEN, scratch_req, scratch_rep)?;
+        if scratch_rep.len() < 12 {
+            bail!("Op 11 reply too short ({} B)", scratch_rep.len());
+        }
+        let gpu_us = u32::from_le_bytes(scratch_rep[0..4].try_into().unwrap());
+        let n_out = u32::from_le_bytes(scratch_rep[4..8].try_into().unwrap()) as usize;
+        let n_hits = u32::from_le_bytes(scratch_rep[8..12].try_into().unwrap());
+        if n_out != n {
+            bail!("Op 11 reply count mismatch: got {n_out}, expected {n}");
+        }
+        let expect_rep = 12 + n_out * 8;
+        if scratch_rep.len() < expect_rep {
+            bail!("Op 11 truncated reply: {} < {expect_rep}", scratch_rep.len());
+        }
+        out_mask.clear();
+        out_q.clear();
+        if out_mask.capacity() < n_out {
+            out_mask.reserve(n_out - out_mask.capacity());
+        }
+        if out_q.capacity() < n_out {
+            out_q.reserve(n_out - out_q.capacity());
+        }
+        let mask_off = 12;
+        let q_off = 12 + n_out * 4;
+        for i in 0..n_out {
+            let mo = mask_off + i * 4;
+            let qo = q_off + i * 4;
+            out_mask.push(u32::from_le_bytes(scratch_rep[mo..mo + 4].try_into().unwrap()));
+            out_q.push(i32::from_le_bytes(scratch_rep[qo..qo + 4].try_into().unwrap()));
+        }
+        self.stats.op11_calls.fetch_add(1, Ordering::Relaxed);
+        self.stats.op11_candidates.fetch_add(n as u64, Ordering::Relaxed);
+        self.stats.gpu_us.fetch_add(gpu_us as u64, Ordering::Relaxed);
+        Ok((gpu_us, n_hits))
+    }
+
+    /// **Op 11 (`GPU_QSTEP_GEO_SCREEN`)**: screens `N` SoA trajectories across all 4
+    /// SM64 quarter-steps on RTX GPU sidecar.
+    #[allow(clippy::too_many_arguments)]
+    pub fn qstep_geo_screen(
+        &self,
+        spec: &QStepScreenSpec,
+        px: &[f32],
+        py: &[f32],
+        pz: &[f32],
+        vx: &[f32],
+        vy: &[f32],
+        vz: &[f32],
+        yaw: &[i32],
+    ) -> Result<QStepScreenResult> {
+        let mut req = Vec::new();
+        let mut rep = Vec::new();
+        let mut hit_mask = Vec::new();
+        let mut hit_q = Vec::new();
+        let (gpu_us, n_hits) = self.qstep_geo_screen_into(
+            spec,
+            px,
+            py,
+            pz,
+            vx,
+            vy,
+            vz,
+            yaw,
+            &mut req,
+            &mut rep,
+            &mut hit_mask,
+            &mut hit_q,
+        )?;
+        Ok(QStepScreenResult { gpu_us, n_hits, hit_mask, hit_q })
+    }
 }
 
 /// Checks `OSS_GPU_SIDECAR=<host:port>` and installs [`GpuScattershotSeedSource`]
@@ -507,5 +876,169 @@ mod tests {
         let w: u32 = (0x8000u32 << 16) | (0xC0u32 << 8) | 0x7Fu32;
         let p = unpack_pad(w);
         assert_eq!((p.button, p.stick_x, p.stick_y), (0x8000, -64, 127));
+    }
+
+    #[test]
+    fn op11_wire_pack_unpack_and_zero_alloc_roundtrip() {
+        assert_eq!(OP11_HDR_BYTES, 88);
+        let flags = QStepScreenFlags::PU_CELLS
+            | QStepScreenFlags::SNAP_78U
+            | QStepScreenFlags::CLIFF_CROSS
+            | QStepScreenFlags::FLAG_VEL_FROM_YAW;
+        assert_eq!(flags.bits(), (1 << 0) | (1 << 1) | (1 << 5) | (1 << 6));
+
+        let spec = QStepScreenSpec {
+            check_mask: flags,
+            pu_ix_bounds: [-100.0, 200.0],
+            pu_iz_bounds: [-300.0, 400.0],
+            floor_y: 150.0,
+            pocket_bounds: [10.0, 11.0, 20.0, 21.0],
+            gap_target: [1.0, 2.0, 3.0, 0.5],
+            seam_target: [4.0, 5.0, 8.0, 100.0],
+            cliff_plane: [0.0, 1.0, 5.0],
+        };
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = GpuSidecarClient::new(listener.local_addr().unwrap().to_string());
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            for expected_n in [3usize, 0usize, 3usize] {
+                let mut hdr = [0u8; 8];
+                socket.read_exact(&mut hdr).unwrap();
+                let op = u32::from_le_bytes(hdr[0..4].try_into().unwrap());
+                let plen = u32::from_le_bytes(hdr[4..8].try_into().unwrap()) as usize;
+                assert_eq!(op, OP_GPU_QSTEP_GEO_SCREEN);
+                assert_eq!(plen, OP11_HDR_BYTES + expected_n * 28);
+                let mut payload = vec![0u8; plen];
+                socket.read_exact(&mut payload).unwrap();
+
+                let n_cand = u32::from_le_bytes(payload[0..4].try_into().unwrap()) as usize;
+                let mask = u32::from_le_bytes(payload[4..8].try_into().unwrap());
+                assert_eq!(n_cand, expected_n);
+                assert_eq!(mask, flags.bits());
+                let f = |idx: usize| f32::from_le_bytes(payload[8 + idx * 4..12 + idx * 4].try_into().unwrap());
+                assert_eq!((f(0), f(1), f(2), f(3), f(4)), (-100.0, 200.0, -300.0, 400.0, 150.0));
+                assert_eq!((f(5), f(6), f(7), f(8)), (10.0, 11.0, 20.0, 21.0));
+                assert_eq!((f(9), f(10), f(11), f(12)), (1.0, 2.0, 3.0, 0.5));
+                assert_eq!((f(13), f(14), f(15), f(16)), (4.0, 5.0, 8.0, 100.0));
+                assert_eq!((f(17), f(18), f(19)), (0.0, 1.0, 5.0));
+
+                if expected_n == 3 {
+                    // Verify SoA layout: px[0..3], ..., yaw[0..3]
+                    let px0 = f32::from_le_bytes(payload[88..92].try_into().unwrap());
+                    let yaw2 = i32::from_le_bytes(payload[88 + 6 * 12 + 8..88 + 6 * 12 + 12].try_into().unwrap());
+                    assert_eq!(px0, 1.5);
+                    assert_eq!(yaw2, -16384);
+                }
+
+                let n_hits = if expected_n == 3 { 2u32 } else { 0u32 };
+                let mut rep = Vec::with_capacity(12 + expected_n * 8);
+                rep.extend_from_slice(&42u32.to_le_bytes());
+                rep.extend_from_slice(&(expected_n as u32).to_le_bytes());
+                rep.extend_from_slice(&n_hits.to_le_bytes());
+                if expected_n == 3 {
+                    for m in [0b100011u32, 0u32, 0b100011u32] {
+                        rep.extend_from_slice(&m.to_le_bytes());
+                    }
+                    for q in [0i32, -1i32, 3i32] {
+                        rep.extend_from_slice(&q.to_le_bytes());
+                    }
+                }
+                socket.write_all(&(rep.len() as u32).to_le_bytes()).unwrap();
+                socket.write_all(&rep).unwrap();
+            }
+        });
+
+        let px = [1.5f32, 2.5, 3.5];
+        let py = [80.0f32, 80.0, 80.0];
+        let pz = [0.0f32, 0.0, 0.0];
+        let vx = [40.0f32, 0.0, 80.0];
+        let vy = [0.0f32, 0.0, 0.0];
+        let vz = [0.0f32, 0.0, 0.0];
+        let yaw = [0i32, 8192, -16384];
+
+        let r1 = client.qstep_geo_screen(&spec, &px, &py, &pz, &vx, &vy, &vz, &yaw).unwrap();
+        assert_eq!(r1.gpu_us, 42);
+        assert_eq!(r1.n_hits, 2);
+        assert_eq!(r1.hit_mask, vec![0b100011, 0, 0b100011]);
+        assert_eq!(r1.hit_q, vec![0, -1, 3]);
+
+        // Empty batch check
+        let r0 = client.qstep_geo_screen(&spec, &[], &[], &[], &[], &[], &[], &[]).unwrap();
+        assert_eq!((r0.n_hits, r0.hit_mask.len(), r0.hit_q.len()), (0, 0, 0));
+
+        // Zero-allocation reuse check on `qstep_geo_screen_into`
+        let mut s_req = Vec::with_capacity(OP11_HDR_BYTES + 3 * 28);
+        let mut s_rep = Vec::with_capacity(12 + 3 * 8);
+        let mut out_m = Vec::with_capacity(3);
+        let mut out_q = Vec::with_capacity(3);
+        let caps0 = (s_req.capacity(), s_rep.capacity(), out_m.capacity(), out_q.capacity());
+        let (_, nh) = client
+            .qstep_geo_screen_into(&spec, &px, &py, &pz, &vx, &vy, &vz, &yaw, &mut s_req, &mut s_rep, &mut out_m, &mut out_q)
+            .unwrap();
+        assert_eq!(nh, 2);
+        assert_eq!((s_req.capacity(), s_rep.capacity(), out_m.capacity(), out_q.capacity()), caps0);
+
+        // Mismatched SoA lengths must error cleanly
+        assert!(client.qstep_geo_screen(&spec, &px[..2], &py, &pz, &vx, &vy, &vz, &yaw).is_err());
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn op11_live_18099_triton_roundtrip_parity() {
+        let client = GpuSidecarClient::new("127.0.0.1:18099");
+        let Ok(info_bytes) = client.call(OP_INFO, &[]) else {
+            eprintln!("SKIP op11_live_18099_triton_roundtrip_parity: 127.0.0.1:18099 unreachable");
+            return;
+        };
+        let info: serde_json::Value = serde_json::from_slice(&info_bytes).unwrap();
+        assert!(
+            info["ops"].as_array().is_some_and(|ops| ops.iter().any(|op| op == OP_GPU_QSTEP_GEO_SCREEN)),
+            "live :18099 missing Op 11 in {info}"
+        );
+
+        let px = [100.5f32, 0.0, 0.0, -100.5, -100.5, 0.0, 65536.0 + 100.5, 8190.0, 0.0, 0.0, 0.0, 0.0];
+        let py = [80.0f32, 50.0, 0.0, 80.0, 80.0, 0.0, 80.0, 80.0, 50.0, 0.0, 0.0, 0.0];
+        let pz = [120.5f32, 4.0, -30.0, -200.5, -200.5, -10.0, 120.5, 120.5, 4.0, -30.0, -10.0, 0.0];
+        let vx = [0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 40.0, 0.0, 0.0, 0.0, 0.0];
+        let vy = [0.0f32; 12];
+        let vz = [100.0f32, 32.0, 80.0, 100.0, -100.0, 40.0, 100.0, 0.0, 32.0, 80.0, 40.0, 0.0];
+        let yaw = [0i32, 4096, 8192, 16384, -16384, -8192, 32767, -32768, 1234, -5678, 0, 2048];
+
+        let specs = [
+            QStepScreenSpec {
+                check_mask: QStepScreenFlags::PU_CELLS | QStepScreenFlags::SNAP_78U | QStepScreenFlags::POCKET_207,
+                floor_y: 150.0,
+                pocket_bounds: [100.0, 101.0, 195.0, 201.0],
+                ..Default::default()
+            },
+            QStepScreenSpec {
+                check_mask: QStepScreenFlags::PU_CELLS | QStepScreenFlags::STEEP_GAP,
+                floor_y: 150.0,
+                gap_target: [0.0, 50.0, 20.0, 0.5],
+                ..Default::default()
+            },
+            QStepScreenSpec {
+                check_mask: QStepScreenFlags::PU_CELLS | QStepScreenFlags::SEAM_200U,
+                floor_y: 150.0,
+                seam_target: [0.0, 30.0, 8.0, 100.0],
+                ..Default::default()
+            },
+            QStepScreenSpec {
+                check_mask: QStepScreenFlags::PU_CELLS | QStepScreenFlags::CLIFF_CROSS | QStepScreenFlags::FLAG_VEL_FROM_YAW,
+                floor_y: 150.0,
+                cliff_plane: [0.0, 1.0, 5.0],
+                ..Default::default()
+            },
+        ];
+
+        for spec in specs {
+            let gpu = client.qstep_geo_screen(&spec, &px, &py, &pz, &vx, &vy, &vz, &yaw).unwrap();
+            let (cpu_mask, cpu_q) = cpu_qstep_geo_screen(&spec, &px, &py, &pz, &vx, &vy, &vz, &yaw).unwrap();
+            assert_eq!(gpu.hit_mask, cpu_mask, "hit_mask parity mismatch for {:?}", spec.check_mask);
+            assert_eq!(gpu.hit_q, cpu_q, "hit_q parity mismatch for {:?}", spec.check_mask);
+            let cpu_hits = cpu_q.iter().filter(|&&q| q >= 0).count() as u32;
+            assert_eq!(gpu.n_hits, cpu_hits);
+        }
     }
 }
