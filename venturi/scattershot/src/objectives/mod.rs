@@ -1,5 +1,6 @@
 //! The objective kinds a schema can use, by name.
 
+mod abc;
 pub mod gate;
 pub mod generic;
 pub mod stars;
@@ -40,6 +41,7 @@ fn build_kind(kind: &str, p: Value) -> Result<Box<dyn Objective>> {
     Ok(match kind {
         "Root" => Box::new(serde_json::from_value::<progress::Root>(p)?),
         "Stage" => Box::new(serde_json::from_value::<progress::Stage>(p)?),
+        "AscentLens" => Box::new(serde_json::from_value::<abc::AscentLens>(p)?),
         "Lens" => Box::new(serde_json::from_value::<lens::Lens>(p)?),
         "PauseGtLens" => Box::new(serde_json::from_value::<lens::PauseGtLens>(p)?),
         "HolpFreezeLens" => Box::new(serde_json::from_value::<lens::HolpFreezeLens>(p)?),
