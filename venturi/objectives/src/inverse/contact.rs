@@ -15,6 +15,19 @@ use obrrt_core::{
     },
 };
 
+/// Play a calibrated contact sequence, relative to a physical handoff.
+/// Each run is (duration, buttons, raw stick X, raw stick Y). The raw
+/// magnitudes matter for walking bumps and for the turn into the dive.
+pub(super) fn contact_pad(mut tick: usize, runs: &[(usize, u16, i8, i8)]) -> GamePad {
+    for &(duration, button, x, y) in runs {
+        if tick < duration {
+            return GamePad::new(button, x, y);
+        }
+        tick -= duration;
+    }
+    GamePad::default()
+}
+
 const OUTWARD_LIMIT: usize = 900;
 const RAD: f32 = std::f32::consts::TAU / 65536.;
 const HOLD_DECELERATING: u32 = 0x44b;
