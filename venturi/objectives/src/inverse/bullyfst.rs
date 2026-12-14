@@ -47,6 +47,41 @@ pub const FORWARD_AIR_KB: u32 = 0x0102_08b1;
 
 const RAD: f32 = std::f32::consts::TAU / 65536.;
 
+// --- OOB Bully Battery constants (v17 physics) ---
+
+/// `bully.inc.c:226-230`: `BULLY_ACT_LAVA_DEATH` action code.
+pub const BULLY_ACT_LAVA_DEATH: i32 = 100;
+
+/// `oPosY` threshold below which `find_floor` returns `NULL` on the BitFS
+/// lava sheet (`y = -3071`), activating zero-gravity/zero-friction OOB mode.
+/// Equals `LAVA_Y - 79` (the `78u + 1` snap cutoff from `find_floor`).
+pub const OOB_FLOOR_NULL_Y: f32 = -3150.0;
+
+/// BitFS lower lava sheet Y (`collision.inc.c` tris 0-1, spans all XZ).
+pub const BITFS_LAVA_Y: f32 = -3071.0;
+
+/// Maximum hitbox top of an OOB bully: `OOB_FLOOR_NULL_Y + sSmallBullyHitbox.height`.
+/// `sSmallBullyHitbox.height = 123.0` from `bully.inc.c`.
+pub const OOB_BULLY_HITBOX_TOP: f32 = -3150.0 + 123.0;
+
+/// Minimum Mario Y for `GROUND_STEP_LEFT_GROUND` over lava: `-3071 + 100 = -2971`.
+pub const SQUISH_LEFT_GROUND_MIN_Y: f32 = -3071.0 + 100.0;
+
+/// The 56u vertical extraction gap: `SQUISH_LEFT_GROUND_MIN_Y - OOB_BULLY_HITBOX_TOP`.
+pub const OOB_EXTRACTION_GAP: f32 = -2971.0 - (-3027.0);
+
+/// `transfer_bully_speed` preserves 100% of perpendicular velocity component.
+/// For non-attack walking bumps at speed `v_m`, the Mario-to-bully ratio is
+/// `53/73 = 0.7260...` for small bullies; Pythagorean addition gives
+/// `V_new = sqrt(V_old^2 + (0.726 * v_m)^2)`.
+pub const PERPENDICULAR_RATIO: f32 = 53.0 / 73.0;
+
+/// OOB punch activation speed: `3392/73 ≈ 46.466 u/f`.
+pub const OOB_ACTIVATE_FV: f32 = 3392.0 / 73.0;
+
+/// BitFS upper deck Y (static geometry).
+pub const UPPER_DECK_Y: f32 = -1279.0;
+
 /// `bullyToMarioRatio`.
 pub fn bully_to_mario(radius: f32) -> f32 {
     radius * 3. / 53.
@@ -230,6 +265,56 @@ pub const SQUISH_CANCEL_UNCLAMPED_FV: f32 = 75.20;
 /// (the clamp is bypassed when `ACT_SQUISHED` replaces the knockback).
 pub fn squish_preserves(hit: &Hit) -> bool {
     hit.raw_fv.abs() > KB_CLAMP
+}
+
+/// Whether a bully is in OOB zero-gravity/zero-friction state.
+/// True when `BULLY_ACT_LAVA_DEATH` or `BULLY_ACT_KNOCKBACK` with `oPosY <= OOB_FLOOR_NULL_Y`.
+pub fn is_oob_battery(o: &Obj) -> bool {
+    o.pos[1] <= OOB_FLOOR_NULL_Y
+        && matches!(o.action, BULLY_ACT_LAVA_DEATH | BULLY_ACT_KNOCKBACK)
+}
+
+/// Whether a bully is sinking toward OOB activation (`BULLY_ACT_LAVA_DEATH`
+/// with `oPosY` between lava and the floor-null threshold).
+pub fn is_sinking_to_oob(o: &Obj) -> bool {
+    o.action == BULLY_ACT_LAVA_DEATH && o.pos[1] > OOB_FLOOR_NULL_Y && o.pos[1] <= BITFS_LAVA_Y
+}
+
+/// Pythagorean speed after a perpendicular walking bump adds `v_mario` to an
+/// OOB bully's existing `fv`. `transfer_bully_speed` preserves 100% of the
+/// tangential (perpendicular) component, so:
+/// `V_new = sqrt(V_old^2 + (mario_to_bully_ratio * v_mario)^2)`
+pub fn oob_charge_speed(current_fv: f32, v_mario: f32) -> f32 {
+    let added = mario_to_bully(SMALL_BULLY_RADIUS) * v_mario;
+    (current_fv * current_fv + added * added).sqrt()
+}
+
+/// Number of perpendicular walking bumps at `v_mario` u/f needed to grow an
+/// OOB bully from `from_fv` to at least `target_fv`.
+pub fn oob_bumps_needed(from_fv: f32, target_fv: f32, v_mario: f32) -> u32 {
+    if from_fv >= target_fv || v_mario <= 0.0 {
+        return 0;
+    }
+    let ratio = mario_to_bully(SMALL_BULLY_RADIUS) * v_mario;
+    let mut fv = from_fv;
+    let mut bumps = 0u32;
+    while fv < target_fv && bumps < 10000 {
+        fv = (fv * fv + ratio * ratio).sqrt();
+        bumps += 1;
+    }
+    bumps
+}
+
+/// Logarithmic speed tier for OOB bully battery telemetry (0..=5, <= 6v).
+/// Tiers: 0 (<20), 1 (20..50), 2 (50..200), 3 (200..2000), 4 (2000..20000), 5 (>=20000).
+pub fn oob_speed_tier(fv: f32) -> u8 {
+    let abs_fv = fv.abs();
+    if abs_fv < 20.0 { 0 }
+    else if abs_fv < 50.0 { 1 }
+    else if abs_fv < 200.0 { 2 }
+    else if abs_fv < 2000.0 { 3 }
+    else if abs_fv < 20000.0 { 4 }
+    else { 5 }
 }
 
 /// Hitbox radius of a live bully (`sSmallBullyHitbox` / `sBigBullyHitbox`).
@@ -939,5 +1024,56 @@ mod tests {
         assert!(hit.raw_fv.abs() < 1e-3 && (hit.bully_fv - 30. * mario_to_bully(SMALL_BULLY_RADIUS)).abs() < 1e-3);
         let side = knock_back([0., 0.], 30., 0, [115., 0.], 0., 0, SMALL_BULLY_RADIUS);
         assert!((side.raw_fv - 30.).abs() < 1e-3 && side.bully_fv.abs() < 1e-3 && !side.backward);
+    }
+
+    #[test]
+    fn oob_battery_constants_consistent() {
+        assert!((OOB_FLOOR_NULL_Y - (-3150.0)).abs() < 1e-3);
+        assert!((BITFS_LAVA_Y - (-3071.0)).abs() < 1e-3);
+        assert!((OOB_BULLY_HITBOX_TOP - (-3027.0)).abs() < 1e-3);
+        assert!((SQUISH_LEFT_GROUND_MIN_Y - (-2971.0)).abs() < 1e-3);
+        assert!((OOB_EXTRACTION_GAP - 56.0).abs() < 1e-3);
+        assert!((OOB_ACTIVATE_FV - 46.466).abs() < 0.001);
+        assert!((PERPENDICULAR_RATIO - mario_to_bully(SMALL_BULLY_RADIUS)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn oob_pythagorean_charging_matches_v17_live_data() {
+        let expected = [30.653, 38.463, 44.935, 50.586, 55.666, 60.320];
+        let mut fv = 20.0f32;
+        for &exp in &expected {
+            fv = oob_charge_speed(fv, 32.0);
+            assert!((fv - exp).abs() < 0.01, "expected {exp}, got {fv}");
+        }
+    }
+
+    #[test]
+    fn oob_activation_speed_matches_v17() {
+        assert!((OOB_ACTIVATE_FV - 3392.0 / SMALL_BULLY_RADIUS).abs() < 0.01);
+    }
+
+    #[test]
+    fn oob_bumps_needed_sanity() {
+        let bumps = oob_bumps_needed(OOB_ACTIVATE_FV, 50.0, 32.0);
+        assert_eq!(bumps, 1);
+        let bumps = oob_bumps_needed(20.0, 60.0, 32.0);
+        assert_eq!(bumps, 6);
+        assert_eq!(oob_bumps_needed(100.0, 50.0, 32.0), 0);
+    }
+
+    #[test]
+    fn oob_speed_tiers_cover_full_range() {
+        assert_eq!(oob_speed_tier(0.0), 0);
+        assert_eq!(oob_speed_tier(19.9), 0);
+        assert_eq!(oob_speed_tier(20.0), 1);
+        assert_eq!(oob_speed_tier(49.9), 1);
+        assert_eq!(oob_speed_tier(50.0), 2);
+        assert_eq!(oob_speed_tier(199.9), 2);
+        assert_eq!(oob_speed_tier(200.0), 3);
+        assert_eq!(oob_speed_tier(1999.9), 3);
+        assert_eq!(oob_speed_tier(2000.0), 4);
+        assert_eq!(oob_speed_tier(19999.9), 4);
+        assert_eq!(oob_speed_tier(20000.0), 5);
+        assert_eq!(oob_speed_tier(100000.0), 5);
     }
 }

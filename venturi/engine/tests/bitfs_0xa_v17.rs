@@ -76,7 +76,7 @@ fn pyramid2_tilt_lens_max_dist_under_bloat_threshold() {
 }
 
 #[test]
-fn pusherclip_bound_weight_nerfed() {
+fn pusherclip_fully_pruned() {
     let atlas = atlas_json();
     let children = atlas["atlas"]["children"].as_array().unwrap();
     let bitfs = children.iter().find(|c| c["name"] == "Course_BitFS").unwrap();
@@ -91,29 +91,22 @@ fn pusherclip_bound_weight_nerfed() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|d| d["kind"] == "Inverse::PusherClip")
-        .expect("PusherClip directive");
-    let w = pusher["weight"].as_f64().unwrap();
-    assert!(w <= 2.0, "PusherClip bound weight {w} still too high");
+        .find(|d| d["kind"] == "Inverse::PusherClip");
+    // v18: PusherClip fully pruned (was 0/0/0, 9055 NoSolution rejects).
+    assert!(pusher.is_none(), "PusherClip should be fully pruned in v18");
 }
 
 #[test]
-fn distant_goto_targets_have_reduced_weights() {
+fn global_bound_directives_cleared_in_v18() {
     let atlas = atlas_json();
     let children = atlas["atlas"]["children"].as_array().unwrap();
     let bitfs = children.iter().find(|c| c["name"] == "Course_BitFS").unwrap();
-    let directives = bitfs["params"]["bound_directives"].as_array().unwrap();
-    for d in directives {
-        if d["kind"] != "Inverse::GoTo" {
-            continue;
-        }
-        let min_y = d["target"]["min"][1].as_f64().unwrap_or(-10000.0);
-        let w = d["weight"].as_f64().unwrap();
-        // Upper-level and distant GoTo targets (y > -2000) should have weight <= 2.
-        if min_y > -2000.0 {
-            assert!(w <= 2.0, "distant GoTo (min_y={min_y}) weight {w} too high");
-        }
-    }
+    let directives = bitfs["params"]["bound_directives"]
+        .as_array()
+        .map(|a| a.len())
+        .unwrap_or(0);
+    // v18: all global bound_directives moved to scoped child lenses.
+    assert_eq!(directives, 0, "Course_BitFS should have 0 global bound_directives");
 }
 
 // ---------------------------------------------------------------------------
