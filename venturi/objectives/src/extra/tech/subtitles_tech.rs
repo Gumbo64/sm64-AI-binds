@@ -14,10 +14,23 @@ use std::f32::consts::TAU;
 use std::sync::Arc;
 
 use obrrt_core::buttons::{A_BUTTON, B_BUTTON};
+use obrrt_core::layout::{
+    ACT_FLAG_IDLE, ACT_FLAG_INVULNERABLE, ACT_FLAG_RIDING_SHELL, ACT_GROUP_MASK,
+    ACT_IDLE, ACT_READING_AUTOMATIC_DIALOG, ACT_READING_NPC_DIALOG, ACT_WAITING_FOR_DIALOG,
+};
 use obrrt_core::rng::random_u16;
 use obrrt_core::target::Point;
 use obrrt_core::{DenseKeep, Eta, GaBudget, GamePad, Mem, Obj, Objective, PadOverlay, Precision, St};
 
+const ACT_GROUP_STATIONARY: u32 = 0x0000_0000;
+const ACT_GROUP_MOVING: u32 = 0x0000_0040;
+const ACT_FIRST_PERSON: u32 = 0x0C00_020C;
+const ACT_HOLD_IDLE: u32 = 0x0800_0207;
+const ACT_HOLD_WALKING: u32 = 0x0000_0442;
+const ACT_BRAKING: u32 = 0x0400_0445;
+const ACT_DECELERATING: u32 = 0x0400_044A;
+const ACT_CROUCHING: u32 = 0x0C00_8220;
+const ACT_START_CROUCHING: u32 = 0x0C00_8221;
 const ACT_WALKING: u32 = 0x0400_0440;
 const ACT_TURNING_AROUND: u32 = 0x0000_0443;
 const ACT_FINISH_TURNING_AROUND: u32 = 0x0000_0444;
@@ -889,6 +902,415 @@ pub fn predict_spiny_goomba_adoption(
     }
 }
 
+// ---------------------------------------------------------------------------
+// Wave-4 Claims (1.13 Textbox Speed-Redirect, 1.15 Hands-Free Drop,
+//                2.14 JRB Ship Wall-as-Floor + Heave-Ho Fling,
+//                3.12 Overextended Seesaw 260-deg Snap / 270-deg Cap)
+// ---------------------------------------------------------------------------
+
+/// Claim 1.13 (`mario_actions_cutscene.c:407,487`, `mario_actions_stationary.c:46-49`,
+/// `mario_actions_moving.c:437-468`): post-dialog instant yaw redirect & speed outcome.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextboxRedirectPlan {
+    pub exit_action: u32,
+    pub redirected_yaw: i16,
+    pub frame1_fv: f32,
+    pub frame1_vel_xz: [f32; 2],
+    pub clamped_to_48: bool,
+}
+
+/// Claim 1.13 (`mario_actions_cutscene.c:407`, `mario_actions_stationary.c:46-49`):
+/// `act_reading_npc_dialog` never zeroes `m->forwardVel`; on exit (`actionState == 23`)
+/// it enters `ACT_IDLE` (or `ACT_HOLD_IDLE`), where `INPUT_NONZERO_ANALOG` immediately
+/// assigns `m->faceAngle[1] = m->intendedYaw` and enters `ACT_WALKING` (`ACT_HOLD_WALKING`)
+/// with zero turnaround delay, preserving `entry_fv` (clamped at `48.0` / `16.0` on frame 1).
+pub fn solve_textbox_speed_redirect(
+    entry_fv: f32,
+    target_yaw: i16,
+    floor_ny: f32,
+    floor_type_slow: bool,
+    intended_mag: f32,
+    has_held_obj: bool,
+) -> TextboxRedirectPlan {
+    let exit_action = if has_held_obj { ACT_HOLD_WALKING } else { ACT_WALKING };
+    let mag_cap = intended_mag.clamp(0.0, 32.0);
+    let mut fv = entry_fv;
+    let clamped_to_48;
+    if has_held_obj {
+        // `set_mario_action_moving` (mario.c:916) + `update_hold_walking_speed` (cap 16.0 / 24.0)
+        let floor_min = (intended_mag.min(8.0)) * 0.5;
+        if (0.0..floor_min).contains(&fv) {
+            fv = floor_min;
+        }
+        let target = (mag_cap * 0.5).min(16.0);
+        if fv <= 0.0 {
+            fv += 1.1;
+        } else if fv <= target {
+            fv += 1.1 - fv / 24.0;
+        } else if floor_ny >= 0.95 {
+            fv -= 1.0;
+        }
+        clamped_to_48 = fv > 16.0;
+        fv = fv.min(16.0);
+    } else {
+        // `set_mario_action_moving` (mario.c:907) + `update_walking_speed` (mario_actions_moving.c:437-468)
+        let floor_min = intended_mag.min(8.0);
+        if (0.0..floor_min).contains(&fv) {
+            fv = floor_min;
+        }
+        let max_target = if floor_type_slow { 24.0 } else { 32.0 };
+        let target = mag_cap.min(max_target);
+        if fv <= 0.0 {
+            fv += 1.1;
+        } else if fv <= target {
+            fv += 1.1 - fv / 43.0;
+        } else if floor_ny >= 0.95 {
+            fv -= 1.0;
+        }
+        clamped_to_48 = fv > 48.0;
+        fv = fv.min(48.0);
+    }
+    let rad = target_yaw as f32 * TAU / 65536.0;
+    TextboxRedirectPlan {
+        exit_action,
+        redirected_yaw: target_yaw,
+        frame1_fv: fv,
+        frame1_vel_xz: [fv * rad.sin(), fv * rad.cos()],
+        clamped_to_48,
+    }
+}
+
+/// Returns `true` when Mario is in a dialog state (or post-dialog idle frame) with
+/// non-zero preserved `forward_vel` ready for an instant 360° yaw redirect (`CCM`/`BoB`/`WF`).
+pub fn can_textbox_speed_redirect(s: &St) -> bool {
+    let in_dlg = matches!(
+        s.action,
+        ACT_WAITING_FOR_DIALOG | ACT_READING_NPC_DIALOG | ACT_READING_AUTOMATIC_DIALOG | ACT_IDLE | ACT_HOLD_IDLE
+    );
+    in_dlg && s.forward_vel.abs() > 0.5
+}
+
+/// Emits the full-magnitude analog stick input toward `target_yaw` for Claim 1.13 redirect.
+pub fn textbox_redirect_pad(s: &St, target_yaw: i16, button: u16) -> GamePad {
+    let (sx, sy) = stick_along_yaw(s, target_yaw as i32);
+    GamePad::new(button, sx, sy)
+}
+
+/// Claim 1.15 (`interaction.c:295-315,1692-1763`, `mario_actions_stationary.c:20-21`,
+/// `mario_actions_moving.c:787,1451`): Hands-Free Holding & instant drop diagnostics.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HandsFreeHoldStatus {
+    pub holding: bool,
+    pub is_hands_free: bool,
+    pub drops_immediately_on_tick: bool,
+    pub can_check_npc_talk: bool,
+    pub can_cutscene_talk: bool,
+    pub predicted_drop_pos: Point,
+}
+
+/// Returns `true` if `action` is an explicit SM64 `ACT_HOLD_*` / carry action.
+#[inline]
+pub fn action_is_hold_action(action: u32) -> bool {
+    // Hold actions carry bit 20..21 or specific IDs: ACT_HOLD_IDLE (0x08000207),
+    // ACT_HOLD_WALKING (0x00000442), ACT_HOLD_HEAVY_IDLE (0x08000208),
+    // ACT_HOLD_HEAVY_WALKING (0x00000449), ACT_HOLD_BUTT_SLIDE (0x00840453),
+    // ACT_HOLD_STOMACH_SLIDE (0x008C0455), ACT_HOLD_JUMP (0x030008A0),
+    // ACT_HOLD_FREEFALL (0x010008A1), ACT_HOLD_JUMP_LAND (0x04000474), etc.
+    matches!(
+        action,
+        0x0800_0207
+            | 0x0800_0208
+            | 0x0000_0442
+            | 0x0000_0449
+            | 0x0000_044B
+            | 0x0084_0453
+            | 0x008C_0455
+            | 0x0300_08A0
+            | 0x0100_08A1
+            | 0x0400_0474
+            | 0x0C00_0234
+            | 0x0400_0475
+            | 0x0100_08A3
+            | 0x0800_0235
+            | 0x0C00_0236
+            | 0x0000_0383
+            | 0x0000_0384
+            | 0x0000_0385
+            | 0x0000_0386
+    )
+}
+
+/// Returns `true` if `action` executes `mario_drop_held_object(m)` on its own frame
+/// (1-frame instant drop at `(HOLP.x, m->pos[1], HOLP.z)`, bypassing `ACT_PLACING_DOWN`).
+#[inline]
+pub fn action_drops_held_immediately(action: u32) -> bool {
+    matches!(
+        action,
+        ACT_IDLE
+            | ACT_WALKING
+            | ACT_BRAKING
+            | ACT_DECELERATING
+            | ACT_TURNING_AROUND
+            | ACT_FINISH_TURNING_AROUND
+            | ACT_CROUCHING
+            | ACT_START_CROUCHING
+            | ACT_FIRST_PERSON
+    )
+}
+
+/// Claim 1.15 (`interaction.c:306-308`): `mario_drop_held_object` places the dropped
+/// object at `[holp.x, mario_y, holp.z]` (`oPosY = m->pos[1]`, NOT `holp[1]`)!
+#[inline]
+pub fn solve_hands_free_drop_pos(holp: Point, mario_y: f32) -> Point {
+    [holp[0], mario_y, holp[2]]
+}
+
+/// Evaluates Claim 1.15 Hands-Free Holding & NPC-talk instant-drop readiness for state `s`.
+pub fn hands_free_hold_status(s: &St) -> HandsFreeHoldStatus {
+    let is_hands_free = s.holding && !action_is_hold_action(s.action);
+    let can_check_npc_talk =
+        (s.action & ACT_FLAG_IDLE) != 0 || s.action == ACT_WALKING;
+    let group = s.action & ACT_GROUP_MASK;
+    let can_cutscene_talk = (s.action == ACT_WAITING_FOR_DIALOG
+        || group == ACT_GROUP_STATIONARY
+        || group == ACT_GROUP_MOVING)
+        && (s.action & (ACT_FLAG_RIDING_SHELL | ACT_FLAG_INVULNERABLE)) == 0
+        && s.action != ACT_FIRST_PERSON;
+    HandsFreeHoldStatus {
+        holding: s.holding,
+        is_hands_free,
+        drops_immediately_on_tick: s.holding && action_drops_held_immediately(s.action),
+        can_check_npc_talk,
+        can_cutscene_talk,
+        predicted_drop_pos: solve_hands_free_drop_pos(s.holp, s.pos[1]),
+    }
+}
+
+/// Claim 2.14a (`jrb_ship.inc.c:27-31`): `oShipPart3UnkF4` increments by `0x100`/frame.
+pub const JRB_SHIP_PHASE_STEP: u16 = 0x0100;
+/// Claim 2.14a (`jrb_ship.inc.c:28-29`): peak pitch/roll amplitude (`1024` s16 units = `5.625°`).
+pub const JRB_SHIP_MAX_AMPLITUDE_S16: f32 = 1024.0;
+/// Claim 2.14a (`surface_load.c:143`): surfaces with `normal.y > 0.01` classify as floors.
+pub const SURFACE_FLOOR_NY_THRESHOLD: f32 = 0.01;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SwayingShipWallFloorWindow {
+    pub wait_frames: u32,
+    pub phase_f4: u16,
+    pub pitch_s16: i16,
+    pub roll_s16: i16,
+    pub world_ny: f32,
+}
+
+#[inline]
+fn sm64_sins(angle: i16) -> f32 {
+    let idx = ((angle as u16) >> 4) as f32;
+    (idx * TAU / 4096.0).sin()
+}
+
+#[inline]
+fn sm64_coss(angle: i16) -> f32 {
+    let idx = ((angle as u16) >> 4) as f32;
+    (idx * TAU / 4096.0).cos()
+}
+
+/// Claim 2.14a (`math_util.c:287-290`, `surface_load.c:748`): exact world-space `normal.y`
+/// of a local surface normal under `mtxf_rotate_zxy_and_translate`:
+/// `ny_world = cx * sz * nx + cx * cz * ny - sx * nz`.
+pub fn ship_world_normal_y(local_normal: [f32; 3], pitch_s16: i16, roll_s16: i16) -> f32 {
+    let sx = sm64_sins(pitch_s16);
+    let cx = sm64_coss(pitch_s16);
+    let sz = sm64_sins(roll_s16);
+    let cz = sm64_coss(roll_s16);
+    cx * sz * local_normal[0] + cx * cz * local_normal[1] - sx * local_normal[2]
+}
+
+/// Claim 2.14a (`jrb_ship.inc.c:23-34`, `surface_load.c:143`): sweeps the 256-frame
+/// swaying ship cycle (`phase_f4 += 0x100`, `pitch = sins(phase_f4) * 1024`) to find the
+/// earliest frame where a vertical wall (`ny_local <= 0.01`) tilts past `min_ny` (`> 0.01`)
+/// and is reclassified from wall to walkable/jumpable floor!
+pub fn solve_swaying_ship_walkable_phase(
+    local_normal: [f32; 3],
+    start_phase_f4: u16,
+    roll_s16: i16,
+    min_ny: f32,
+) -> Option<SwayingShipWallFloorWindow> {
+    let thresh = min_ny.max(SURFACE_FLOOR_NY_THRESHOLD);
+    let mut phase = start_phase_f4;
+    for w in 0..256u32 {
+        phase = phase.wrapping_add(JRB_SHIP_PHASE_STEP);
+        let pitch = (sm64_sins(phase as i16) * JRB_SHIP_MAX_AMPLITUDE_S16) as i32 as i16;
+        let world_ny = ship_world_normal_y(local_normal, pitch, roll_s16);
+        if world_ny > thresh {
+            return Some(SwayingShipWallFloorWindow {
+                wait_frames: w + 1,
+                phase_f4: phase,
+                pitch_s16: pitch,
+                roll_s16,
+                world_ny,
+            });
+        }
+    }
+    None
+}
+
+/// Claim 2.14b (`heave_ho.inc.c:19-20`): initial Mario speed set on Heave-Ho fling.
+pub const HEAVE_HO_THROW_FV: f32 = -45.0;
+/// Claim 2.14b (`heave_ho.inc.c:20`): initial Mario upward velocity set on Heave-Ho fling.
+pub const HEAVE_HO_THROW_VY: f32 = 95.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HeaveHoFlingSolution {
+    pub heave_ho_yaw: i16,
+    pub flight_frames: u32,
+    pub peak_y: f32,
+    pub end_pos: Point,
+    pub end_fv: f32,
+    pub end_vy: f32,
+    pub min_dist_to_target: f32,
+}
+
+/// Claim 2.14b (`heave_ho.inc.c:19-20`, `mario_actions_airborne.c:1233-1248`,
+/// `mario_step.c:616-661`): exact `ACT_THROWN_BACKWARD` trajectory (`fv_0 = -45.0`,
+/// `vy_0 = 95.0`, 4 quarter-steps/frame, `vy = max(vy - 4.0, -75.0)`, `fv *= 0.98`).
+pub fn heave_ho_fling_trajectory(
+    start_pos: Point,
+    heave_ho_yaw: i16,
+    max_frames: u32,
+    floor_y: f32,
+) -> Vec<(u32, Point, f32, f32)> {
+    let mut pos = start_pos;
+    let mut fv = HEAVE_HO_THROW_FV;
+    let mut vy = HEAVE_HO_THROW_VY;
+    let sx = sm64_sins(heave_ho_yaw);
+    let cz = sm64_coss(heave_ho_yaw);
+    let mut out = Vec::with_capacity(max_frames as usize);
+
+    for f in 1..=max_frames {
+        let vx = fv * sx;
+        let vz = fv * cz;
+        let mut landed = false;
+        for _ in 0..4 {
+            pos[0] += vx * 0.25;
+            pos[1] += vy * 0.25;
+            pos[2] += vz * 0.25;
+            if pos[1] <= floor_y && vy <= 0.0 {
+                pos[1] = floor_y;
+                landed = true;
+                break;
+            }
+        }
+        vy = (vy - 4.0).max(-75.0);
+        fv *= 0.98;
+        out.push((f, pos, fv, vy));
+        if landed {
+            break;
+        }
+    }
+    out
+}
+
+/// Claim 2.14b Inverse: solves the required stuck `Heave-Ho` facing yaw
+/// (`atan2s(dz, dx) + 0x8000` because `fv = -45.0` launches backward!) and verifies
+/// exact trajectory proximity to `target_pos` within `target_radius`.
+pub fn solve_heave_ho_pole_fling(
+    start_pos: Point,
+    target_pos: Point,
+    target_radius: f32,
+    max_frames: u32,
+) -> Option<HeaveHoFlingSolution> {
+    let dx = target_pos[0] - start_pos[0];
+    let dz = target_pos[2] - start_pos[2];
+    let travel_yaw = atan2s_sm64(dz, dx);
+    let heave_ho_yaw = travel_yaw.wrapping_add(-0x8000_i16);
+    let traj = heave_ho_fling_trajectory(start_pos, heave_ho_yaw, max_frames, target_pos[1] - 5000.0);
+    let mut peak_y = start_pos[1];
+    let mut best: Option<(u32, Point, f32, f32, f32)> = None;
+    for &(f, p, fv, vy) in &traj {
+        if p[1] > peak_y {
+            peak_y = p[1];
+        }
+        let d = ((p[0] - target_pos[0]).powi(2)
+            + (p[1] - target_pos[1]).powi(2)
+            + (p[2] - target_pos[2]).powi(2))
+        .sqrt();
+        if best.is_none_or(|b| d < b.4) {
+            best = Some((f, p, fv, vy, d));
+        }
+    }
+    let (flight_frames, end_pos, end_fv, end_vy, min_dist) = best?;
+    (min_dist <= target_radius).then_some(HeaveHoFlingSolution {
+        heave_ho_yaw,
+        flight_frames,
+        peak_y,
+        end_pos,
+        end_fv,
+        end_vy,
+        min_dist_to_target: min_dist,
+    })
+}
+
+/// Claim 3.12 (`obj_behaviors_2.c:517`, `seesaw_platform.inc.c:55`):
+/// `ceil(sqrt(2^31 - 1)) = 46,341` (`254.56°`, `~260°` depending on velocity), where
+/// `(*value - 0) * (startValue - 0)` overflows `s32` negative and snaps pitch to `0`
+/// whenever `|vel| < 6.0`.
+pub const SEESAW_OVERFLOW_SNAP_ANGLE_S16: i32 = 46_341;
+/// Claim 3.12 (`seesaw_platform.inc.c:41`): `270° = 0xC000 = 49,152` s16 angle units.
+/// At `270°`, `cos(pitch) == 0` so both top & bottom deck faces become vertical walls
+/// (`ny == 0`) and past `270°` the walkable half reverses `coss(oAngleToMario - oMoveAngleYaw)`.
+pub const SEESAW_MAX_TILT_ANGLE_S16: i32 = 49_152;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SeesawSnapCheck {
+    pub snapped: bool,
+    pub snap_frame: Option<u32>,
+    pub pre_snap_pitch: i32,
+    pub pre_snap_deg: f32,
+    pub final_pitch: i32,
+}
+
+/// Claim 3.12 (`seesaw_platform.inc.c:55-61`, `obj_behaviors_2.c:511-534`):
+/// simulates seesaw release via [`crate::inverse::dyngeo::Seesaw::step`] (`oscillate_toward`)
+/// and detects the exact frame where `s32` overflow in `(*value) * (startValue) < 0`
+/// instantaneously snaps `oFaceAnglePitch` back to `0` (`~254.56°..260°`).
+pub fn solve_seesaw_overextended_snap(
+    start_pitch: i32,
+    start_vel: f32,
+    max_frames: u32,
+) -> SeesawSnapCheck {
+    let mut s = crate::inverse::dyngeo::Seesaw { pitch: start_pitch, vel: start_vel };
+    for f in 1..=max_frames {
+        let prev_pitch = s.pitch;
+        s.step(None);
+        if s.pitch == 0 && s.vel == 0.0 && prev_pitch.abs() >= SEESAW_OVERFLOW_SNAP_ANGLE_S16 {
+            return SeesawSnapCheck {
+                snapped: true,
+                snap_frame: Some(f),
+                pre_snap_pitch: prev_pitch,
+                pre_snap_deg: prev_pitch as f32 * 360.0 / 65536.0,
+                final_pitch: 0,
+            };
+        }
+        if s.pitch == 0 && s.vel == 0.0 {
+            break;
+        }
+    }
+    SeesawSnapCheck {
+        snapped: false,
+        snap_frame: None,
+        pre_snap_pitch: s.pitch,
+        pre_snap_deg: s.pitch as f32 * 360.0 / 65536.0,
+        final_pitch: s.pitch,
+    }
+}
+
+/// Claim 3.12 (`seesaw_platform.inc.c:41`, `surface_load.c:143`): returns the seesaw
+/// bottom-surface `normal.y` (`-cos(pitch)`) when inverted (`90°..270°`) and whether
+/// standing on the walkable half can drive pitch further past `pitch_s32`.
+pub fn seesaw_inverted_walkable_ny(pitch_s32: i32) -> f32 {
+    -sm64_coss(pitch_s32 as i16)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1021,5 +1443,53 @@ mod tests {
         assert!(adopt.aliased && adopt.shrunk_to_regular && !adopt.oob_size_corrupted);
         let oob = predict_spiny_goomba_adoption(42, 42, 1, 2);
         assert!(oob.oob_size_corrupted && oob.final_raw_goomba_size == -1);
+    }
+
+    #[test]
+    fn wave4_textbox_redirect_hands_free_jrb_ship_heave_ho_and_seesaw() {
+        const ACT_BUTT_SLIDE: u32 = 0x0084_0452;
+        // 1. Claim 1.13: Generalized Textbox Speed-Redirect.
+        let redir = solve_textbox_speed_redirect(30.0, -16384, 1.0, false, 32.0, false);
+        assert_eq!(redir.exit_action, ACT_WALKING);
+        assert!((redir.frame1_fv - 30.1).abs() < 0.5);
+        assert!(redir.frame1_vel_xz[0] < -28.0 && redir.frame1_vel_xz[1].abs() < 1e-3);
+        let clamped = solve_textbox_speed_redirect(70.0, 0, 1.0, false, 32.0, false);
+        assert!(clamped.clamped_to_48 && (clamped.frame1_fv - 48.0).abs() < 1e-3);
+
+        let mut s_dlg = st(LEVEL_WF, 1, [0.0, 0.0, 0.0], ACT_READING_NPC_DIALOG);
+        s_dlg.forward_vel = 28.0;
+        assert!(can_textbox_speed_redirect(&s_dlg));
+        let pad = textbox_redirect_pad(&s_dlg, 16384, 0);
+        assert!(pad.stick_x > 100);
+
+        // 2. Claim 1.15: Hands-Free Holding & Instant Drop on NPC Talk.
+        let mut s_hf = st(LEVEL_WF, 1, [100.0, 250.0, -300.0], ACT_BUTT_SLIDE);
+        s_hf.holding = true;
+        s_hf.holp = [155.0, 410.0, -290.0];
+        let st_hf = hands_free_hold_status(&s_hf);
+        assert!(st_hf.is_hands_free && !st_hf.drops_immediately_on_tick && !st_hf.can_check_npc_talk);
+        assert_eq!(st_hf.predicted_drop_pos, [155.0, 250.0, -290.0]);
+        s_hf.action = ACT_WALKING;
+        let st_walk = hands_free_hold_status(&s_hf);
+        assert!(st_walk.is_hands_free && st_walk.drops_immediately_on_tick && st_walk.can_check_npc_talk);
+
+        // 3. Claim 2.14a: JRB Swaying Ship Wall-as-Floor (ny > 0.01).
+        let win = solve_swaying_ship_walkable_phase([0.0, 0.0, -1.0], 0, 0, 0.01)
+            .expect("vertical Z wall must cross ny > 0.01 during 256-frame cycle");
+        assert!(win.world_ny > 0.01 && win.wait_frames <= 64);
+
+        // 4. Claim 2.14b: Stuck Heave-Ho Pole Fling (fv=-45, vy=95).
+        let fling = solve_heave_ho_pole_fling([0.0, 0.0, 0.0], [0.0, 1100.0, 800.0], 200.0, 60)
+            .expect("Heave-Ho fling must reach elevated platform");
+        assert_eq!(fling.heave_ho_yaw, -32768i16);
+        assert!(fling.peak_y > 1150.0, "vy=95 g=-4 peaks at +1176u, got {}", fling.peak_y);
+
+        // 5. Claim 3.12: Overextended Seesaw 260-deg s32-overflow snap & 270-deg cap.
+        let snap_260 = solve_seesaw_overextended_snap(47_331, 0.0, 10);
+        assert!(snap_260.snapped && snap_260.snap_frame == Some(1));
+        let no_snap_180 = solve_seesaw_overextended_snap(32_768, 0.0, 10);
+        assert!(!no_snap_180.snapped);
+        assert!(seesaw_inverted_walkable_ny(32_768) > 0.99);
+        assert!(seesaw_inverted_walkable_ny(SEESAW_MAX_TILT_ANGLE_S16).abs() < 1e-4);
     }
 }
