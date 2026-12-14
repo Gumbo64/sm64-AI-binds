@@ -2230,4 +2230,28 @@ mod live_tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].kind, ContactKind::WallSkip);
     }
+
+    #[test]
+    fn steep_ceiling_threshold_is_minus_0_5() {
+        // `act_squished` (mario_actions_cutscene.c:1579) requires
+        // `-0.5f < ceil->normal.y` for the steep-ceiling unclamped exit.
+        // `scan_kinematic_contacts` line: `let steep = -ceil.tri.n[1] < 0.5;`
+        // which is equivalent to `ceil.tri.n[1] > -0.5`.
+
+        // cny = -0.432 (East rim stomp-squish): steep (> -0.5)
+        let cny_steep = -0.432f32;
+        assert!(-cny_steep < 0.5, "cny={cny_steep} should be steep: -({cny_steep}) = {} < 0.5", -cny_steep);
+
+        // cny = -0.864 (Track 85 max): NOT steep (<= -0.5)
+        let cny_flat = -0.864f32;
+        assert!(!(-cny_flat < 0.5), "cny={cny_flat} should NOT be steep: -({cny_flat}) = {} >= 0.5", -cny_flat);
+
+        // Boundary: -0.5 exactly is NOT steep (the C check is strict `<`)
+        let cny_boundary = -0.5f32;
+        assert!(!(-cny_boundary < 0.5), "cny=-0.5 exactly is NOT steep (strict inequality)");
+
+        // -0.499 IS steep
+        let cny_just_steep = -0.499f32;
+        assert!(-cny_just_steep < 0.5, "cny=-0.499 should be steep");
+    }
 }

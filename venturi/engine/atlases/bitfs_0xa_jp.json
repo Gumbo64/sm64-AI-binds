@@ -1,7 +1,7 @@
 {
   "version": "jp",
   "name": "Bitfs0xAJpAtlas",
-  "doc": "Bowser in the Fire Sea (BitFS) 0xA (A-Button Challenge) Atlas for JP. v19: scopes PauseGt to Track 85 boarding, restricts BullyTrackEscort, downweights OOB battery micro-churn, v18b extraction + 3.00x re-bounce. v20: fixes 49% PauseGt bloat (gt_mod 16->4, r 450->300), parent-stage Mario::Settle/Rng::Toggle/GtPhase downweight (was 41.9% combined), PU(0,+18) peak-tilt DynGeo. Use --forbid-buttons A in BitFS.",
+  "doc": "Bowser in the Fire Sea (BitFS) 0xA (A-Button Challenge) Atlas for JP. v19: scopes PauseGt to Track 85 boarding, restricts BullyTrackEscort, downweights OOB battery micro-churn, v18b extraction + 3.00x re-bounce. v20: fixes 49% PauseGt bloat (gt_mod 16->4, r 450->300), parent-stage Mario::Settle/Rng::Toggle/GtPhase downweight (was 41.9% combined), PU(0,+18) peak-tilt DynGeo. v21: corrects PU(0,+36) Q-step 2 miscount, adds Q-step 4 2.36M speed target, fixes steep-ceiling threshold to -0.5, zeroes parent Settle/Toggle micro-churn, replaces disproved Pyr2 Track 85 pocket with East-rim uphill-dive stomp-squish. Use --forbid-buttons A in BitFS.",
   "atlas": {
     "kind": "Root",
     "name": "Bitfs0xAJpAtlas",
@@ -91,7 +91,7 @@
       {
         "kind": "Stage",
         "name": "Course_BitFS",
-        "doc": "L19A1 lower course. v19: PauseGt scoped to Track 85 boarding, BullyTrackEscort restricted to east escort, OOB battery micro-churn downweight. v20: parent-stage Settle/Toggle/GtPhase downweight (was 41.9% combined), PU(0,+18) peak-tilt DynGeo in OOB battery.",
+        "doc": "L19A1 lower course. v19: PauseGt scoped to Track 85 boarding, BullyTrackEscort restricted to east escort, OOB battery micro-churn downweight. v20: parent-stage Settle/Toggle/GtPhase downweight (was 41.9% combined), PU(0,+18) peak-tilt DynGeo in OOB battery. v21: zeroes Settle/Toggle (was 31.7% micro-churn), East-rim stomp-squish DynGeo replaces disproved Pyr2 pocket.",
         "params": {
           "level": 19,
           "area": 1,
@@ -103,8 +103,8 @@
           "directive_weights": {
             "Pause::DiveRecover": 10.0,
             "Pause::GtPhase": 3.0,
-            "Mario::Settle": 2.0,
-            "Rng::Toggle": 2.0,
+            "Mario::Settle": 0.0,
+            "Rng::Toggle": 0.0,
             "Inverse::GoTo": 7.0,
             "Inverse::Arc": 10.0,
             "Inverse::DynGeo": 18.0,
@@ -175,7 +175,7 @@
           {
             "kind": "Lens",
             "name": "BitFSPyramid2Zone",
-            "doc": "v18: pruned dead SpeedBuild (#14, 0/1745 met), recalibrated #16 to OOB-rim SE tilt, tightened Y ranges on Arc/GoTo to avoid lava-pull, reduced weights on lip GoTo targets.",
+            "doc": "v21: replaced dead Pyr2 squish pocket (Track 85 cny <= -0.864, below -0.5 steep threshold) with East-rim uphill-dive stomp-squish target (dx=+218, nx=-0.34, cny=-0.432 > -0.5). Retained OOB-rim SE tilt and cross-arc targets.",
             "params": {
               "bound_directives": [
                 {
@@ -190,22 +190,21 @@
                 },
                 {
                   "kind": "Inverse::DynGeo",
-                  "weight": 5,
+                  "weight": 6,
                   "target": {
                     "kind": "PyramidTilt",
                     "slot": 84,
-                    "nx": 0.38,
-                    "nz": 0.38
+                    "nx": -0.34,
+                    "nz": -0.42
                   }
                 },
                 {
-                  "kind": "Inverse::DynGeo",
-                  "weight": 3,
+                  "kind": "Inverse::GoTo",
+                  "weight": 4,
                   "target": {
-                    "kind": "PyramidTilt",
-                    "slot": 84,
-                    "nx": 0.34,
-                    "nz": 0.42
+                    "kind": "Box",
+                    "min": [-1730.0, -2900.0, -780.0],
+                    "max": [-1700.0, -2820.0, -650.0]
                   }
                 },
                 {
@@ -356,7 +355,7 @@
               {
                 "kind": "Lens",
                 "name": "BitFSBullyOobBattery",
-                "doc": "v19: OOB Bully 27 battery zone, downweights micro-churn. v20: adds PU(0,+18) peak-tilt DynGeo (-0.35, -0.60) for 4.7x cheaper PU lift.",
+                "doc": "v19: OOB Bully 27 battery zone, downweights micro-churn. v20: adds PU(0,+18) peak-tilt DynGeo (-0.35, -0.60). v21: corrected to PU(0,+36), Q-step 4 target 2.36M u/f.",
                 "params": {
                   "min": [-2400, -3200, -1050],
                   "max": [-1400, -2900, -200],
