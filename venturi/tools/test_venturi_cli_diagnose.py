@@ -12,6 +12,87 @@ import venturi_cli
 
 
 class DiagnoseDirectiveTests(unittest.TestCase):
+    def test_compact_verbose_and_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "best.m64").touch()
+            (root / "search.log").write_text("done: ok\n")
+            (root / "run").mkdir()
+            kinds = {k: dict(elig=200, tried=2, met=1) for k in venturi_cli._FALLBACK_KINDS}
+            kinds.update({"Tech::Jump": dict(elig=100, tried=4, met=1),
+                          "Rare": dict(elig=99, tried=9, met=1), "Half": dict(elig=100, tried=5, met=1)})
+            targets = {"Coin::Collect": 10, "Tech::Jump": 7, "Rare": 4, "Half": 3}
+            targets.update({f"Inverse::Test{i}": 1 for i in range(6)})
+            (root / "run/stats.json").write_text(json.dumps({"ga": {
+                "expansions": 200, "kinds": kinds, "handoff_done": {"A": 10}, "handoff_to": {"A": targets},
+            }}))
+
+            def render(*args):
+                output = io.StringIO()
+                with redirect_stdout(output):
+                    self.assertEqual(venturi_cli.main(["diagnose", tmp, "--no-replay", *args]), 1)
+                return output.getvalue()
+
+            brief = render()
+            self.assertEqual(brief.count("weight_starved"), 1)
+            self.assertIn("Tech::Jump tried 4", brief)
+            self.assertIn("A->Tech::Jump=7/10", brief)
+            self.assertNotIn("Coin::Collect=10/10", brief)
+            self.assertNotIn("Half=3/10", brief)
+            self.assertIn("(+3, use -v)", brief)
+            self.assertIn("Coin::Collect=10/10", render("-v"))
+            self.assertEqual(render("-v"), render("--verbose"))
+            rows = {r["code"]: r for r in json.loads(render("--json"))["findings"]}
+            data = rows["handoffs"]["data"]
+            self.assertEqual(data["targets"]["A"], targets)
+            self.assertIn("A->Rare=4/10", venturi_cli._brief_handoffs(data))
+            self.assertEqual(json.loads(render("--json")), json.loads(render("--json", "-v")))
+            (root / "cmd.txt").write_text("atlas_search --only-kinds Coin::Collect,Tech::Jump")
+            self.assertIn("Coin::Collect tried 2", render())
+
+    def test_velocity_interval_replacements_and_milestone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = "".join(
+                f"[{i*5}s] cells {c} (0/s) frames {i*1000000} (1/s) replaced {r} (99/Mframe) saves 1MB\n"
+                for i, (c, r) in enumerate([(500, 100), (600, 20), (630, 8), (639, 1)], 1))
+            for gain in ("", "trial (Stars from=1): best=123f (cell=2)\n",
+                         "speed (milestone:best(saved)): star 5:100(+1)\n"):
+                Path(tmp, "search.log").write_text(log + gain + "done: ok\n")
+                rows = {r["code"]: r for r in venturi_cli.diagnose_run(tmp, replay=False)}
+                rates = rows["velocity"]["data"]
+                self.assertEqual(rates["early"]["cells_s"], 20)
+                self.assertEqual(rates["mid"]["rep_mframe"], 8)
+                self.assertEqual(rates["late"]["rep_mframe"], 1)
+                self.assertEqual("stagnated" in rows, not gain)
+
+    def test_compute_hog_lineage_and_probe_rand(self):
+        bandit = {"entropy": .75, "window": 2000, "arms": {
+            "gpu_ts": dict(tried=1000, changed=300, improved=25),
+            "probe_rand": dict(tried=20, changed=3, improved=1)}}
+        lineage = {"Tech::Jump": 2, "A": 4}
+        for log_only in (True, False):
+            with self.subTest(log_only=log_only), tempfile.TemporaryDirectory() as tmp:
+                log = ""
+                if log_only:
+                    log = (f"bandit {json.dumps(bandit)}\nlineage_top {json.dumps(lineage)}\n"
+                           "ga_frames 100 30 A:70/20/1/70.00% B:15/5/0/15.00% C:14/4/0/14.00%\n")
+                else:
+                    Path(tmp, "run").mkdir()
+                    Path(tmp, "run/stats.json").write_text(json.dumps({
+                        "bandit": bandit, "lineage_top": lineage, "ga": {"frames": 100, "kinds": {
+                            "A": dict(frames=70, tried=20, met=1), "B": dict(frames=15, tried=5, met=0),
+                            "C": dict(frames=14, tried=4, met=0)}}}))
+                Path(tmp, "search.log").write_text(log + "done: ok\n")
+                findings = venturi_cli.diagnose_run(tmp, replay=False)
+                rows = {r["code"]: r for r in findings}
+                self.assertEqual([r["level"] for r in findings if r["code"] == "compute_hog"], ["WARN"])
+                self.assertIn("B used 15.00%", rows["compute_hog"]["msg"])
+                self.assertEqual(rows["frame_share"]["data"]["C"]["frame_pct"], 14)
+                self.assertEqual(rows["lineage_top"]["data"], lineage)
+                self.assertIn("gpu_ts 25/1000 improved (2.50%)", rows["bandit"]["msg"])
+                self.assertIn("probe_rand 1/20 improved (5.00%)", rows["bandit"]["msg"])
+                self.assertEqual(rows["bandit"]["data"], bandit)
+
     def test_eligibility_and_handoffs(self):
         for log_only in (True, False):
             with self.subTest(log_only=log_only), tempfile.TemporaryDirectory() as tmp:

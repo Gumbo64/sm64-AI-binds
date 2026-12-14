@@ -3212,7 +3212,67 @@ def _rom_tag(path):
     return "jp" if "jp" in os.path.basename(path).lower() else "us"
 
 
-def _directive_telemetry(ga, last, add):
+_FALLBACK_KINDS = {
+    "Mario::Settle", "Mario::PosDist", "Heart::Spin", "Mario::GoToCastle",
+    "Bobomb::Throw", "Object::Grab", "Coin::Collect", "Pole::Climb",
+}
+_SNAPSHOT = re.compile(r"^\[([\d.]+)s[^]]*\] cells (\d+).*?frames (\d+).*?replaced (\d+)")
+
+
+def _velocity(samples, add):
+    # The first snapshot includes preloaded cells. Use it as the baseline.
+    # 'replaced' is an interval count, while cells and frames are cumulative.
+    if len(samples) < 4:
+        return
+    start = samples[0][0]
+    width = (samples[-1][0] - start) / 3
+    if width <= 0:
+        return
+    rates = {}
+    for i, label in enumerate(("early", "mid", "late")):
+        lo, hi = start + i * width, start + (i + 1) * width
+        cells = frames = replacements = 0
+        gain = False
+        for (t0, c0, f0, _, _), (t, c, f, rep, advanced) in zip(samples, samples[1:]):
+            if t <= t0 or c < c0 or f < f0:
+                return  # restarted or concatenated log
+            overlap = min(hi, t) - max(lo, t0)
+            if overlap > 0:
+                fraction = overlap / (t - t0)
+                cells += fraction * (c - c0)
+                frames += fraction * (f - f0)
+                replacements += fraction * rep
+                gain |= advanced
+        if not frames:
+            return
+        rates[label] = dict(cells_s=cells / width, rep_mframe=replacements * 1e6 / frames, milestone_gain=gain)
+    add("INFO", "velocity", "cells/s, rep/Mframe  " + "  ".join(
+        f"{k} {v['cells_s']:.2f}/{v['rep_mframe']:.1f}" for k, v in rates.items()), data=rates)
+    early, late = rates["early"], rates["late"]
+    metrics = ("cells_s", "rep_mframe")
+    if (not late["milestone_gain"] and any(early[k] > 0 for k in metrics)
+            and all(late[k] == 0 or late[k] < early[k] * .1 for k in metrics)):
+        add("WARN", "stagnated", "STAGNATED: late archive growth collapsed without milestone gain",
+            "check lens coverage, selector concentration and lineage before extending")
+
+
+def _qd_telemetry(stats, last, add):
+    lineage = stats.get("lineage_top", last.get("lineage_top"))
+    if lineage is not None:
+        ordered = sorted(lineage.items(), key=lambda kv: -kv[1])
+        add("INFO", "lineage_top", " ".join(f"{k}={n}" for k, n in ordered) or "no attributed GA nodes", data=lineage)
+    bandit = stats.get("bandit") or last.get("bandit")
+    if bandit:
+        parts = [f"entropy={bandit['entropy']:.3f} (last {bandit['window']} picks)"]
+        for name in ("gpu_ts", "probe_rand"):
+            arm = bandit["arms"].get(name, {})
+            n = arm.get("tried", 0)
+            imp = arm.get("improved", 0)
+            parts.append(f"{name} {imp}/{n} improved ({imp/n:.2%})" if n else f"{name} n/a")
+        add("INFO", "bandit", " | ".join(parts), data=bandit)
+
+
+def _directive_telemetry(ga, last, add, highlighted=()):
     """Read cumulative snapshots. Missing legacy eligibility is unknown."""
     def entries(prefix):
         return last.get(prefix + " (", "").partition("): ")[2].split()
@@ -3222,6 +3282,17 @@ def _directive_telemetry(ga, last, add):
                 for key, _, n in [item.rpartition("=")] if key and n.isdecimal()}
 
     kinds = dict(ga.get("kinds", {}))
+    frames = ga.get("frames") or sum(v.get("frames", 0) for v in kinds.values())
+    expansions = ga.get("expansions", 0)
+    burn = last.get("ga_frames ", "").split()
+    if len(burn) >= 3 and burn[1].isdecimal() and burn[2].isdecimal() and int(burn[1]) >= frames:
+        frames, expansions = map(int, burn[1:3])
+        for item in burn[3:]:
+            name, _, raw = item.rpartition(":")
+            values = raw.split("/")
+            if name and len(values) == 4 and all(x.isdecimal() for x in values[:3]):
+                f, t, m = map(int, values[:3])
+                kinds[name] = dict(kinds.get(name, {}), frames=f, tried=t, met=m)
     for item in entries("directives_elig"):
         name, _, raw = item.rpartition(":")
         values = raw.split("/")
@@ -3247,24 +3318,38 @@ def _directive_telemetry(ga, last, add):
             done[name], targets[name] = int(n), counts(raw)
 
     eligible = {k: v["elig"] for k, v in kinds.items() if "elig" in v}
+    if frames:
+        burns = {}
+        for k, v in sorted(kinds.items(), key=lambda kv: -kv[1].get("frames", 0)):
+            if v.get("frames", 0):
+                pct = 100 * v["frames"] / frames
+                burns[k] = dict(v, frame_pct=pct)
+                if pct >= 15 and not v.get("met", 0):
+                    add("WARN", "compute_hog", f"{k} used {pct:.2f}% of GA frames with zero met",
+                        "check lineage and preconditions before lowering its weight")
+        if burns:
+            add("INFO", "frame_share", " ".join(
+                f"{k}:{v['frame_pct']:.2f}%({v.get('tried', 0)}/{v.get('met', 0)})"
+                for k, v in burns.items()), data=burns)
     if eligible:
         add("INFO", "directives_elig", " ".join(
-            f"{k}:{e}/{kinds[k].get('tried', 0)}/{kinds[k].get('met', 0)}" for k, e in eligible.items()))
+            f"{k}:{e}/{kinds[k].get('tried', 0)}/{kinds[k].get('met', 0)}" for k, e in eligible.items()), data=kinds)
     if rejects:
         add("INFO", "inverse_rejects", " ".join(
-            f"{k}:" + ",".join(f"{r}={n}" for r, n in row.items()) for k, row in rejects.items()))
+            f"{k}:" + ",".join(f"{r}={n}" for r, n in row.items()) for k, row in rejects.items()), data=rejects)
     if done:
         # Sparse rows keep zero-successor sources visible without printing K² zeros.
         add("INFO", "handoffs", " ".join(
             f"{a}:Done({n})->" + (",".join(f"{b}={v}/{n}" for b, v in targets.get(a, {}).items()) or "none")
-            for a, n in done.items()) + " (unlisted targets had zero eligible endpoints)")
+            for a, n in done.items()) + " (unlisted targets had zero eligible endpoints)",
+            data=dict(done=done, targets=targets, expansions=expansions, eligible=eligible))
     for k, e in eligible.items():
         tried = kinds[k].get("tried", 0)
         rejected = sum(rejects.get(k, {}).values())
         if e == 0 and rejected:
             add("WARN", "precondition_starved", f"{k} never eligible, {rejected} rejected",
                 "check inverse_rejects and the upstream handoff row")
-        elif e >= 100 and tried * 20 < e:
+        elif e >= 100 and tried * 20 < e and (k not in _FALLBACK_KINDS or k in highlighted):
             add("WARN", "weight_starved", f"{k} tried {tried} of {e} eligible expansions",
                 "check directive_weights, competing kinds and bandit cooling")
     return kinds
@@ -3273,7 +3358,12 @@ def _directive_telemetry(ga, last, add):
 def diagnose_run(run_dir, replay=True):
     """Findings for an `venturi_cli.py run` directory: list of (level, code, message, next_cmd)."""
     out = []
-    add = lambda lvl, code, msg, nxt=None: out.append({"level": lvl, "code": code, "msg": msg, "next": nxt})
+    def add(lvl, code, msg, nxt=None, *, data=None):
+        row = {"level": lvl, "code": code, "msg": msg, "next": nxt}
+        if data is not None:
+            row["data"] = data
+        out.append(row)
+
     cmd_path, log_path = os.path.join(run_dir, "cmd.txt"), os.path.join(run_dir, "search.log")
     if not os.path.isfile(log_path):
         raise CliError(f"{run_dir} has no search.log: not an `venturi_cli.py run --out` directory")
@@ -3304,18 +3394,39 @@ def diagnose_run(run_dir, replay=True):
         except (ValueError, OSError):
             pass
     last = {}
+    samples, best = [], {}
     goals, panic, done = [], None, None
     with open(log_path, errors="replace") as f:
         for line in f:
             s = line.strip()
-            if "GOAL REACHED LIVE" in s and (m := _RE_GOAL.search(s)):
+            if m := _SNAPSHOT.match(s):
+                samples.append([float(m[1]), int(m[2]), int(m[3]), int(m[4]), False])
+            elif samples and s.startswith(("speed (", "speed:", "trial (")):
+                progress = {(k, n): int(fr) for k, n, fr, _ in _RE_MS.findall(s)}
+                if m := re.search(r"best=(\d+)f", s):
+                    progress["trial"] = int(m[1])
+                if m := re.search(r"max_hf=(\d+)", s):
+                    progress["guide"] = -int(m[1])
+                for key, value in progress.items():
+                    if value < best.get(key, math.inf):
+                        samples[-1][-1] = True
+                        best[key] = value
+            if s.startswith(("lineage_top ", "bandit ")):
+                key, _, raw = s.partition(" ")
+                try:
+                    last[key] = json.loads(raw)
+                except ValueError:
+                    pass  # incomplete live write
+            elif "GOAL REACHED LIVE" in s and (m := _RE_GOAL.search(s)):
                 goals.append(tuple(int(x) for x in m.groups()))
+                if samples:
+                    samples[-1][-1] = True
             elif "panicked at" in s or s.startswith("Error:"):
                 panic = panic or s[:300]
             elif s.startswith("done:"):
                 done = s
             else:
-                for key in ("groups (", "speed (milestone", "trial (", "human_path_adherence", "guide-m64 (", "exported ", "directives (", "directives_elig (", "handoffs (", "inverse_rejects (", "lenses (", "thompson:", "calibration"):
+                for key in ("ga_frames ", "groups (", "speed (milestone", "trial (", "human_path_adherence", "guide-m64 (", "exported ", "directives (", "directives_elig (", "handoffs (", "inverse_rejects (", "lenses (", "thompson:", "calibration"):
                     if s.startswith(key):
                         last[key] = s
     if alive:
@@ -3436,6 +3547,8 @@ def diagnose_run(run_dir, replay=True):
     if os.path.isfile(stats_path):
         with open(stats_path) as f:
             stats = json.load(f)
+    _velocity(samples, add)
+    _qd_telemetry(stats, last, add)
     kinds = stats.get("ga", {}).get("kinds", {})
     proactive_tech = (
         "Tech::SquishCancel", "Tech::SafeLand", "WallKick::Redirect",
@@ -3457,10 +3570,11 @@ def diagnose_run(run_dir, replay=True):
                 f"{n}:{v.get('tried', 0)}/{v.get('met', 0)}/+{v.get('added', 0) + v.get('improved', 0)}"
                 for n, v in shown
             )
-            add("INFO", "directives_top", summary)
+            add("INFO", "directives_top", summary, data=dict(ranked))
     elif last.get("directives ("):
         add("INFO", "directives_top", last["directives ("].split(":", 1)[-1].strip())
-    observed = _directive_telemetry(stats.get("ga", {}), last, add)
+    highlighted = str(flags.get("--only-kinds", "")).split(",")
+    observed = _directive_telemetry(stats.get("ga", {}), last, add, highlighted)
     broken = sorted(((n, v["tried"]) for n, v in observed.items() if v.get("tried", 0) >= 20 and v.get("met", 0) == 0),
                     key=lambda x: -x[1])
     loaded_improvement = load_m64 is not None and improved
@@ -3506,7 +3620,8 @@ def diagnose_run(run_dir, replay=True):
         add("INFO", "thompson", last["thompson:"].split(":", 1)[-1].strip())
     if last.get("calibration"):
         add("INFO", "calibration", last["calibration"].split(":", 1)[-1].strip())
-        total_cells = stats.get("cells") or max((r.get("cells", 0) for r in lens_rows), default=0)
+    if lens_rows:
+        total_cells = stats.get("cells") or (samples[-1][1] if samples else 0)
         bloat_hits = []
         rng_zero_hits = []
         rng_targets_configured = set()
@@ -3614,13 +3729,47 @@ def diagnose_run(run_dir, replay=True):
     return out
 
 
+def _brief_handoffs(data):
+    total = data["expansions"]
+    edges = []
+    for a, n in data["done"].items():
+        for b, hits in data["targets"].get(a, {}).items():
+            special = b.startswith(("Inverse::", "Pause::", "Tech::"))
+            if special or data["eligible"].get(b, total) * 2 < total:
+                edges.append((not special, -hits, f"{a}->{b}={hits}/{n}"))
+    return [edge for _, _, edge in sorted(edges)]
+
+
+def _finding_text(f, verbose):
+    code, msg = f["code"], f["msg"]
+    if verbose:
+        if code == "directives_top" and "data" in f:
+            return " ".join(f"{n}:{v['tried']}/{v.get('met', 0)}/+{v.get('added', 0) + v.get('improved', 0)}"
+                            for n, v in f["data"].items())
+        return msg
+    if code == "calibration":
+        return ""
+    if code == "thompson":
+        return "win=" + msg.split("win=", 1)[1].partition("|")[0].strip() if "win=" in msg else msg
+    if code == "handoffs":
+        rows = _brief_handoffs(f["data"])
+    elif code in ("directives_elig", "directives_top", "inverse_rejects", "frame_share", "lineage_top"):
+        rows = msg.split()
+    else:
+        return msg
+    limit = 5
+    return " ".join(rows[:limit]) + (f" … (+{len(rows)-limit}, use -v)" if len(rows) > limit else "")
+
+
 def cmd_diagnose(args):
     findings = diagnose_run(args.run_dir, replay=not args.no_replay)
     worst = max((("PASS", "INFO", "WARN", "FAIL").index(f["level"]) for f in findings), default=0)
     verdict = ("OK", "OK", "WARN", "FAIL")[worst]
     lines = [f"DIAGNOSE {args.run_dir}"]
     for f in findings:
-        lines.append(f"  {f['level']:<4} {f['code']:<18} {f['msg']}")
+        message = _finding_text(f, getattr(args, "verbose", False))
+        if message:
+            lines.append(f"  {f['level']:<4} {f['code']:<18} {message}")
         if f["next"]:
             lines.append(f"       NEXT: {f['next']}")
     lines.append(f"RESULT {verdict}")
@@ -5009,6 +5158,7 @@ def main(argv=None):
              "  venturi_cli.py diagnose runs/big --no-replay  # skip the Frame-0 replays (log + stats only)\n"
              "reads cmd.txt, search.log, search.pid, baseline.json, run/stats.json (never the big cells.jsonl).")
     sp.add_argument("run_dir", help="the --out directory of `venturi_cli.py run`")
+    sp.add_argument("-v", "--verbose", action="store_true", help="show complete telemetry tables, including all handoffs")
     sp.add_argument("--no-replay", action="store_true", help="do not replay the export / incumbent from Frame 0")
 
     sp = add("status", cmd_status, "Read-only orientation: incumbent .m64s, live searches, and visit lookup (US frames + notes).",
