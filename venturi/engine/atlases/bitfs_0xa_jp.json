@@ -1,7 +1,7 @@
 {
   "version": "jp",
   "name": "Bitfs0xAJpAtlas",
-  "doc": "Bowser in the Fire Sea (BitFS) 0xA (A-Button Challenge) Atlas for JP. v19: scopes PauseGt strictly to Track 85 boarding (not Pyramid 1 OOB), restricts BullyTrackEscort to east/shelf region (silent once bully on Pyramid 1), downweights micro-churn in OOB battery zone, and wires v18b extraction + 3.00x squish-bonk-cancel re-bounce support. Use --forbid-buttons A in BitFS.",
+  "doc": "Bowser in the Fire Sea (BitFS) 0xA (A-Button Challenge) Atlas for JP. v19: scopes PauseGt to Track 85 boarding, restricts BullyTrackEscort, downweights OOB battery micro-churn, v18b extraction + 3.00x re-bounce. v20: fixes 49% PauseGt bloat (gt_mod 16->4, r 450->300), parent-stage Mario::Settle/Rng::Toggle/GtPhase downweight (was 41.9% combined), PU(0,+18) peak-tilt DynGeo. Use --forbid-buttons A in BitFS.",
   "atlas": {
     "kind": "Root",
     "name": "Bitfs0xAJpAtlas",
@@ -91,7 +91,7 @@
       {
         "kind": "Stage",
         "name": "Course_BitFS",
-        "doc": "L19A1 lower course. v19: PauseGt scoped to Track 85 boarding, BullyTrackEscort restricted to east escort, OOB battery downweights micro-churn, v18b extraction/squish-bonk-cancel wired.",
+        "doc": "L19A1 lower course. v19: PauseGt scoped to Track 85 boarding, BullyTrackEscort restricted to east escort, OOB battery micro-churn downweight. v20: parent-stage Settle/Toggle/GtPhase downweight (was 41.9% combined), PU(0,+18) peak-tilt DynGeo in OOB battery.",
         "params": {
           "level": 19,
           "area": 1,
@@ -102,7 +102,9 @@
           "bound_directives": [],
           "directive_weights": {
             "Pause::DiveRecover": 10.0,
-            "Pause::GtPhase": 8.0,
+            "Pause::GtPhase": 3.0,
+            "Mario::Settle": 2.0,
+            "Rng::Toggle": 2.0,
             "Inverse::GoTo": 7.0,
             "Inverse::Arc": 10.0,
             "Inverse::DynGeo": 18.0,
@@ -264,17 +266,17 @@
           {
             "kind": "PauseGtLens",
             "name": "BitFSPyramidTrackPauseGt",
-            "doc": "v19: GT modulo 16 scoped strictly to Track 85 / shelf boarding window (x > -1500). Silent on Pyramid 1 / OOB battery region (x < -1500) to prevent 56% cell bloat from gt%16 firing during OOB charging.",
+            "doc": "v20: GT modulo 4 (down from 16), radius 300 (down from 450), center east to (-1000, -2900, 0). Prevents 49% cell bloat from gt%16 firing during v18b Pyramid 1 OOB re-bounce (f=6800..7118). Silent across all re-bounce frames.",
             "params": {
               "level": 19,
               "area": 1,
               "center": [
-                -1100.0,
+                -1000.0,
                 -2900.0,
-                -100.0
+                0.0
               ],
-              "radius": 450.0,
-              "gt_mod": 16
+              "radius": 300.0,
+              "gt_mod": 4
             }
           },
           {
@@ -354,7 +356,7 @@
               {
                 "kind": "Lens",
                 "name": "BitFSBullyOobBattery",
-                "doc": "v19: OOB Bully 27 battery zone. Downweights Mario::Settle/Rng::Toggle/Pause::GtPhase so budget flows to OOB charging, extraction, steep-ceiling squish release, and PU lift. Hosts SE tilt + extraction Goldilocks directives.",
+                "doc": "v19: OOB Bully 27 battery zone, downweights micro-churn. v20: adds PU(0,+18) peak-tilt DynGeo (-0.35, -0.60) for 4.7x cheaper PU lift.",
                 "params": {
                   "min": [-2400, -3200, -1050],
                   "max": [-1400, -2900, -200],
@@ -402,6 +404,16 @@
                         "kind": "Box",
                         "min": [-2100.0, -3050.0, -500.0],
                         "max": [-1700.0, -2900.0, -300.0]
+                      }
+                    },
+                    {
+                      "kind": "Inverse::DynGeo",
+                      "weight": 6,
+                      "target": {
+                        "kind": "PyramidTilt",
+                        "slot": 84,
+                        "nx": -0.35,
+                        "nz": -0.60
                       }
                     }
                   ]
