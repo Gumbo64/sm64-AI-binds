@@ -378,14 +378,71 @@ pub fn in_goldilocks_band(hit_mfv: f32) -> bool {
     hit_mfv >= GOLDILOCKS_KB_MIN && hit_mfv <= GOLDILOCKS_KB_MAX
 }
 
-/// Minimum PU multiplier for the 2-frame Pyramid 1 upward lift to clear the
-/// Upper Deck at `y = -1279`. Requires a nonzero `nx` tilt component.
-/// At `m_pu = 85` (PU(0, +170)): `dy = +2399`, `y = -564.2` (+714.8u above -1279).
+/// Legacy PU multiplier (v18): `PU(0, +85)` required `22.3M u/f`.
+/// Superseded by [`PU_LIFT_OPTIMAL_MULTIPLIER`] (v20: 18 PUs, `4.7x` cheaper).
 pub const PU_LIFT_MIN_MULTIPLIER: u32 = 85;
 
 /// PU speed threshold: minimum bully `oForwardVel` for a quarter-step-aligned
 /// PU teleport onto Pyramid 1. `65536 / 4 = 16384` quarter-steps per PU.
 pub const PU_SPEED_THRESHOLD: f32 = 65536.0;
+
+// --- v20: PU(0, +18) Optimal Peak-Tilt Pyramid Lift (Neon #2 live-verified) ---
+
+/// `4.7x` cheaper than `PU(0, +85)`. Peak Pyramid 1/2 tilt
+/// `n = (-0.35, 0.719, -0.60)` yields `+92.54 u/PU` along `PU(0, +1)`.
+/// Live JP WASM verified: `PU(0, +18)` clears Upper Deck `-1279` with `dy = +1665.8u`.
+pub const PU_LIFT_OPTIMAL_MULTIPLIER: u32 = 18;
+
+/// Peak-tilt normal before 2-frame latch.
+pub const PU_LIFT_PEAK_TILT: [f32; 3] = [-0.35, 0.719, -0.60];
+
+/// Peak-tilt normal after 2-frame latch (what `perform_ground_step` sees).
+pub const PU_LIFT_2F_LATCH_TILT: [f32; 3] = [-0.32, 0.749, -0.57];
+
+/// Upward displacement per PU at peak tilt.
+pub const PU_LIFT_UP_PER_PU: f32 = 92.54;
+
+/// Theoretical peak upward carry per PU.
+pub const PU_LIFT_PEAK_UP_PER_PU: f32 = 101.56;
+
+/// Forward velocity for quarter-step-aligned `PU(0, +N)` teleport.
+/// Each quarter-step displaces `fv/4`; to land on `PU +N` at quarter-step 1,
+/// `fv/4 = N * 65536`, so `fv = N * 262144`.
+pub fn pu_lift_target_speed_for_pus(pus: u32) -> f32 {
+    pus as f32 * 262_144.0
+}
+
+/// Number of squish-bonk-cancel re-bounce cycles to grow bully speed from
+/// `v0` to sufficient for `PU(0, +18)` Mario lift.
+pub fn cycles_to_pu18_speed(v0: f32) -> u32 {
+    let mario_target = pu_lift_target_speed_for_pus(PU_LIFT_OPTIMAL_MULTIPLIER);
+    let bully_target = mario_target / bully_to_mario(SMALL_BULLY_RADIUS);
+    cycles_to_pu_speed(v0, bully_target)
+}
+
+// --- v20: Mirror Pyramid 2 (slot 83) × Track 85 Non-Lava Squish Pockets ---
+
+/// Pyramid 2 (`slot 83`) west squish pocket X range (at `Z ≈ -304`).
+/// `n = (+0.45, 0.771, +0.45)`, `gap = 78.5..106.7u`.
+pub const PYR2_SQUISH_WEST_X: [f32; 2] = [-3032.0, -3000.0];
+
+/// Pyramid 2 east squish pocket X range.
+pub const PYR2_SQUISH_EAST_X: [f32; 2] = [-2720.0, -2688.0];
+
+/// Track 85 floor height under Pyramid 2 squish pockets (`+5u` above lava).
+pub const PYR2_SQUISH_FLOOR_H: f32 = -3066.0;
+
+/// Track 85 global timer phase for Pyramid 2 squish window.
+pub const PYR2_SQUISH_TRACK_PHASE: u32 = 294;
+
+/// Squish gap range at the pockets (must be in `[78, 150]` for `INPUT_SQUISHED`).
+pub const PYR2_SQUISH_GAP_RANGE: [f32; 2] = [78.5, 106.7];
+
+/// Z coordinate of Pyramid 2 squish pockets.
+pub const PYR2_SQUISH_Z: f32 = -304.0;
+
+/// Pyramid 1 squish window Track 85 phase (`~110f` later than Pyramid 2).
+pub const PYR1_SQUISH_TRACK_PHASE: u32 = 408;
 
 /// Hitbox radius of a live bully (`sSmallBullyHitbox` / `sBigBullyHitbox`).
 pub fn bully_radius(o: &Obj) -> f32 {
@@ -1202,5 +1259,55 @@ mod tests {
     fn pu_lift_constants() {
         assert_eq!(PU_LIFT_MIN_MULTIPLIER, 85);
         assert!((PU_SPEED_THRESHOLD - 65536.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn pu18_constants_match_neon_live_verified() {
+        assert_eq!(PU_LIFT_OPTIMAL_MULTIPLIER, 18);
+        assert!((PU_LIFT_UP_PER_PU - 92.54).abs() < 0.01);
+        assert!((PU_LIFT_PEAK_UP_PER_PU - 101.56).abs() < 0.01);
+        let fv18 = pu_lift_target_speed_for_pus(18);
+        assert!((fv18 - 4_718_592.0).abs() < 1.0, "PU(0,+18) fv = {fv18}");
+        let fv85 = pu_lift_target_speed_for_pus(85);
+        let ratio = fv85 / fv18;
+        assert!((ratio - 85.0 / 18.0).abs() < 0.01,
+            "PU(0,+85) is {ratio:.2}x more than PU(0,+18)");
+    }
+
+    #[test]
+    fn pu18_fewer_cycles_than_pu85() {
+        let v0 = 61.65f32;
+        let c18 = cycles_to_pu18_speed(v0);
+        let target_85 = pu_lift_target_speed_for_pus(85) / bully_to_mario(SMALL_BULLY_RADIUS);
+        let c85 = cycles_to_pu_speed(v0, target_85);
+        assert!(c18 < c85, "PU(0,+18) {c18} cycles vs PU(0,+85) {c85}");
+        assert!(c18 >= 8 && c18 <= 10, "PU(0,+18) = {c18} cycles");
+        assert!(c85 >= 10 && c85 <= 12, "PU(0,+85) = {c85} cycles");
+    }
+
+    #[test]
+    fn pu18_dy_clears_upper_deck() {
+        let dy = PU_LIFT_UP_PER_PU * PU_LIFT_OPTIMAL_MULTIPLIER as f32;
+        let start_y = -2939.7f32;
+        let final_y = start_y + dy;
+        assert!(final_y > UPPER_DECK_Y,
+            "PU(0,+18) dy={dy:.1} from y={start_y} -> y={final_y:.1}, deck={UPPER_DECK_Y}");
+    }
+
+    #[test]
+    fn pyr2_squish_pockets_match_neon_scan() {
+        assert!(PYR2_SQUISH_GAP_RANGE[0] >= 78.0, "gap min must exceed 78u floor-snap");
+        assert!(PYR2_SQUISH_GAP_RANGE[1] <= 150.0, "gap max must be <= 150u for INPUT_SQUISHED");
+        assert!(PYR2_SQUISH_TRACK_PHASE < PYR1_SQUISH_TRACK_PHASE,
+            "Pyramid 2 opens earlier (t_ph={}) than Pyramid 1 (t_ph={})",
+            PYR2_SQUISH_TRACK_PHASE, PYR1_SQUISH_TRACK_PHASE);
+        assert!(PYR2_SQUISH_FLOOR_H > BITFS_LAVA_Y,
+            "squish floor {} must be above lava {}", PYR2_SQUISH_FLOOR_H, BITFS_LAVA_Y);
+        assert!(PYR2_SQUISH_WEST_X[0] < PYR2_SQUISH_EAST_X[0],
+            "west pocket is further west");
+        let width_west = PYR2_SQUISH_WEST_X[1] - PYR2_SQUISH_WEST_X[0];
+        let width_east = PYR2_SQUISH_EAST_X[1] - PYR2_SQUISH_EAST_X[0];
+        assert!((width_west - 32.0).abs() < 1.0, "west pocket ~32u wide");
+        assert!((width_east - 32.0).abs() < 1.0, "east pocket ~32u wide");
     }
 }
