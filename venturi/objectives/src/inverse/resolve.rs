@@ -111,7 +111,7 @@ pub(super) fn hitbox(mem: &[u8], obj: usize) -> Option<(f32, f32, f32)> {
     (r.is_finite() && h.is_finite() && down.is_finite() && r > 0. && h > 0.).then_some((r, h, down))
 }
 
-fn overlap(mem: &[u8], o: &Obj) -> Option<Volume> {
+pub(super) fn overlap(mem: &[u8], o: &Obj) -> Option<Volume> {
     let mario = pointer(mem, addrs().gMarioStates as usize + MARIO_marioObj)?;
     let (mr, mh, md) = hitbox(mem, mario)?;
     let (r, h, d) = hitbox(mem, object_address(o))?;
@@ -326,6 +326,7 @@ fn resolve(
     }
     match binding.kind {
         BoundKind::RngSteer => return rng_steer::bind(st, binding),
+        BoundKind::DynLaunch => return dyn_launch::bind(st, mem, binding, coin_star_only),
         BoundKind::DynGeo => return dynamic::bind(st, mem, binding),
         BoundKind::Wallclip | BoundKind::PusherClip => return clip::bind(st, mem, binding),
         BoundKind::EnemyLure => return enemy::bind(st, mem, binding),

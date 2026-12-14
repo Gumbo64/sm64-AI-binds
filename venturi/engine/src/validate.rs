@@ -480,6 +480,17 @@ fn collect_authored_names(node: &Value, out: &mut Vec<String>) {
 
 fn walk_directives(node: &Value, path: &str, findings: &mut Vec<Finding>) {
     if let Some(p) = node.get("params").and_then(Value::as_object) {
+        if node.get("kind").and_then(Value::as_str) == Some("DynPlatformRide") {
+            use objective_scattershot::objectives::dyn_platform::DynPlatformRide;
+            let spatial = ["grid_log2", "boss_grid_log2", "y_grid_log2", "yaw_sectors", "sectors"]
+                .iter().any(|key| p.get(*key).is_some_and(|v| v.as_u64() != Some(0)));
+            if spatial || DynPlatformRide::VALUES > 12 || p.get("phase_bins").is_some_and(|v|
+                !matches!(v.as_u64(), Some(2..=4))) {
+                findings.push(Finding { severity: Severity::Error, code: "dyn_platform_bloat",
+                    path: format!("{path}.params"), message: "DynPlatformRide requires zero grid and at most 12 values".into(),
+                    hint: "Remove spatial and sector grids and use phase_bins 2..4.".into() });
+            }
+        }
         if let Some(raw) = p.get("bound_directives")
             && let Err(e) = objective_scattershot::objective::parse_bindings(raw) {
             findings.push(Finding { severity: Severity::Error, code: "invalid_bound_directive",

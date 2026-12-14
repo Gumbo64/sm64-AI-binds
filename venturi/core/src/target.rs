@@ -30,6 +30,8 @@ fn unit(a: Point) -> Point {
     scale(a, 1.0 / a[0].hypot(a[1]).hypot(a[2]))
 }
 
+fn default_horizon() -> u16 { 240 }
+
 /// A live object interaction. Board, Cross and Exit refer to collision surfaces.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 pub enum ContactMode {
@@ -70,6 +72,19 @@ pub enum TargetVolume {
         yaw: u16,
         frames: u16,
     },
+    DynLaunch {
+        platform_bhv: String,
+        slot: Option<u16>,
+        dest: Box<TargetVolume>,
+        #[serde(default)]
+        allow_gp_trigger: bool,
+        #[serde(default)]
+        allow_edge_grind: bool,
+        #[serde(default)]
+        allow_wallkick: bool,
+        #[serde(default = "default_horizon")]
+        horizon: u16,
+    },
     Platform {
         beh_hint: String,
     },
@@ -105,6 +120,8 @@ pub enum BoundKind {
     RngSteer,
     #[serde(rename = "Inverse::DynGeo")]
     DynGeo,
+    #[serde(rename = "Inverse::DynLaunch")]
+    DynLaunch,
     #[serde(rename = "Inverse::Arc")]
     Arc,
     #[serde(rename = "Inverse::Wallkick")]
@@ -127,6 +144,7 @@ impl BoundKind {
     pub fn name(self) -> &'static str {
         match self {
             Self::RngSteer => "Inverse::RngSteer",
+            Self::DynLaunch => "Inverse::DynLaunch",
             Self::DynGeo => "Inverse::DynGeo",
             Self::InverseGoTo => "Inverse::GoTo",
             Self::Arc => "Inverse::Arc",
@@ -170,6 +188,9 @@ impl BoundDirective {
             return Err("weight must be finite and nonnegative");
         }
         self.target.validate()?;
+        if matches!(self.kind, BoundKind::DynLaunch) != matches!(self.target, TargetVolume::DynLaunch { .. }) {
+            return Err("Inverse::DynLaunch requires a DynLaunch target");
+        }
         if self.actor_slot.is_some() && !matches!(self.kind, BoundKind::EnemyLure | BoundKind::PusherClip) {
             return Err("actor_slot requires EnemyLure or PusherClip");
         }
@@ -186,7 +207,7 @@ impl BoundDirective {
         }
         if let Some(target) = &self.next_target {
             target.validate()?;
-            if target.explicit().is_none() || matches!(self.kind, BoundKind::EnemyLure | BoundKind::RngSteer | BoundKind::DynGeo) {
+            if target.explicit().is_none() || matches!(self.kind, BoundKind::EnemyLure | BoundKind::RngSteer | BoundKind::DynGeo | BoundKind::DynLaunch) {
                 return Err("next_target requires an explicit Box, Slab or Cylinder on a movement binding");
             }
         }
@@ -220,6 +241,13 @@ impl TargetVolume {
     pub fn validate(&self) -> Result<(), &'static str> {
         let finite = |p: &Point| p.iter().all(|x| x.is_finite());
         match self {
+            Self::DynLaunch { platform_bhv, dest, horizon, .. } => {
+                if platform_bhv.trim().is_empty() || !(1..=4096).contains(horizon)
+                    || !matches!(dest.as_ref(), Self::ActiveStar | Self::Box { .. } | Self::Cylinder { .. } | Self::Platform { .. }) {
+                    return Err("DynLaunch requires behavior, horizon 1..4096 and ActiveStar, Box, Cylinder or Platform destination");
+                }
+                dest.validate()
+            }
             Self::Box { min, max }
                 if !finite(min)
                     || !finite(max)
