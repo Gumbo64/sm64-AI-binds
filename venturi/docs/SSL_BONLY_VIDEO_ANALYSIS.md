@@ -212,3 +212,55 @@ Instead of searching full 20-minute / 8-hour runs end-to-end, chain short bounde
   1. **Stage 7A (Opening):** Collect `20` natural coins (`Crazy Box #1` `5c` + `Fly Guy #1` `2c` + `Pokey #1` `5c` + `1 Goomba` `1c` + `Red Coin Box` `2c` + `Pokey #2` `5c`), leaving 2 Goombas alive.
   2. **Stage 7B (Repeatable Single-Cycle Solver × 26):** Use **offline Python/GPU RNG screening** (`65,114` states!) to pre-compute the exact `(throw_x, throw_z, throw_yaw)` that hits the pillar base at `FramesSinceReleased == 900` AND the set `S_coins` of RNG seeds that send all 3 coins around the right of the hill to Mario's intercept line. Then for each cycle `k = 1..26`, run a short Venturi stage (using `BOnly::SleepSandRng` + `BOnly::CorkBoxCycle`) to hit Goomba #1 → Goomba #2 throw pose → Goomba #3 right-of-hill intercept on `rng ∈ S_coins` → Tweester `(1017, -200, 3832)` turnaround (`>3,000u` respawn)!
   3. **Stage 7C (Finale):** At `98` coins, kill the final 2 Goombas (`99 → 100`) → punch onto adjacent sand slope → backwards slide → `B` rollout into `SSL:7`!
+
+---
+
+## 6. Spawning Displacement, Pre-Entry Angle Carryover (`m->twirlYaw`) & Manual Frame-0 Generation Guide
+
+> **Why this matters for recreating the runs from Frame 0:** When re-building SSL B-Only TASes from fresh power-on seeds (with different `rng`, `gt`, and save history), you must know **which** spawn/entry parameters are hard-locked by SM64, **which** actually carry over across levels (and were exploited by Pannenkoek), and **how to dial each one manually from Frame 0 with zero RAM edits**.
+
+### A. What Pannenkoek Says About Spawning Angles & Displacement (`-7VhlsqeeqI.webm`)
+
+1. **Course-Entry Spawn Position & Spawn Angle (`06:20–20:00`, `22:40`):**
+   - Pannen emphasizes that every level's fixed spawn angle (`startAngle[1]`) dictates whether a course is even viable (e.g., WF & SL punch straight into signs, RR aligns onto the carpet, PSS has zero spacing variance).
+   - **C-source proof for SSL (`levels/ssl/script.c:93`, `level_update.c:381–400`, `mario.c:965`, `mario_actions_cutscene.c:1009–1050`):**
+     * SSL's Area 1 entry node (`0x0A`, `bhvSpinAirborneWarp`) hard-sets `startPos = (653, 1038, 6566)` and `startAngle = (0, +16384, 0)` (`+90.00°` East).
+     * `init_mario_after_warp()` copies `startPos`/`startAngle`, calls `init_mario()`, and calls `set_mario_action(m, ACT_SPAWN_SPIN_AIRBORNE, 0)`, which forces `m->forwardVel = 2.0f`.
+     * `act_spawn_spin_airborne()` ignores **all** controller input (`B`, `A`, `Z`, stick) and lands Mario deterministically at **`(699.50, 38.00, 6566.00)`, `yaw = +16384` (`+90°`), `ACT_IDLE` at `+39f`**.
+     * **Bottom line:** Mario's own SSL spawn `(x, y, z)` and initial `faceAngle[1]` have **zero pre-entry displacement** (unlike door warps or certain painting-entry courses).
+2. **Cross-Level Pre-Entry Twirl Angle Carryover — `m->twirlYaw` (`43:10`, `pannen_08.mp3`):**
+   - **Verbatim Pannen explanation (`43:10`):** *"Now I land on the pyramid facing the perfect angle. The way I got this angle is because earlier in the run, before I even entered Shifting Sand Land, I fought Bowser, and I held Bowser at just the right angle. Now the variable for that doesn't get cleared between levels, and so it ends up influencing the angle that Mario lands the twirl at."*
+   - **Exact C-source proof (`types.h:289`, `mario.c:1797–1852`, `mario_actions_object.c:376,388`, `mario_actions_airborne.c:705`, `mario_actions_automatic.c:818`, `mario_actions_stationary.c:1060–1065`):**
+     * `init_mario()` resets `faceAngle`, `angleVel`, `pos`, `vel`, `forwardVel`, etc., **but NEVER resets `m->twirlYaw` (`gMarioStates[0] + 0x3A`, `s16`)** — in fact, **no line in the entire SM64 codebase ever zeroes `m->twirlYaw`!**
+     * In **`act_holding_bowser()`**, whenever Mario tilts the stick (`intendedMag > 20.0f`), SM64 writes **`m->twirlYaw = m->intendedYaw;`**.
+     * Later, inside SSL, **`act_twirling()`** (Fly Guy bounce-twirl) and **`act_tornado_twirling()`** (Tweester) do **`m->twirlYaw += m->angleVel[1];`** starting from that carried-over value, and **`act_twirl_land()`** finishes with **`m->faceAngle[1] += m->twirlYaw;`**!
+     * **Impact across ALL 3 SSL stars:** Not only did Pannen deliberately use `m->twirlYaw` in `SSL:1` for the pyramid landing, **every** Fly Guy twirl (`SSL:1`, `SSL:2`) and Tweester landing (`SSL:1`, `SSL:2`, `SSL:7`) adds `m->twirlYaw` into `m->faceAngle[1]`!
+     * **Live WASM measurement on our own alternate seeds (`us_ssl_act1_alt_rng_gt.m64` & `us_ssl_act2_alt_rng_gt.m64`):** Both enter SSL with **`m->twirlYaw = -22742` (`-124.93°`)** still sitting in `gMarioStates[0] + 0x3A` from earlier in `us_v135`!
+3. **In-Level Star-Spawn 1-Frame Overshoot Displacement (`45:10–46:15`, `pannen_09.mp3`):**
+   - When Klepto drops `SSL:1` (`spawn_default_star(-5550, 300, -930)`), a bug moves the star **1 frame past its target point** along its flight direction — displacing its final resting `(x, z)` depending on which side Klepto was struck from (spawning from the East/Oasis pillar shifts it slightly West, breaking the 2-step Crazy Box #2 arc).
+4. **In-Level Enemy/Tweester State & Entry RNG/GT Phase (`37:40`, `47:20`):**
+   - `gRandomSeed16` on SSL Frame 1 governs `bhvJumpingBox` vertical hop timing (`jumping_box.inc.c:20`), `bhvFlyGuy` / `bhvBobomb` / `bhvGoomba` patrol & lunge timings, and `bhvKlepto`'s migration timer (`oKleptoTimeUntilTargetChange = random_linear_offset(300, 300)`).
+   - `bhvTweester` remembers `oMoveAngleYaw` and `oTweesterScaleTimer` across hide/re-emerge cycles inside SSL (`tweester.inc.c:29–35`).
+
+---
+
+### B. Complete Audit of Pre-Entry State & How to Generate Any Spawning Difference Manually from Frame 0 (Zero RAM Edits)
+
+Every single cross-level variable that affects SSL B-only execution can be dialed deterministically from Frame 0 before entering SSL:
+
+| Pre-Entry Variable | Address / Field | What It Controls in SSL | How to Generate Manually from Frame 0 (Zero RAM Edits) |
+|---|---|---|---|
+| **1. `m->twirlYaw` (`s16`)** | `gMarioStates[0] + 0x3A` | Adds directly into `m->faceAngle[1]` on `ACT_TWIRL_LAND` (every Fly Guy bounce-twirl & Tweester landing in `SSL:1`, `SSL:2`, `SSL:7`!) | **Exact 16-bit (`0.0055°`) method (Bowser Hold):** Enter BitDW (or BitFS) right before SSL, grab Bowser's tail (`ACT_HOLDING_BOWSER`), tilt stick (`intendedMag > 20.0f`) to exact `intendedYaw = θ_target` (`cameraYaw + atan2s(-sy, sx)`) on frame `t-1` (since `act_holding_bowser` checks `INPUT_B_PRESSED` *before* writing `m->twirlYaw = m->intendedYaw`), then press `B` on frame `t` to release Bowser. Walk to SSL without entering `ACT_TWIRLING` / `ACT_TORNADO_TWIRLING`.<br>**Fast non-Bowser method:** Enter any nearby twirl (e.g., CCM Spindrift or a prior SSL Tweester/Fly Guy) and vary `A`-hold frames (`0x2000` vs `0x1800` spin rate) + landing height so `twirlYaw = (twirlYaw_0 + Σ angleVel[1]) mod 65536` lands near your target, then exit to Castle Basement and re-enter SSL. |
+| **2. `gRandomSeed16` (`u16`)** | `gRandomSeed16` | Crazy Box #1 hop phase, Fly Guy #1 / Bob-omb #2 / Goomba knockback timing, Pokey behavior, Klepto `oKleptoTimeUntilTargetChange` (`300..599`) | **In Castle Basement (`L6A3`) right before entering the SSL wall:** Insert 1–3 frame stick/jump tweaks or delay `k` frames before touching the SSL wall warp (`venturi/tools/ssl_bonly_make_alt_seeds.py`). Walking/landing dust + ambient basement RNG sweep arbitrary 16-bit seeds. *(Waiting on Act Select does **NOT** advance `gRandomSeed16`!)* |
+| **3. `gGlobalTimer` (`u32`)** | `gGlobalTimer` | Global-timer-indexed object oscillations & periodic ticks | **Pure `Δgt` without changing `gRandomSeed16`:** Wait `k` neutral frames on the **SSL Act Select screen** before pressing `A` (`+k` to `gGlobalTimer`, `Δrng = 0`).<br>**Joint `Δgt` + `Δrng`:** Delay in Castle Basement before entering the SSL wall. |
+| **4. Course Act & Save Mask** | `gCurrActNum`, SSL star bits | **Act 1:** Klepto holds Star 1, NO SE Tweesters.<br>**Act 4/5/6 (requires ≥3 SSL stars):** Spawns extra Tweesters at `(1017, -200, 3832)` and `(3066, -200, 400)`! | Select desired Act (`1` vs `4`) on the Act Select screen (requires a power-on save prefix with ≥3 SSL stars collected to unlock Act 4 — extend `tools/ssl_bonly_make_alt_seeds.py` to export `us_ssl_act4_alt_rng_gt.m64`). |
+
+#### Exact Closed-Form Formula for Dialing `m->twirlYaw` Before Entering SSL
+Suppose a B-only replay inside SSL enters `ACT_TWIRLING` (or `ACT_TORNADO_TWIRLING`) with airborne facing `faceAngle_air`, accumulates `Δ_spin = Σ angleVel[1]` across all twirl + `ACT_TWIRL_LAND` frames, and currently lands facing `yaw_cur = (faceAngle_air + twirlYaw_cur + Δ_spin) mod 65536`, whereas you want Mario to land facing `yaw_want`. Because `Δ_spin` depends only on duration and `A`-input (always `0` in B-only!), you can solve directly for the exact required pre-SSL Bowser-hold stick angle:
+
+$$\text{twirlYaw}_{\text{target}} = \bigl(\text{twirlYaw}_{\text{cur}} + (\text{yaw}_{\text{want}} - \text{yaw}_{\text{cur}})\bigr) \bmod 65536$$
+
+Then in BitDW/BitFS before entering SSL:
+1. Grab Bowser (`ACT_HOLDING_BOWSER`), read `cameraYaw = m->area->camera->yaw` on frame `t-1`.
+2. Choose `(sx, sy)` with `mag > 20` such that `cameraYaw + atan2s(-sy, sx) ≈ twirlYaw_target` (adjustable to `±1` angle unit by micro-rotating Lakitu camera yaw via `C-Left`/`C-Right` or walking 1f before grabbing Bowser!).
+3. Press `B` on frame `t` (`ACT_RELEASING_BOWSER`), exit/die or collect key, walk to Castle Basement, and enter SSL — **zero RAM edits, Frame-0 verifiable, and completely independent of `gRandomSeed16` / `gGlobalTimer`!**
