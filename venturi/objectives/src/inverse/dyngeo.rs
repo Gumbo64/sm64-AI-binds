@@ -1766,6 +1766,42 @@ mod tests {
         let behind = [-200.0f32, 0.0, 0.0];
         assert_eq!(p.arrival(|at| (at[0] - behind[0]).abs() / 10.0, 60), None);
     }
+
+    #[test]
+    fn rotating_platform_carry_and_pu_launch_inverse_are_exact() {
+        // 1. 3D ZXY forward + inverse exact cancellation (platform_displacement.c).
+        let carry = RotatingPlatformCarry {
+            pivot: [100.0, 200.0, -300.0],
+            face_angle: [512, 4096, -256],
+            angle_vel: [128, 256, -64],
+            platform_vel: [4.0, 0.0, -2.0],
+        };
+        let target = [3_407_872.0 + 150.0, 250.0, -300.0]; // 52 PUs out in +X!
+        let step_off = carry.solve_inverse(target);
+        let carried = carry.apply(step_off);
+        for i in 0..3 {
+            assert!((carried[i] - target[i]).abs() < 1.5, "axis {i}: {carried:?} vs {target:?}");
+        }
+        assert!((carried[0] - step_off[0]).hypot(carried[2] - step_off[2]) > 80_000.0);
+
+        // 2. Yaw-only PU launch inverse + quarter-step collision-cell validation.
+        // At 52 PUs (3,407,872u), delta_yaw = 16 (1/4096 turn) rotates by ~5,227u while keeping
+        // both pre-carry and post-carry coordinates inside valid (-8192..8192) PU floor cells!
+        let plan = solve_rotating_platform_pu_launch_inverse(
+            [0.0, 0.0, 0.0],
+            16,
+            [400.0, 400.0],
+            52..=52,
+            [0.0, 0.0, 0.0],
+        )
+        .expect("PU=52 should yield valid carried & quarter-step position");
+        assert_eq!(plan.pu, [52, 52]);
+        assert!(plan.qstep_valid);
+        assert!(plan.displacement_mag > 4_000.0, "mag={}", plan.displacement_mag);
+        let check = solve_rotating_platform_carry_inverse([0.0, 0.0, 0.0], 16, plan.carried_xz);
+        assert!((check[0] - plan.step_off_xz[0]).abs() < 1e-2);
+        assert!((check[1] - plan.step_off_xz[1]).abs() < 1e-2);
+    }
 }
 /// Snapshot at the end of an object update. The chase and slam depend on
 /// Mario. Start the deterministic forecast once the slab has landed.
@@ -2187,4 +2223,180 @@ impl Checkerboard {
         };
         true
     }
+}
+
+// ---------------------------------------------------------------------------
+// 7. Rotating Platform 1-Extra-Frame Carry & PU Magnification (Claim 1.16)
+// ---------------------------------------------------------------------------
+
+/// `mtxf_rotate_zxy_and_translate`'s 3x3 rotation part (`math_util.c:272-299`),
+/// using SM64's exact 4096-entry sine/cosine lookup (`sins`/`coss`).
+pub fn mtxf_rotate_zxy(rot: [i16; 3]) -> Mat3 {
+    let [sx, _, cx] = super::quarter_step::direction(rot[0]);
+    let [sy, _, cy] = super::quarter_step::direction(rot[1]);
+    let [sz, _, cz] = super::quarter_step::direction(rot[2]);
+    [
+        [cy * cz + sx * sy * sz, cx * sz, -sy * cz + sx * cy * sz],
+        [-cy * sz + sx * sy * cz, cx * cz, sy * sz + sx * cy * cz],
+        [cx * sy, -sx, cx * cy],
+    ]
+}
+
+#[inline]
+fn linear_transpose_mul(m: &Mat3, v: [f32; 3]) -> [f32; 3] {
+    [
+        m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2],
+        m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2],
+        m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2],
+    ]
+}
+
+/// Exact `apply_platform_displacement(TRUE, platform)` (`platform_displacement.c:92-167`).
+///
+/// Because `object_list_processor.c:673` invokes `apply_mario_platform_displacement()`
+/// *before* `bhv_mario_update()` and *before* `update_mario_platform()` refreshes
+/// `gMarioPlatform`, Mario receives **1 extra frame** of displacement on frame `t`
+/// after standing within `< 4u` of the platform at the end of frame `t - 1`.
+/// At PU distance `r ~ P * 65536` (e.g. `52 PUs = 3.4M` units), `currentObjectOffset`
+/// is NOT `s16`-truncated, magnifying small rotations into `O(r * sin(Δθ))` warps.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RotatingPlatformCarry {
+    pub pivot: Point,
+    /// Platform's `oFaceAngle{Pitch,Yaw,Roll}` *after* its frame-`t` update.
+    pub face_angle: [i16; 3],
+    /// Platform's `oAngleVel{Pitch,Yaw,Roll}` applied on frame `t`.
+    pub angle_vel: [i16; 3],
+    /// Platform's `[oVelX, 0.0, oVelZ]` applied before rotation.
+    pub platform_vel: Point,
+}
+
+impl RotatingPlatformCarry {
+    fn old_rot(&self) -> [i16; 3] {
+        [
+            self.face_angle[0].wrapping_sub(self.angle_vel[0]),
+            self.face_angle[1].wrapping_sub(self.angle_vel[1]),
+            self.face_angle[2].wrapping_sub(self.angle_vel[2]),
+        ]
+    }
+
+    /// Forward `apply_platform_displacement`: maps pre-carry `pos` to post-carry `pos`.
+    pub fn apply(&self, pos: Point) -> Point {
+        let x = pos[0] + self.platform_vel[0];
+        let y = pos[1];
+        let z = pos[2] + self.platform_vel[2];
+        if self.angle_vel == [0, 0, 0] {
+            return [x, y, z];
+        }
+        let off = [x - self.pivot[0], y - self.pivot[1], z - self.pivot[2]];
+        let old_m = mtxf_rotate_zxy(self.old_rot());
+        let rel = linear_transpose_mul(&old_m, off);
+        let new_m = mtxf_rotate_zxy(self.face_angle);
+        let new_off = linear_mul(&new_m, rel);
+        [
+            self.pivot[0] + new_off[0],
+            self.pivot[1] + new_off[1],
+            self.pivot[2] + new_off[2],
+        ]
+    }
+
+    /// Exact 3D inverse: returns the pre-carry `pos` (step-off world coordinate)
+    /// that lands at `target` after one frame of `apply_platform_displacement`.
+    pub fn solve_inverse(&self, target: Point) -> Point {
+        if self.angle_vel == [0, 0, 0] {
+            return [
+                target[0] - self.platform_vel[0],
+                target[1],
+                target[2] - self.platform_vel[2],
+            ];
+        }
+        let target_off = [
+            target[0] - self.pivot[0],
+            target[1] - self.pivot[1],
+            target[2] - self.pivot[2],
+        ];
+        let new_m = mtxf_rotate_zxy(self.face_angle);
+        let rel = linear_transpose_mul(&new_m, target_off);
+        let old_m = mtxf_rotate_zxy(self.old_rot());
+        let pre_off = linear_mul(&old_m, rel);
+        [
+            self.pivot[0] + pre_off[0] - self.platform_vel[0],
+            self.pivot[1] + pre_off[1],
+            self.pivot[2] + pre_off[2] - self.platform_vel[2],
+        ]
+    }
+}
+
+/// Yaw-only closed-form inverse `R(-delta_yaw)` for `solve_rotating_platform_carry_inverse`:
+/// given `pivot`, `delta_yaw` (`oAngleVelYaw`), and desired post-carry `target_xz`,
+/// returns the exact pre-carry `step_off_xz`!
+pub fn solve_rotating_platform_carry_inverse(
+    pivot: Point,
+    delta_yaw: i16,
+    target_xz: [f32; 2],
+) -> [f32; 2] {
+    let [s, _, c] = super::quarter_step::direction(delta_yaw);
+    let dx = target_xz[0] - pivot[0];
+    let dz = target_xz[1] - pivot[2];
+    // Forward yaw matrix: out_x = c*dx + s*dz, out_z = -s*dx + c*dz; inverse transposes!
+    [
+        pivot[0] + c * dx - s * dz,
+        pivot[2] + s * dx + c * dz,
+    ]
+}
+
+/// SoA-friendly result for batched PU rotating-platform launch inverse search.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RotatingPlatformPuPlan {
+    pub pu: [i32; 2],
+    pub step_off_xz: [f32; 2],
+    pub carried_xz: [f32; 2],
+    pub displacement_mag: f32,
+    pub qstep_valid: bool,
+}
+
+/// Scans `(px, pz)` in `pu_range` (at `65536u` PU spacing) to find a step-off position
+/// that (1) lies in valid `(-8192..8192)` collision cells, (2) maps via the 1-extra-frame
+/// rotation `delta_yaw` around `pivot` onto `target_xz` (in main-map or matching PU), and
+/// (3) keeps all 4 subsequent quarter-steps `q ∈ {1..=4}` of `qstep_vel` inside valid cells.
+pub fn solve_rotating_platform_pu_launch_inverse(
+    pivot: Point,
+    delta_yaw: i16,
+    target_xz: [f32; 2],
+    pu_range: std::ops::RangeInclusive<i32>,
+    qstep_vel: Point,
+) -> Option<RotatingPlatformPuPlan> {
+    const PU: f32 = 65536.0;
+    let mut best: Option<RotatingPlatformPuPlan> = None;
+    for px in pu_range.clone() {
+        for pz in pu_range.clone() {
+            if px == 0 && pz == 0 {
+                continue;
+            }
+            let world_target = [target_xz[0] + px as f32 * PU, target_xz[1] + pz as f32 * PU];
+            let step_off_xz = solve_rotating_platform_carry_inverse(pivot, delta_yaw, world_target);
+            let step_off = [step_off_xz[0], pivot[1], step_off_xz[1]];
+            let carried = [world_target[0], pivot[1], world_target[1]];
+            if !super::quarter_step::in_collision_cells(step_off)
+                || !super::quarter_step::in_collision_cells(carried)
+            {
+                continue;
+            }
+            let path = super::quarter_step::quarters(carried, qstep_vel);
+            let qstep_valid = (1..=4).all(|q| super::quarter_step::in_collision_cells(path[q]));
+            if !qstep_valid {
+                continue;
+            }
+            let disp = (carried[0] - step_off[0]).hypot(carried[2] - step_off[2]);
+            if best.is_none_or(|b| disp > b.displacement_mag) {
+                best = Some(RotatingPlatformPuPlan {
+                    pu: [px, pz],
+                    step_off_xz,
+                    carried_xz: [carried[0], carried[2]],
+                    displacement_mag: disp,
+                    qstep_valid,
+                });
+            }
+        }
+    }
+    best
 }
