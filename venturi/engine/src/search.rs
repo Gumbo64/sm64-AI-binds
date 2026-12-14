@@ -3164,6 +3164,74 @@ mod frontier_tests {
         assert!(repeats > 650);
         assert!(frontier_pick(lanes.iter(), &archive.cells, &mut rng, true, &hist, |_| false).is_none());
     }
+
+    #[test]
+    fn v145_calibrated_priors_stop_q4_starvation() {
+        let mut archive = crate::tests::archive().with_groups(vec![0, 1], true)
+            .with_milestone_masks(vec![0, 1], vec![], vec![], vec![], vec![], vec![], vec![], vec![]);
+        // Reproduce the live regime: Q1 has ~50k cells (many v0), Q4 has ~25k
+        // cells (42% yield). v144 gave Q4 only 5.3% of picks despite 42% yield.
+        // Interleave visited/unvisited so the lane tail always has fresh cells
+        // (matching real search where new arrivals append at the tail).
+        let q1_end = 50_000i32;
+        let q4_start = 75_000i32;
+        let n = 100_000i32;
+        for i in 0..n {
+            let lane = if i < q1_end { 0 } else if i < q4_start { 1 + i % 5 } else { 6 + i % 5 };
+            let frame = if i < q1_end { 100 } else if i < q4_start { 500 } else { 800 };
+            let f = Found { key: vec![(1, 0, lane), (1, 1, i)], group: 1, ..Default::default() };
+            let (id, _) = archive.insert(f, frame as u32, 0, &[], 0, false).unwrap();
+            // Interleave: even-indexed cells are visited, odd unvisited (keeps
+            // fresh cells in the tail of every lane for frontier_pick's check).
+            let is_visited = i % 3 != 0; // ~67% visited overall
+            if is_visited {
+                if i < q1_end {
+                    archive.cells[id].visits = 5.;
+                    archive.cells[id].succ = 1.3; // 26% rate
+                } else if i < q4_start {
+                    archive.cells[id].visits = 5.;
+                    archive.cells[id].succ = 1.5; // 30%
+                } else {
+                    archive.cells[id].visits = 5.;
+                    archive.cells[id].succ = 2.1; // 42%
+                }
+            }
+        }
+        // Set lane evidence matching actual improvement rates
+        for l in archive.groups[1].lanes.iter_mut() {
+            if l.cells.is_empty() { continue; }
+            let first_frame = archive.cells[l.cells[0] as usize].frames;
+            if first_frame < 250 {
+                l.visits = 500.; l.succ = 130.; // 26%
+            } else if first_frame < 750 {
+                l.visits = 300.; l.succ = 90.; // 30%
+            } else {
+                l.visits = 250.; l.succ = 105.; // 42%
+            }
+        }
+        // Hist matching v144 regime: v0=24%, v1-3=28%, v4-15=31%, v16+=27%
+        let hist = [(55781u64, 13389), (18047, 5053), (13497, 4184), (5720, 1544)];
+        let mut rng = SmallRng::seed_from_u64(145);
+        let mut q4 = 0usize;
+        let mut q1 = 0usize;
+        let total = 8192;
+        for _ in 0..total {
+            let id = frontier_pick(
+                archive.groups[1].lanes.iter(), &archive.cells, &mut rng,
+                true, &hist, |_| true,
+            ).unwrap();
+            let c = &archive.cells[id];
+            if c.frames >= 750 { q4 += 1; }
+            if c.frames < 250 { q1 += 1; }
+        }
+        let q4_pct = q4 as f64 * 100.0 / total as f64;
+        let q1_pct = q1 as f64 * 100.0 / total as f64;
+        eprintln!("v145 calibration: Q4={q4_pct:.1}% Q1={q1_pct:.1}% (of {total} picks)");
+        // v145: Q4 must get >10% of picks (was 5.3% in v144)
+        assert!(q4_pct > 10.0, "Q4 starvation not fixed: {q4_pct:.1}%");
+        // v145: Q1 must not get >65% (was 61.1% in v144)
+        assert!(q1_pct < 65.0, "Q1 still dominates: {q1_pct:.1}%");
+    }
 }
 
 #[cfg(test)]

@@ -204,8 +204,8 @@ def _sample_cells(buf, k, lane_k):
     samples = torch.where(active, (flags >> 2) & 31, 0).float()
     spent = samples * (flags >> 7).float()
 
-    # Rust sends a two-count parent prior, potentially asymmetric. Weight
-    # posterior means by visits so fresh priors contribute no lane evidence.
+    # Pool lane evidence from visited cells only (visits * mean weights
+    # posterior means so fresh priors contribute no lane evidence).
     def pool(size, index, *fields):
         data = torch.stack(fields)
         return data.new_zeros((len(fields), size)).scatter_add_(1, index.expand_as(data), data).unbind()
@@ -214,9 +214,17 @@ def _sample_cells(buf, k, lane_k):
     lane_fail = (lane_tot - lane_succ).clamp_min_(0.)
     disc = 200. / lane_tot.clamp_min(200.)
     la, lb = 1. + lane_succ * disc, 1. + lane_fail * disc
-    w = 2. * lane_tot / (lane_tot + 8.)
-    a_eb = a + (w * la / (la + lb)).index_select(0, inv_lane)
-    b_eb = b + (w * lb / (la + lb)).index_select(0, inv_lane)
+    # v145: Replace baked-in CPU prior with live lane-calibrated prior.
+    # Approximate observed successes by stripping the prior component:
+    # obs_succ = visits * mean, obs_fail = visits * (1-mean).
+    # Exact for 0-visit cells (obs_succ=0) and asymptotically exact for
+    # many-visit cells where the 2-count prior is negligible.
+    obs_succ = visits * mean
+    obs_fail = visits - obs_succ
+    lane_rate = (la / (la + lb)).clamp(0.02, 0.98).index_select(0, inv_lane)
+    a_eb = (2.0 * lane_rate + obs_succ).clamp_min_(1e-3)
+    b_eb = (2.0 * (1 - lane_rate) + obs_fail).clamp_min_(1e-3)
+    mean_eb = a_eb / (a_eb + b_eb)
 
     typical = (lane_spent.sum() / lane_n.sum().clamp_min(1.)).clamp_min(1.)
     lane_cost = (lane_spent + 4. * typical) / (lane_n + 4.)
@@ -241,7 +249,7 @@ def _sample_cells(buf, k, lane_k):
     score, score2 = scores.unbind()
     k1 = max(1, k // 2)
     k2 = k - k1
-    picks = _visit_topk(score, mean, visits, k1, active)
+    picks = _visit_topk(score, mean_eb, visits, k1, active)
     if lane_k:
         local_ids = torch.arange(rows.size(0), device="cuda")
         packed = ((score2 * 8.e8).long() << 32) | local_ids
@@ -271,7 +279,7 @@ def _sample_cells(buf, k, lane_k):
         picks = torch.cat((picks, local))
         k2 -= winners.numel()
     if k2:
-        picks = torch.cat((picks, _visit_topk(score2, mean, visits, k2, active)))
+        picks = torch.cat((picks, _visit_topk(score2, mean_eb, visits, k2, active)))
     perm = torch.rand(k, device="cuda").argsort()
     return picks.index_select(0, perm).int()
 
