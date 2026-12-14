@@ -5953,12 +5953,14 @@
           {
             "kind": "SLPost100cStarApproach",
             "name": "SLPost100cStarApproach",
-            "doc": "v111/v112: post-SL:7 finish-leg ladder (<= 12v, zero spatial grid, no seeds/gt). 100% silent outside L10A1, before SL:7 and once SL:1 + SL:5 are both owned. v112: while SL:5 (red-coin star) is missing and red_coins < 8 it is a red-coin-only ladder min(d_red / 400u, 7) to the nearest live bhvRedCoin, else SILENT (never the anchor: v111 JP run1/run1b alternated 1,230u reds <-> 5,650u anchor and collected 0 reds in 4,800f). Once 8/8 reds (or SL:5 owned, e.g. US SL:1) value = min(dist / 700u, 11) to the nearest unowned star object, else the red-coin-star anchor [5080, 1024, -60].",
+            "doc": "US finish approach only. One field, five 180u tiers per tangible spawned star (SL:7 then SL:5). Silent at 900u and beyond, during dances and without the target.",
             "params": {
               "level": 10,
               "area": 1,
-              "step": 700.0,
-              "tiers": 12
+              "star_bhvs": ["bhvSpawnedStarNoLevelExit", "bhvStarSpawnCoordinates"],
+              "max_dist": 900.0,
+              "step": 180.0,
+              "tiers": 5
             }
           },
           {

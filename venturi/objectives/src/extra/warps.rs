@@ -514,7 +514,9 @@ impl WarpEnter {
             (_, r) => r as f32 * 10.0,
         };
         let name = info.map_or_else(|| format!("{:?} {}", b.zone(), o.id), |w| w.name.to_string());
-        WarpEnter { id: o.id, zone: b.zone(), pos: home, kind, name, info, radius, fading }
+        // Ordinary holes are stationary and can have zero oHome.
+        let pos = if kind == "WarpHole::Enter" { o.pos } else { home };
+        WarpEnter { id: o.id, zone: b.zone(), pos, kind, name, info, radius, fading }
     }
 
     fn dest(&self) -> Option<(u16, u8)> {
@@ -601,6 +603,10 @@ impl Objective for WarpEnter {
     fn base_criteria(&self, s: &St) -> bool {
         s.zone() == self.zone
             && self.applies_in_level(s)
+            // Give ordinary holes a local approach window beyond the touch
+            // radius. Pipes, fading teleports and named hub goals stay global.
+            && (self.kind != "WarpHole::Enter"
+                || (!s.action_has(ACT_FLAG_RIDING_SHELL) && s.dist(self.pos) <= self.radius + 1200.0))
             && self.info.is_none_or(|w| {
                 req_met(w.req, s)
                     // lblj: the trap floor checks no stars; behind the 8-star door it's open.
@@ -1624,6 +1630,30 @@ mod tests {
         assert!(!d_wf.allows_hub_target(&s_lobby, LEVEL_CCM as u16));
         assert!(d_wf.allows_hub_target(&s_in_wf, LEVEL_CCM as u16));
         assert!(!d_wf.allows_hub_target(&s_in_wf, LEVEL_WF as u16));
+    }
+
+    #[test]
+    fn ordinary_warp_holes_require_local_off_shell_approach() {
+        use crate::extra::testkit::obj;
+        for (level, pos) in [(LEVEL_SL, [569., 2150., 1336.]), (LEVEL_CCM, [-181., 2918., -1486.])] {
+            let mut s = St { level: level as u16, area: 1, pos, ..Default::default() };
+            let mut hole = obj("bhvWarp", 67, pos, 0, 0);
+            hole.home = [0.; 3];
+            let warp = WarpEnter::new(&s, &hole);
+            assert_eq!(warp.kind(), "WarpHole::Enter");
+            assert!(warp.base_criteria(&s));
+            for action in [0x2081_0446, 0x0281_089A, 0x0081_089B] {
+                s.action = action;
+                assert!(!warp.base_criteria(&s));
+            }
+            s.action = 0;
+            s.pos[1] += 2000.;
+            assert!(!warp.base_criteria(&s));
+            s.pos = [-491., 1194., -5340.];
+            assert!(!warp.base_criteria(&s));
+            let tp = obj("bhvFadingWarp", 68, pos, 0, 0);
+            assert!(WarpEnter::new(&s, &tp).base_criteria(&s));
+        }
     }
 
     /// v108: a Bowser-class warp is only offered in the castle hubs and the
