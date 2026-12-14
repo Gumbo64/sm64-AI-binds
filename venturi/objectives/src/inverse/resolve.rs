@@ -171,8 +171,130 @@ pub fn bind(
     bind_for_search(st, mem, binding, guide, false)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RejectReason {
+    Zone,
+    Dist,
+    VelOrAction,
+    PhaseOrRng,
+    NoSolution,
+    Other,
+}
+
+impl RejectReason {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Zone => "Zone",
+            Self::Dist => "Dist",
+            Self::VelOrAction => "VelOrAction",
+            Self::PhaseOrRng => "PhaseOrRng",
+            Self::NoSolution => "NoSolution",
+            Self::Other => "Other",
+        }
+    }
+}
+
+// Scope collection to actual expansion picks. The binding adapter calls
+// bind_for_search through a fixed Option API shared with non-search clients.
+type Rejects = Vec<(&'static str, &'static str)>;
+thread_local! {
+    static REJECTS: std::cell::RefCell<Option<Rejects>> = const { std::cell::RefCell::new(None) };
+}
+
+impl InverseGoTo {
+    pub fn capture_rejects<T>(resolve: impl FnOnce() -> T) -> (T, Rejects) {
+        struct Restore(Option<Rejects>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                REJECTS.set(self.0.take());
+            }
+        }
+        let _guard = Restore(REJECTS.replace(Some(Vec::new())));
+        (resolve(), REJECTS.take().unwrap_or_default())
+    }
+}
+
+// Classify only failed bindings. Never repeat a solver or read WASM again.
+fn reason(s: &St, b: &BoundDirective) -> RejectReason {
+    use RejectReason::*;
+    use obrrt_core::target::ContactMode;
+    match &b.target {
+        TargetVolume::PedroLaunch { slot } => return if s.level != 14 {
+            Zone
+        } else if s.ttc_speed != dyngeo::TTC_SPEED_RANDOM {
+            PhaseOrRng
+        } else if s.hdist(dynamic::PEDRO) >= 24. {
+            Dist
+        } else if !matches!(s.action, 0x0300_0888 | 0x0000_0479) {
+            VelOrAction
+        } else {
+            let Some(bob) = s.objects().iter().find(|o| o.slot == *slot && o.bhv_name() == "bhvTTCPendulum") else {
+                return Other;
+            };
+            if dist(s.pos, bob.pos) >= 1500. {
+                Dist
+            } else if !(64..=160).contains(&bob.timer) {
+                PhaseOrRng
+            } else if (s.pos[1] - dynamic::PEDRO[1]).abs() >= 1. {
+                Dist
+            } else {
+                NoSolution
+            }
+        },
+        TargetVolume::TtcFastDraw { .. } if s.zone() != (14, 1) => return Zone,
+        TargetVolume::Contact { mode, behavior, slot, .. }
+            if matches!(behavior.as_str(), "bhvSmallBully" | "bhvBigBully")
+                && matches!(mode, ContactMode::Launch | ContactMode::Throw) => {
+            if !s.controllable() || s.holding {
+                return VelOrAction;
+            }
+            let Some(o) = s.objects().iter().find(|o| o.slot == *slot && o.bhv_name() == behavior) else {
+                return Other;
+            };
+            let dy = (s.pos[1] - o.pos[1]).abs();
+            return match mode {
+                ContactMode::Launch if o.action >= 100 => VelOrAction,
+                ContactMode::Launch if s.hdist(o.home) > 1000. || dy > 300. => Dist,
+                ContactMode::Throw if !(0..=3).contains(&o.action) => VelOrAction,
+                ContactMode::Throw if s.hdist(o.pos) > 900. || dy > 350. => Dist,
+                _ => Other,
+            };
+        }
+        TargetVolume::ElevatorRide { slot } if s.floor_obj != Some(*slot) => return VelOrAction,
+        _ => {}
+    }
+    match b.kind {
+        BoundKind::RngSteer if !s.controllable() => VelOrAction,
+        BoundKind::RngSteer => PhaseOrRng,
+        BoundKind::Cannon if s.action != ACT_IN_CANNON || s.action_state != 2 => VelOrAction,
+        BoundKind::Wallkick if !s.action_has(ACT_FLAG_AIR) => VelOrAction,
+        BoundKind::Arc if matches!(s.action, ACT_IN_CANNON | ACT_FLYING) => VelOrAction,
+        BoundKind::EnemyLure if !s.controllable() => VelOrAction,
+        BoundKind::InverseGoTo => Other,
+        _ => NoSolution,
+    }
+}
+
 /// Search steering respects the atlas's current 100-coin routing lane.
 pub fn bind_for_search(
+    st: &St,
+    mem: &[u8],
+    binding: &BoundDirective,
+    guide: Option<Volume>,
+    coin_star_only: bool,
+) -> Option<Box<dyn Objective>> {
+    let result = resolve(st, mem, binding, guide, coin_star_only);
+    if result.is_none() && binding.weight > 0. {
+        REJECTS.with_borrow_mut(|events| {
+            if let Some(events) = events {
+                events.push((binding.kind.name(), reason(st, binding).name()));
+            }
+        });
+    }
+    result
+}
+
+fn resolve(
     st: &St,
     mem: &[u8],
     binding: &BoundDirective,
@@ -304,4 +426,52 @@ pub fn bind_for_search(
         pickup,
         next_target: binding.next_target.as_ref().and_then(TargetVolume::explicit),
     }))
+}
+
+#[cfg(test)]
+mod telemetry_tests {
+    use super::*;
+
+    fn binding(kind: BoundKind, target: TargetVolume) -> BoundDirective {
+        BoundDirective {
+            kind, target, weight: 1., next_target: None, actor_slot: None,
+            min_speed: None, target_yaw: None, required_action: None,
+        }
+    }
+
+    #[test]
+    fn reject_capture_is_scoped_and_does_not_change_binding() {
+        let st = St::default();
+        let wall = binding(BoundKind::Wallkick, TargetVolume::Box { min: [0.; 3], max: [5.; 3] });
+        let rng = binding(BoundKind::RngSteer, TargetVolume::TtcFastDraw { slot: 12 });
+        assert!(bind(&st, &[], &wall, None).is_none());
+        let (inner, outer) = InverseGoTo::capture_rejects(|| {
+            assert!(bind(&st, &[], &wall, None).is_none());
+            let (_, inner) = InverseGoTo::capture_rejects(|| bind(&st, &[], &rng, None));
+            assert!(bind(&st, &[], &wall, None).is_none());
+            inner
+        });
+        assert_eq!(inner, [("Inverse::RngSteer", "Zone")]);
+        assert_eq!(outer, [("Inverse::Wallkick", "VelOrAction"); 2]);
+        assert!(InverseGoTo::capture_rejects(|| ()).1.is_empty());
+    }
+
+    #[test]
+    fn pedro_rejections_follow_the_launch_gates() {
+        let b = binding(BoundKind::DynGeo, TargetVolume::PedroLaunch { slot: 12 });
+        let mut s = St { level: 14, area: 1, ttc_speed: 0, ..Default::default() };
+        let reject = |s: &St| {
+            let (result, events) = InverseGoTo::capture_rejects(|| bind(s, &[], &b, None));
+            assert!(result.is_none());
+            assert_eq!(events[0].0, "Inverse::DynGeo");
+            events[0].1
+        };
+        assert_eq!(reject(&s), "PhaseOrRng");
+        s.ttc_speed = dyngeo::TTC_SPEED_RANDOM;
+        assert_eq!(reject(&s), "Dist");
+        s.pos = dynamic::PEDRO;
+        assert_eq!(reject(&s), "VelOrAction");
+        s.action = 0x0300_0888;
+        assert_eq!(reject(&s), "Other");
+    }
 }
