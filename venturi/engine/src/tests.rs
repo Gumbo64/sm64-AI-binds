@@ -1804,7 +1804,7 @@ fn us_meadow_handoff_keys_the_live_red_approach() {
             seen.extend(values);
         }
     }
-    assert_eq!(seen.len(), 6);
+    assert_eq!(seen.len(), 5);
     s.coins = 60;
     s.action = 0;
     assert!(of(&t.key(&s), harvest).is_empty());
@@ -3403,8 +3403,8 @@ fn v109_sl_course_anti_hijack_rules_and_last_coin_lens() {
                 }
             }
         }
-        // US v127 separates 97/98/99 with three red buckets. JP retains v116.
-        let expected = if rom == "us" { 5 * 3 } else { 4 * 2 };
+        // US v148 parity-aware: coin_tiers=6 x red_buckets=3. JP retains v116.
+        let expected = if rom == "us" { 6 * 3 } else { 4 * 2 };
         assert_eq!(seen.len(), expected, "{rom} SLMeadowLastCoin: {seen:?}");
         // Use 91c so the lens is active on both ROMs (US min_coins=91, JP min_coins=85).
         let mut five = sl(91, false);

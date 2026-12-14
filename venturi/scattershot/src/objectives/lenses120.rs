@@ -2025,8 +2025,17 @@ impl Objective for SLMeadowHarvest {
 /// Separate a committed return from a crossing in the wrong direction.
 /// Position only gates the lens. The key has three pickup milestones and
 /// one approach bit relative to the live red, independent of world yaw.
+///
+/// v148 / Fable #18: when `parity_above` is set, coins `>= parity_above`
+/// replace the alignment bit with a parity bit (`coins & 1`), so an
+/// odd-parity 93c approach (single-cutscene `dt=+4` merge) can never be
+/// overwritten by an even-parity 92c state that happens to reach the same
+/// spatial cell faster. Total value range stays at 6v.
 #[derive(Deserialize)]
-pub struct SLMeadowRed6Exit {}
+pub struct SLMeadowRed6Exit {
+    #[serde(default)]
+    pub parity_above: Option<i16>,
+}
 
 impl Objective for SLMeadowRed6Exit {
     fn fields(&self) -> &[&'static str] {
@@ -2046,7 +2055,12 @@ impl Objective for SLMeadowRed6Exit {
         let (x, z) = (st.yaw as f32 * std::f32::consts::TAU / 65536.0).sin_cos();
         let aligned = st.forward_vel > 0.0 && dx * x + dz * z > 0.5 * dx.hypot(dz);
         let tier = i32::from(st.coins >= 85) + i32::from(st.coins >= 93);
-        cx.put(0, tier * 2 + i32::from(aligned));
+        let second = if self.parity_above.is_some_and(|t| st.coins >= t) {
+            (st.coins & 1) as i32
+        } else {
+            i32::from(aligned)
+        };
+        cx.put(0, tier * 2 + second);
         cx.all_children();
     }
 }
@@ -2130,6 +2144,39 @@ pub fn last_coin_rem_tier5(coins: i16) -> i32 {
     }
 }
 
+/// v148 / Fable #18: 6-tier parity-aware variant separating 93c (ODD, single-cutscene
+/// `dt=+4` merge at Red #8) from 94c (EVEN, `dt=0` double-cutscene `+115f` trap).
+///
+/// Credit to the community SL 100c brute-forcer `sm64_us_gfxtest_260125` for the
+/// meadow shell-routing framework that exposed the parity-critical `93c -> Red #6`
+/// transition.
+///
+/// Exact Cutscene Merge Law (Neon #2 `b3c1ac1`): collecting Red #8 at `F_red8` sets
+/// `RedStarCtrl[s62]` to `oAction=1, oTimer=0`; it needs 4 un-stopped ticks before
+/// spawning `RedStar`. If `dt = F_100c - F_red8 ∈ {0,1,2,3}` (even parity: 98c on
+/// Red #8 = dt=0), `100cStar` freezes `RedStarCtrl` for 101f, then `RedStar` plays
+/// a second 115f cutscene (total +115f penalty). ONLY `dt=+4` (odd parity: 97c on
+/// Red #8, then +1 Spindrift coin 4 frames later) merges both into a single 101f
+/// cutscene.
+///
+/// Tiers (`6 * 3 = 18v <= 24v`):
+/// - `0`: 91..92c or 94c (even parity at Red #6, or pre-critical)
+/// - `1`: 93c (ODD → Red #6=95 → Red #7=97 → Red #8=99 → `dt=+4` single cutscene!)
+/// - `2`: 95..96c (past Red #6 corridor entry)
+/// - `3`: 97c (odd)
+/// - `4`: 98c (EVEN double-cutscene trap at Red #8!)
+/// - `5`: 99c (odd)
+pub fn last_coin_rem_tier6_parity(coins: i16) -> i32 {
+    match coins {
+        c if c >= 99 => 5,
+        98 => 4,
+        97 => 3,
+        95..=96 => 2,
+        93 => 1,
+        _ => 0,
+    }
+}
+
 /// v116: 2-bucket variant of [`last_coin_red_bucket`] (`< 7 / >= 7` reds).
 pub fn last_coin_red_bucket2(reds: i16) -> i32 {
     (reds >= 7) as i32
@@ -2174,6 +2221,7 @@ impl SLMeadowLastCoin {
         let tier = match self.coin_tiers {
             4 => last_coin_rem_tier4(st.coins),
             5 => last_coin_rem_tier5(st.coins),
+            6 => last_coin_rem_tier6_parity(st.coins),
             _ => last_coin_rem_tier(st.coins),
         };
         let (buckets, red) = if self.red_buckets == 2 {

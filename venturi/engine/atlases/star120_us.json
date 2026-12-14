@@ -5882,8 +5882,9 @@
           {
             "kind": "SLMeadowRed6Exit",
             "name": "SLMeadowRed6Exit",
-            "doc": "Shell return east of x=-2000 with five reds. 70..84, 85..92 and 93 coins crossed with alignment to the next live red (6 values).",
+            "doc": "v148 / Fable #18: Shell return east of x=-2000 with five reds. 70..84 and 85..92 coins crossed with alignment; 93c uses parity instead (coins & 1) so odd-parity 93c single-cutscene paths are never overwritten by even-parity 92c states (6 values). Credit: community SL 100c brute-forcer sm64_us_gfxtest_260125.",
             "params": {
+              "parity_above": 93,
               "bound_directives": [
                 {
                   "kind": "Inverse::SpeedBuild",
@@ -5916,13 +5917,13 @@
           {
             "kind": "SLMeadowLastCoin",
             "name": "SLMeadowLastCoin",
-            "doc": "v127+v148: coin_tiers=5 ([91..94/95..96/97/98/99]) x red_buckets=3 (<6/6..7/>=8) = <=15v. min_coins raised 85->91 to fix 93% lens_bloat (the 85..90c shell harvest produced a single degenerate tier-0 value across the entire meadow). (c=98,rc=7) double-cutscene traps can NEVER overwrite (c=97,rc=7) or (c=99,rc=8).",
+            "doc": "v148 / Fable #18: coin_tiers=6 parity-aware ([91..92,94/93-ODD/95..96/97/98/99]) x red_buckets=3 (<6/6..7/>=8) = <=18v. 93c (ODD) is in its own tier so the single-cutscene dt=+4 merge (93->Red#6=95->97->99->Spindrift=100) can NEVER be overwritten by a faster 94c (EVEN) path that leads to the +115f double-cutscene trap (94->96->98->100 dt=0). Credit: community SL 100c brute-forcer sm64_us_gfxtest_260125.",
             "params": {
               "level": 10,
               "area": 1,
               "min_coins": 91,
               "max_coins": 99,
-              "coin_tiers": 5,
+              "coin_tiers": 6,
               "red_buckets": 3,
               "bound_directives": [
                 {
