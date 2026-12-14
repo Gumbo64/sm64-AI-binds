@@ -237,6 +237,19 @@ def patch_behaviors(rom):
     )
     # Native overrides at 80306d44/80306e58 force the pendulum to slow.
     behaviors = "src/game/behaviors/"
+    # ABC 0x802F3C7C and 0x802F3C98 replace the sound and pickup reward.
+    patch(
+        behaviors + "mushroom_1up.inc.c",
+        """play_sound(SOUND_GENERAL_COLLECT_1UP, gGlobalSoundSource);
+        gMarioState->numLives++;""",
+        """if (gCurrLevelNum == LEVEL_BOB) {
+            play_sound(SOUND_MARIO_MAMA_MIA, gGlobalSoundSource);
+            gMarioState->health = 0;
+        } else {
+            play_sound(SOUND_GENERAL_COLLECT_1UP, gGlobalSoundSource);
+            gMarioState->numLives++;
+        }""",
+    )
     patch(behaviors + "ttc_pendulum.inc.c", "gTTCSpeedSetting == TTC_SPEED_RANDOM", "FALSE")
     patch(
         behaviors + "amp.inc.c",
