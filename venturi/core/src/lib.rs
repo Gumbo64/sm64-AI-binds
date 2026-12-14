@@ -1237,6 +1237,7 @@ pub mod hooks {
 pub struct ButtonConstraints {
     pub forbid: u16,
     pub hold: u16,
+    pub forbid_stick: bool,
 }
 
 impl ButtonConstraints {
@@ -1246,16 +1247,26 @@ impl ButtonConstraints {
             "--forbid-buttons (0x{forbid:04x}) and --hold-buttons (0x{hold:04x}) overlap on 0x{:04x}",
             forbid & hold
         );
-        Ok(Self { forbid, hold })
+        Ok(Self { forbid, hold, forbid_stick: false })
+    }
+
+    #[inline]
+    pub const fn with_forbid_stick(mut self, forbid_stick: bool) -> Self {
+        self.forbid_stick = forbid_stick;
+        self
     }
 
     pub const fn is_empty(self) -> bool {
-        self.forbid == 0 && self.hold == 0
+        self.forbid == 0 && self.hold == 0 && !self.forbid_stick
     }
 
     #[inline]
     pub const fn apply(self, mut pad: GamePad) -> GamePad {
         pad.button = (pad.button & !self.forbid) | (self.hold & !self.forbid);
+        if self.forbid_stick {
+            pad.stick_x = 0;
+            pad.stick_y = 0;
+        }
         pad
     }
 }
@@ -1321,5 +1332,11 @@ mod button_constraint_tests {
         let out = c.apply(GamePad::new(buttons::A_BUTTON | buttons::B_BUTTON, 42, -17));
         assert_eq!(out.button, buttons::B_BUTTON | buttons::Z_TRIG);
         assert_eq!((out.stick_x, out.stick_y), (42, -17));
+
+        let bonly = ButtonConstraints::new(!buttons::B_BUTTON, 0).unwrap().with_forbid_stick(true);
+        assert!(!bonly.is_empty());
+        let clamped = bonly.apply(GamePad::new(buttons::A_BUTTON | buttons::B_BUTTON | buttons::Z_TRIG, 80, -64));
+        assert_eq!(clamped.button, buttons::B_BUTTON);
+        assert_eq!((clamped.stick_x, clamped.stick_y), (0, 0));
     }
 }

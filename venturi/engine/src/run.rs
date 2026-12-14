@@ -132,6 +132,8 @@ pub struct Args {
     pub forbid_buttons: u16,
     /// `--hold-buttons <MASK|NAMES>`: buttons always held on search-generated inputs (e.g. `A` for 0.5xA).
     pub hold_buttons: u16,
+    /// `--forbid-stick`: force neutral `(0, 0)` analog stick on all search-generated inputs (e.g. 1-bit B-only).
+    pub forbid_stick: bool,
 }
 
 pub fn atlas_search_help() -> &'static str {
@@ -262,7 +264,7 @@ impl Args {
         let (mut select, mut ga_target, mut harvest, mut no_auto_speed, mut promote_under, mut max_save_mb) =
             (None, None, None, false, None, None);
         let (mut grid_add, mut params, mut rng_targets, mut directives, mut policy_seed) = (None, None, None, None, false);
-        let (mut forbid_buttons, mut hold_buttons) = (0u16, 0u16);
+        let (mut forbid_buttons, mut hold_buttons, mut forbid_stick) = (0u16, 0u16, false);
         // A flag given twice is a mistake (which one wins?): reject it.
         let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut transplants = Vec::new();
@@ -354,6 +356,7 @@ impl Args {
                 "--policy-seed" => policy_seed = true,
                 "--forbid-buttons" => forbid_buttons = obrrt_core::parse_button_mask(&val()?)?,
                 "--hold-buttons" => hold_buttons = obrrt_core::parse_button_mask(&val()?)?,
+                "--forbid-stick" => forbid_stick = true,
                 s if s.starts_with("--") => bail!("unknown option {s} (run with --help for usage)"),
                 s if s.starts_with('-') && s.len() > 1 && s.parse::<f64>().is_err() => {
                     bail!("unknown option {s} (options start with --; run with --help for usage)")
@@ -451,6 +454,7 @@ impl Args {
             policy_seed,
             forbid_buttons,
             hold_buttons,
+            forbid_stick,
         })
     }
 }
@@ -498,7 +502,9 @@ pub fn config_from_args(
         (None, Some(v)) => parse_num("OSS_SAVE_BUDGET_MB", &v)?,
         (None, None) => crate::archive::DEFAULT_SAVE_BUDGET_MB,
     };
-    c.buttons = obrrt_core::ButtonConstraints::new(args.forbid_buttons, args.hold_buttons)?;
+    c.forbid_stick = args.forbid_stick;
+    c.buttons = obrrt_core::ButtonConstraints::new(args.forbid_buttons, args.hold_buttons)?
+        .with_forbid_stick(args.forbid_stick);
     let sp = &mut c.speed;
     sp.keep_guide = args.keep_guide;
     sp.no_auto_speed = args.no_auto_speed;
