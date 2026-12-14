@@ -100,4 +100,4 @@ Python: `python3 tools/venturi_cli.py ...` auto-re-execs into the project venv. 
 - Entry point: `sm64-AI-binds/.agents/skills/venturi-framework-intuition/SKILL.md` (or `.agents/skills/oss2-framework-intuition/SKILL.md`)
 - Atlas / Lenses / Directives: `venturi-atlas-design`, `venturi-lenses-bucketing`, `venturi-directives-eta`
 - Stitching / Reordering / RNG / GPU: `venturi-stitching-reordering`, `venturi-gpu-tooling`, `venturi-replay-analysis`, `sm64-engine-physics-jp-us`
-- Human tutorial & current state: `docs/HUMAN_TUTORIAL.md`, `docs/FRAMEWORK_OVERVIEW.md`, `docs/SWARM_HANDOFF_FINAL.md`
+- Human tutorial, telemetry triage & current state: `docs/TELEMETRY_PLAYBOOK.md`, `docs/HUMAN_TUTORIAL.md`, `docs/FRAMEWORK_OVERVIEW.md`, `docs/SWARM_HANDOFF_FINAL.md`
