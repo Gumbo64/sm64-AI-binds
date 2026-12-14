@@ -59,6 +59,9 @@ pub(super) fn bind(
     mode: ContactMode,
     target: Point,
 ) -> Option<Box<dyn Objective>> {
+    if slot == u16::MAX {
+        return TransferGoal::bind(s, behavior, mode, target, b.weight);
+    }
     let o = s
         .objects()
         .iter()
@@ -1096,12 +1099,901 @@ impl Objective for Contact {
     }
 }
 
+// A Contact with the wildcard slot opts into a behavior-selected transfer.
+// Resolve once, then retain the actual slot and behavior across pickup (which
+// can change oHome) and reject a coin/respawner reusing the same slot.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Transfer {
+    Skim,
+    Bulldoze,
+    Wake,
+    Heavy,
+    Clip,
+    Fling,
+}
+
+#[derive(Clone, Copy)]
+struct TransferGoal {
+    maneuver: Transfer,
+    actor: u16,
+    behavior: &'static str,
+    bomb: Option<u16>,
+    target: Point,
+    weight: f64,
+}
+
+fn nearest<'a>(s: &'a St, behavior: &str, range: f32) -> Option<&'a Obj> {
+    s.objects()
+        .iter()
+        .filter(|o| o.bhv_name() == behavior && dist(o.pos, s.pos) <= range)
+        .min_by(|a, b| dist(a.pos, s.pos).total_cmp(&dist(b.pos, s.pos)))
+}
+
+fn actor<'a>(s: &'a St, slot: u16, behavior: &str) -> Option<&'a Obj> {
+    s.objects()
+        .iter()
+        .find(|o| o.slot == slot && o.bhv_name() == behavior)
+}
+
+fn drive(s: &St, dx: f32, dz: f32, mag: f32, button: u16) -> GamePad {
+    let angle = (dx as f64).atan2(dz as f64) - s.cam_yaw as f64 * std::f64::consts::TAU / 65536.;
+    GamePad::new(
+        button,
+        (mag as f64 * angle.sin()).round() as i8,
+        (-mag as f64 * angle.cos()).round() as i8,
+    )
+}
+fn turn_error(s: &St, yaw: i16) -> u16 {
+    s.yaw.wrapping_sub(yaw).unsigned_abs()
+}
+
+fn approach_grab(s: &St, o: &Obj, slow: f32, reach: f32, speed: f32, mag: f32) -> GamePad {
+    let [dx, _, dz] = sub(o.pos, s.pos);
+    let d = dx.hypot(dz);
+    if d > slow {
+        drive(s, dx, dz, 127., 0)
+    } else if d > reach && s.forward_vel <= speed {
+        drive(s, dx, dz, mag, 0)
+    } else if d <= reach
+        && s.forward_vel < 24.
+        && matches!(
+            s.action,
+            0x0c400201 | solver::WALKING | 0x04000445 | 0x0400044a | 0x0c00023d
+        )
+    {
+        drive(s, dx, dz, 60., B_BUTTON)
+    } else {
+        GamePad::default()
+    }
+}
+
+impl TransferGoal {
+    fn bind(
+        s: &St,
+        behavior: &str,
+        mode: ContactMode,
+        target: Point,
+        weight: f64,
+    ) -> Option<Box<dyn Objective>> {
+        use Transfer::*;
+        let maneuver = match (behavior, mode) {
+            ("bhvBobomb", Pound) => Skim,
+            ("bhvGoomba", Launch) => Bulldoze,
+            ("bhvChuckya", Launch) => Wake,
+            ("bhvChuckya", Throw) => Heavy,
+            ("bhvChuckya", AirThrow) => Clip,
+            ("bhvHeaveHo", Launch) => Fling,
+            _ => return None,
+        };
+        let o = nearest(s, behavior, 4000.)?;
+        let bomb = if maneuver == Bulldoze {
+            Some(nearest(s, "bhvBobomb", 2200.)?.slot)
+        } else {
+            None
+        };
+        let goal = Self {
+            maneuver,
+            actor: o.slot,
+            behavior: o.bhv_name(),
+            bomb,
+            target,
+            weight,
+        };
+        goal.base_criteria(s)
+            .then(|| Box::new(goal) as Box<dyn Objective>)
+    }
+    fn live(self, s: &St) -> Option<&Obj> {
+        actor(s, self.actor, self.behavior)
+    }
+    fn policy(self, buttons: ButtonConstraints) -> PadPolicy {
+        PadPolicy::new(move |states, _| {
+            let s = states.last().unwrap();
+            let pad = match self.maneuver {
+                Transfer::Skim => self.skim(states, s),
+                Transfer::Bulldoze => self.bulldoze(states, s),
+                Transfer::Wake => self.wake(states, s),
+                _ => self.lift(states, s),
+            };
+            buttons.apply(pad)
+        })
+    }
+
+    // The target is the departure corner. Stage just inside the edge,
+    // accounting for the lateral push on the first free bomb update.
+    fn skim(self, states: &[St], s: &St) -> GamePad {
+        let [cliff, floor, edge] = self.target;
+        let [x, y, z] = s.pos;
+        let idle = GamePad::default();
+        let full = |a, b| drive(s, a, b, 127., 0);
+        let bomb = self.live(s);
+        let dz = z - edge;
+        let dx = x - cliff;
+        if states.iter().any(|p| p.action == GROUND_POUND) && y == floor && s.floor_y == floor {
+            if s.holding {
+                return if s.action == 0x0c00023e {
+                    drive(s, 0., 1., 12., 0)
+                } else {
+                    idle
+                };
+            }
+            // Clear the blast before turning inland.
+            if bomb.is_none() && states.iter().rev().take(8).all(|p| self.live(p).is_none()) {
+                return full(-0.3, 1.);
+            }
+            return if s.forward_vel > 0.05 && turn_error(s, -16384) > 12000 {
+                idle
+            } else {
+                full(-1., 0.05)
+            };
+        }
+        let Some(o) = bomb else { return idle };
+        if s.holding
+            && o.action == 3
+            && matches!(
+                s.action,
+                DIVE | 0x385 | 0x04000471 | solver::FREEFALL | GROUND_POUND
+            )
+        {
+            if s.action == DIVE {
+                return full(0.85, 1.);
+            }
+            if dx <= 0. {
+                let pound = y <= floor - 111. && !states.iter().any(|p| p.action == GROUND_POUND);
+                return drive(
+                    s,
+                    -1.,
+                    if dz < 94. { 4.2 } else { 0.15 },
+                    127.,
+                    if pound { Z_TRIG } else { 0 },
+                );
+            }
+            let inward = if s.action == 0x385 {
+                if dz < 1. { 0.16 } else { -0.10 }
+            } else if dx <= 436. {
+                if s.floor_y != floor {
+                    3.8
+                } else if dx <= 76. {
+                    return idle;
+                } else if dz > 2. {
+                    -0.1
+                } else {
+                    0.35
+                }
+            } else if s.floor_y == floor {
+                if dz > 1.5 {
+                    -0.35
+                } else if dz > 0.6 {
+                    -0.05
+                } else {
+                    0.16
+                }
+            } else if y <= floor - 12. || dz < -1.8 {
+                0.85
+            } else if dz < -1. {
+                0.45
+            } else {
+                0.16
+            };
+            return full(-1., inward);
+        }
+        if o.action == 3 {
+            if s.holding {
+                return idle;
+            }
+            // Timer four is the last opportunity to dive into the growing hitbox.
+            return if o.timer < 3 {
+                full(
+                    1.,
+                    if o.timer == 0 && dz > 1.2 {
+                        -0.15
+                    } else {
+                        0.064
+                    },
+                )
+            } else {
+                drive(s, 0.85, 1., 127., if o.timer == 4 { B_BUTTON } else { 0 })
+            };
+        }
+        let drop_x = cliff + 1456.;
+        if !s.holding {
+            if states.iter().any(|p| p.holding) {
+                return idle;
+            }
+            if o.pos[2] <= edge + 379. || o.action == 2 && o.timer >= 51 {
+                return approach_grab(s, o, 450., 135., 14., 80.);
+            }
+            let aim = if o.action == 2 {
+                [(drop_x - 220.).min(o.pos[0] + 40.), floor, edge + 179.]
+            } else {
+                o.behind(-220.)
+            };
+            return if s.hdist(aim) < 35. {
+                idle
+            } else {
+                full(aim[0] - x, aim[2] - z)
+            };
+        }
+        if s.action == 0x383 {
+            return idle;
+        }
+        let error = dz - 15.6;
+        let v = s.vel[2].abs();
+        let brake = v * (v + 1.) * 0.5;
+        if error > 10. {
+            return if brake + 18. >= error {
+                idle
+            } else {
+                drive(s, 0., -1., if error > 55. { 127. } else { 65. }, 0)
+            };
+        }
+        if error.abs() > 0.6 {
+            if brake + 1.2 >= error.abs() && s.forward_vel > 0.05 {
+                return idle;
+            }
+            return drive(
+                s,
+                0.,
+                -error.signum(),
+                if error.abs() > 4. {
+                    40.
+                } else if error.abs() > 1.5 {
+                    28.
+                } else {
+                    18.
+                },
+                0,
+            );
+        }
+        if turn_error(s, 16384) > 100 {
+            return if s.forward_vel < 0.5
+                && states
+                    .iter()
+                    .rev()
+                    .nth(1)
+                    .is_some_and(|p| p.forward_vel <= 0.05)
+            {
+                drive(s, 1., 0., 24., 0)
+            } else {
+                idle
+            };
+        }
+        let left = drop_x - x;
+        if left > 10. && s.forward_vel * (s.forward_vel + 1.) * 0.5 + 1.5 < left {
+            drive(
+                s,
+                1.,
+                0.,
+                if left > 85. {
+                    127.
+                } else if left > 25. {
+                    60.
+                } else {
+                    24.
+                },
+                0,
+            )
+        } else {
+            idle
+        }
+    }
+    fn bulldoze(self, states: &[St], s: &St) -> GamePad {
+        let [x, y, z] = s.pos;
+        let [wall, top, _] = self.target;
+        let idle = GamePad::default();
+        let full = |a, b| drive(s, a, b, 127., 0);
+        if y == top && s.floor_y == top {
+            return if x > wall - 146. {
+                drive(s, -1., 0., 90., 0)
+            } else {
+                idle
+            };
+        }
+        let Some(g) = self.live(s) else {
+            return full(-1., 0.);
+        };
+        let [gx, _, gz] = g.pos;
+        let dx = x - gx;
+        let dz = gz - z;
+        let Some(bomb_slot) = self.bomb else {
+            return idle;
+        };
+        let bomb = |p: &St| actor(p, bomb_slot, "bhvBobomb").map(|o| (o.action, o.timer));
+        let Some(held) = states.iter().position(|p| p.holding) else {
+            let Some(b) = actor(s, bomb_slot, "bhvBobomb") else {
+                return idle;
+            };
+            // On the outgoing arc, allow one lure run before the near-side pickup.
+            if !states.iter().any(|p| p.pos[2] > g.home[2] - 550.)
+                && !(b.pos[0] <= b.home[0] - 82.
+                    && b.pos[2] > b.home[2]
+                    && b.pos[2] < b.home[2] + 120.)
+            {
+                return idle;
+            }
+            if states
+                .iter()
+                .rev()
+                .any(|p| self.live(p).is_some_and(|o| o.pos[0] <= o.home[0] - 1121.))
+            {
+                return approach_grab(s, b, 260., 125., 16., 95.);
+            }
+            let mut tz = gz.clamp(g.home[2] - 301., g.home[2] + 249.);
+            if dx > -120. && dz.abs() < 160. {
+                tz = gz + if dz >= 0. { -240. } else { 240. }
+            }
+            let d = (-dx - 210.).hypot(tz - z);
+            return drive(
+                s,
+                -dx - 210.,
+                tz - z,
+                if d > 120. { 127. } else { d.floor().max(35.) },
+                0,
+            );
+        };
+        let carrying = &states[held..];
+        if s.action == 0x383 {
+            return idle;
+        }
+        let Some(boost) = carrying
+            .iter()
+            .position(|p| bomb(p).is_some_and(|(a, _)| a == 3))
+        else {
+            // Swing behind once, then lock the push axis using Mario's lateral error.
+            let behind = |p: &St| self.live(p).is_some_and(|o| p.pos[0] >= o.pos[0] + 125.);
+            if !carrying.iter().any(behind) {
+                let side = if gz < g.home[2] - 451. {
+                    1.
+                } else if gz > g.home[2] + 449. {
+                    -1.
+                } else if z >= gz {
+                    1.
+                } else {
+                    -1.
+                };
+                return full(185. - dx, if dx < 45. { dz + side * 140. } else { dz });
+            }
+            if !carrying.iter().any(|p| {
+                turn_error(p, -16384) <= 3500
+                    && self.live(p).is_some_and(|o| {
+                        (p.pos[2] - o.pos[2]).abs() <= 24. && p.pos[0] > o.pos[0] + 15.
+                    })
+            }) {
+                return full(
+                    if dz.abs() > 50. { -0.45 } else { -1. },
+                    (dz / 80.).clamp(-1.6, 1.6),
+                );
+            }
+            return full(-1., (dz * 0.012).clamp(-0.22, 0.22));
+        };
+        let ride = &carrying[boost..];
+        if !ride.iter().any(|p| p.action == ACT_HOLD_IDLE) {
+            return drive(
+                s,
+                -1.,
+                0.,
+                127.,
+                if !s.holding && bomb(s) == Some((3, 0)) {
+                    B_BUTTON
+                } else {
+                    0
+                },
+            );
+        }
+        if s.holding {
+            return full(1., 0.);
+        }
+        if let Some(b) = actor(s, bomb_slot, "bhvBobomb") {
+            return full(
+                1.,
+                if s.hdist(b.pos) < 280. {
+                    if z >= b.pos[2] { 0.6 } else { -0.6 }
+                } else {
+                    dz * 0.004
+                },
+            );
+        }
+        if ride.iter().rev().take(5).any(|p| bomb(p).is_some()) {
+            return full(1., 0.);
+        }
+        let dive = 1100.;
+        if !ride.iter().any(|p| {
+            self.live(p)
+                .is_some_and(|o| p.pos[0] - o.pos[0] >= dive + 40.)
+        }) {
+            return full(1., (dz + 165.) * 0.005);
+        }
+        if ride.iter().any(|p| p.action == DIVE) {
+            if g.action == 102 {
+                return full(-1., 0.);
+            }
+            let press = matches!(s.action, solver::DIVE_SLIDE | solver::ROLLOUT);
+            return drive(
+                s,
+                (-dx).min(-200.),
+                dz * 1.4,
+                127.,
+                if press { B_BUTTON } else { 0 },
+            );
+        }
+        // Limit the yaw lead so a fast U-turn does not enter braking.
+        if turn_error(s, ((-dx).atan2(dz) / RAD) as i16) > 10000 {
+            let angle = (s.yaw as f32 + 10000.) * RAD;
+            return full(angle.sin(), angle.cos());
+        }
+        let press = s.action == solver::WALKING
+            && s.forward_vel >= 29.1
+            && turn_error(s, -16384) < 3500
+            && dx <= dive;
+        drive(s, -dx, dz, 127., if press { B_BUTTON } else { 0 })
+    }
+
+    fn wake(self, states: &[St], s: &St) -> GamePad {
+        let idle = GamePad::default();
+        let Some(c) = self.live(s) else { return idle };
+        let [x, _, z] = s.pos;
+        let lip = self.target[0];
+        let offset = x - lip;
+        let hz = c.home[2];
+        let full = |a, b| drive(s, a, b, 127., 0);
+        if states.iter().any(|p| p.action == GRABBED) {
+            return idle;
+        }
+        match s.action {
+            0x0800034b | 0x54c => return full(1., 0.),
+            0x54d => return idle,
+            _ => {}
+        }
+        if !states.iter().any(|p| p.action == 0x0800034b) {
+            if s.floor_y != states[0].pos[1] {
+                // Once the wake radius is crossed pull back, even as distance increases.
+                return if states.iter().any(|p| p.hdist(c.home) < 1899.5)
+                    || states
+                        .iter()
+                        .rev()
+                        .take_while(|p| p.action == solver::FREEFALL)
+                        .count()
+                        >= 8
+                {
+                    full(1., 0.15)
+                } else {
+                    full(-1., 0.35)
+                };
+            }
+            if offset <= 54. && z >= hz - 381. {
+                return drive(s, -0.18, 1., 60., 0);
+            }
+            let (tx, tz) = if offset > 184. {
+                (94., hz - 451.)
+            } else {
+                (12., hz - 341.)
+            };
+            return drive(
+                s,
+                tx - offset,
+                tz - z,
+                if offset < 334. { 60. } else { 127. },
+                0,
+            );
+        }
+        if c.pos[0] < lip - 616. {
+            return idle;
+        }
+        match s.action {
+            solver::FREEFALL => drive(s, -0.1, 1., 127., B_BUTTON),
+            DIVE => full(0.45, 1.),
+            solver::DIVE_SLIDE => drive(s, 0.4, 1., 127., B_BUTTON),
+            solver::ROLLOUT => full(
+                if offset < 24. {
+                    1.
+                } else if offset > 52. {
+                    -0.85
+                } else {
+                    0.
+                },
+                0.6,
+            ),
+            _ => full(
+                if c.pos[2] - z <= 480. && s.forward_vel >= 18. {
+                    -0.1
+                } else {
+                    ((0.8 - offset) * 0.02).clamp(-0.14, 0.12)
+                },
+                1.,
+            ),
+        }
+    }
+    fn lift(self, states: &[St], s: &St) -> GamePad {
+        let Some(o) = self.live(s) else {
+            return GamePad::default();
+        };
+        // Ten stick pulses prime an escape. The last pulse selects the
+        // release direction while the actor spins in 1/32-turn steps.
+        if s.action == GRABBED && o.action == 1 && self.maneuver != Transfer::Fling {
+            let (start, release) =
+                if self.maneuver == Transfer::Heavy || states[0].pos[1] == self.target[1] {
+                    (49152, 34816)
+                } else {
+                    (32768, 18432)
+                };
+            let spin = states
+                .iter()
+                .rev()
+                .take_while(|p| {
+                    p.action == GRABBED && self.live(p).is_some_and(|a| a.yaw as u16 != start)
+                })
+                .count();
+            if spin > 0 && ((spin <= 20 && spin % 2 == 1) || o.yaw as u16 == release) {
+                return drive(s, -1., 0., 127., 0);
+            }
+        }
+        if states
+            .iter()
+            .any(|p| matches!(p.action, GRABBED | 0x010208bd | 0x010208be))
+        {
+            return GamePad::default();
+        }
+        if self.maneuver == Transfer::Fling {
+            return self.fling(states, s, o);
+        }
+        let dx = o.pos[0] - s.pos[0];
+        let [tx, _, tz] = sub(self.target, s.pos);
+        let toward = |a, b, press| drive(s, a, b, 127., if press { B_BUTTON } else { 0 });
+        let heavy = self.maneuver == Transfer::Heavy;
+        if s.holding {
+            if heavy {
+                let tz = tz - 31.15;
+                if tz > 20. {
+                    return toward(tx + 165., tz + 60., false);
+                }
+                if tx > 0. {
+                    return drive(s, 0., 0., 0., B_BUTTON);
+                }
+                if tx > -5. && s.action == ACT_HOLD_HEAVY_WALKING {
+                    return GamePad::default();
+                }
+                return toward(
+                    -1.,
+                    if tx < -22. {
+                        (tz * 0.24).clamp(-0.35, 0.35)
+                    } else {
+                        0.
+                    },
+                    false,
+                );
+            }
+            // For a same-height wall bypass, leave the side of the
+            // bridge just before the wall instead of crossing the south lip.
+            if states[0].pos[1] == self.target[1] {
+                let side = if tz < -95. {
+                    ((tx - 8.) / (-tz - 70.)).clamp(-1., 1.)
+                } else {
+                    0.24
+                };
+                return toward(side, -1., s.action == HOLD_FREEFALL);
+            }
+            return toward(
+                if tz > -115. {
+                    0.
+                } else {
+                    ((tx - 225.) / 110.).clamp(-1.65, 1.65)
+                },
+                -1.,
+                s.action == HOLD_FREEFALL,
+            );
+        }
+        if heavy && !states.iter().any(|p| p.holding) {
+            // Lure a charge across the deck, then approach from behind.
+            if dx > -95. {
+                return toward(tx + 290., o.home[2] - s.pos[2], false);
+            }
+            return approach_grab(s, o, 310., 206., 16., 90.);
+        }
+        if heavy {
+            if tx < 0. {
+                let error = -tz - 1.;
+                if s.forward_vel > 44. && tx > -40. {
+                    return toward(-1., -0.25, false);
+                }
+                if (s.action == HEAVY_THROW && tx < -50.) || s.action == solver::FREEFALL {
+                    let side =
+                        (4. * error + 0.03 + (s.yaw as f32 * RAD).cos() * (s.forward_vel + 15.))
+                            .clamp(0.18, 5.);
+                    return toward(-1., -side / 10. - 0.045, true);
+                }
+                if s.action == solver::DIVE_SLIDE {
+                    let outward =
+                        ((0.05 - 4. * error - s.vel[2]) / (s.forward_vel * 0.05)).clamp(0., 1.);
+                    return toward(-(1. - outward * outward).sqrt(), outward + 0.04, false);
+                }
+                return toward(-1., 0., false);
+            }
+            return toward(-1., -0.2, false);
+        }
+        if states.iter().any(|p| p.holding) {
+            return GamePad::default();
+        }
+        self.light_pickup(states, s, o)
+    }
+    fn light_pickup(self, states: &[St], s: &St, o: &Obj) -> GamePad {
+        // Dodge the first charge to the south and the return charge to the east.
+        // The previous throw defines the platform corner.
+        let Some(origin) = self.live(&states[0]) else {
+            return GamePad::default();
+        };
+        let base = origin.pos;
+        let dz = o.pos[2] - s.pos[2];
+
+        let [x, _, z] = s.pos;
+        let walk = |ax: f32, az: f32| {
+            let d = ax.hypot(az);
+            if d < 24. || d < s.forward_vel * s.forward_vel / 8. + 12. {
+                return GamePad::default();
+            }
+            drive(s, ax, az, if d < 100. { 55. } else { 127. }, 0)
+        };
+        // Punch across the lip. Resume from pause with a fresh B
+        // edge to dive before the pickup becomes a heavy carry.
+        if s.action == 0x800380 || s.action == solver::FREEFALL {
+            return drive(
+                s,
+                0.,
+                0.,
+                0.,
+                if s.play_mode == 2 {
+                    crate::extra::tech::pausebuf::resume_button(s)
+                } else {
+                    B_BUTTON
+                },
+            );
+        }
+        if states[0].pos[1] == self.target[1] {
+            // The actor is already by the rear edge on the bridge.
+            // Approach its west side and punch east, across the edge.
+            let west = base[0] - 185. - x;
+            if west < -35. {
+                return walk(west, base[2] - 125. - z);
+            }
+            if dz < -65. || dz > -43. {
+                return walk(west, dz + 53.);
+            }
+            if s.forward_vel.abs() > 0.5 {
+                return GamePad::default();
+            }
+            if turn_error(s, 12600) > 850 {
+                return drive(s, 1., 0.45, 24., 0);
+            }
+            return drive(s, 0., 0., 0., B_BUTTON | obrrt_core::buttons::START_BUTTON);
+        }
+        if o.action == 3 && o.timer < 99 {
+            return walk(base[0] - 548. - x, base[2] - 213. - z);
+        }
+        if o.pos[2] > base[2] - 550. && o.yaw as u16 > 32768 {
+            return if z > base[2] - 570. {
+                drive(s, 0.14, -1., 127., 0)
+            } else {
+                walk(base[0] - 120. - x, base[2] - 820. - z)
+            };
+        }
+        if o.pos[0] < base[0] - 475. && (o.yaw as u16) <= 24576 {
+            return walk(base[0] - 40. - x, base[2] - 780. - z);
+        }
+        if o.yaw as u16 > 24576 || o.pos[0] < base[0] - 475. {
+            return walk(base[0] - 103. - x, base[2] - 830. - z);
+        }
+        if o.pos[0] > base[0] - 100. && o.pos[2] < base[2] - 900. {
+            if dz < -215. {
+                return drive(
+                    s,
+                    if z > base[2] - 786. { -0.47 } else { 0.35 },
+                    -1.,
+                    if z > base[2] - 786. { 40. } else { 42. },
+                    0,
+                );
+            }
+            if s.forward_vel > 0. || s.action == 0x0400044a {
+                return GamePad::default();
+            }
+            if !matches!(s.action, 0xc400201 | 0xc400205) {
+                return GamePad::default();
+            }
+            if s.yaw < 0 {
+                return drive(s, 0.57, -1., 16., 0);
+            }
+            return drive(s, 0., 0., 0., B_BUTTON | obrrt_core::buttons::START_BUTTON);
+        }
+        GamePad::default()
+    }
+    // Draw the Heave-Ho past the landing lip, circle behind it, then
+    // accelerate into its scoop. Avoid punching below the dive threshold.
+    fn fling(self, states: &[St], s: &St, o: &Obj) -> GamePad {
+        let [tx, _, tz] = sub(self.target, s.pos);
+        let [dx, _, dz] = sub(o.pos, s.pos);
+        let lured = |p: &St| {
+            self.live(p)
+                .is_some_and(|a| a.pos[2] <= self.target[2] + 710.)
+        };
+        if !states.iter().any(lured) {
+            return drive(s, tx - 100., tz + 350., 127., 0);
+        }
+        if !states
+            .iter()
+            .skip_while(|p| !lured(p))
+            .any(|p| p.pos[2] >= self.target[2] + 2180.)
+        {
+            return drive(
+                s,
+                tx + if dz.abs() < 300. { 360. } else { 0. },
+                tz + 2300.,
+                127.,
+                0,
+            );
+        }
+        let attack = s.action == solver::DIVE_SLIDE
+            || (s.action == solver::WALKING && s.forward_vel >= 29.1 && dz < 0. && dz >= -1100.);
+        drive(
+            s,
+            dx,
+            dz,
+            127.,
+            if attack && s.prev_button & B_BUTTON == 0 {
+                B_BUTTON
+            } else {
+                0
+            },
+        )
+    }
+}
+
+impl Objective for TransferGoal {
+    fn kind(&self) -> &'static str {
+        "Inverse::EnemyLure"
+    }
+    fn key(&self) -> String {
+        format!(
+            "{}:{:?}:{}:{:?}",
+            self.kind(),
+            self.maneuver,
+            self.actor,
+            self.target
+        )
+    }
+    fn needs_objects(&self) -> bool {
+        true
+    }
+    fn obj_weight(&self, _: &St) -> f64 {
+        self.weight
+    }
+    fn base_criteria(&self, s: &St) -> bool {
+        !s.holding
+            && s.health > 0x100
+            && s.floor_y == s.pos[1]
+            && !s.action_has(obrrt_core::layout::ACT_FLAG_AIR)
+            && self.live(s).is_some()
+    }
+    fn eta(&self, s: &St, start: &St, m: &mut Mem) -> Eta {
+        use Transfer::*;
+        let expected = self.bomb.unwrap_or(self.actor);
+        if s.holding && s.held_slot != Some(expected) {
+            return Eta::Lost;
+        }
+        if s.zone() != start.zone() || s.health <= 0x100 || s.pos[1] < start.pos[1] - 300. {
+            return Eta::Lost;
+        }
+        let [x, y, z] = s.pos;
+        let [tx, ty, tz] = self.target;
+        let landed = y == s.floor_y && !s.action_has(obrrt_core::layout::ACT_FLAG_AIR);
+        let event = match self.maneuver {
+            Skim => s.action == GROUND_POUND && s.held_slot == Some(self.actor),
+            Bulldoze => s.action == solver::ROLLOUT,
+            Wake => s.action == 0x010208bd,
+            Heavy => s.action == HEAVY_THROW,
+            Clip => s.action == AIR_THROW,
+            Fling => s.action == 0x010208be,
+        };
+        if event {
+            m.flags = 1
+        }
+        if m.flags == 1
+            && landed
+            && y == ty
+            && match self.maneuver {
+                Skim => x < tx && z >= tz + 139. && !s.holding && self.live(s).is_none(),
+                Bulldoze | Wake => x < tx && s.action == 0x0c400201,
+                Heavy => x < tx - 100. && s.action == 0x0c400201,
+                Clip if start.pos[1] == ty => z < tz - 190.,
+                Clip => z <= tz && (x - tx).abs() <= 400.,
+                Fling => z <= tz && (x - tx).abs() <= 800.,
+            }
+        {
+            return Eta::Done;
+        }
+        if self.live(s).is_none() && m.flags == 0 {
+            return Eta::Lost;
+        }
+        Eta::Frames(if m.flags == 1 {
+            1. + frames_for(dist(s.pos, self.target))
+        } else {
+            200. + frames_for(dist(s.pos, self.target))
+        })
+    }
+    fn fixed(&self) -> Option<obrrt_core::Budget> {
+        Some(obrrt_core::Budget::Policy {
+            limit: OUTWARD_LIMIT,
+            policy: self.policy(ButtonConstraints::default()),
+        })
+    }
+    fn gen0_policies_with_buttons(
+        &self,
+        _: &St,
+        buttons: ButtonConstraints,
+    ) -> Vec<(usize, PadPolicy)> {
+        vec![(OUTWARD_LIMIT, self.policy(buttons))]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::extra::tech::testkit::obj;
     use obrrt_core::buttons::A_BUTTON;
     use std::sync::Arc;
+
+    #[test]
+    fn behavior_transfer_follows_selected_actor_and_requires_a_real_release() {
+        let mut s = St {
+            objects: Some(Arc::new(vec![
+                obj("bhvChuckya", 11, [0., 0., 900.], 1, 1),
+                obj("bhvChuckya", 27, [0., 0., 40.], 1, 1),
+            ])),
+            health: 0x880,
+            ..Default::default()
+        };
+        let name = "bhvChuckya";
+        assert_eq!(nearest(&s, name, 1000.).unwrap().slot, 27);
+        assert!(TransferGoal::bind(&s, name, Pound, s.pos, 1.).is_none());
+        let objective = TransferGoal::bind(&s, name, AirThrow, s.pos, 1.).unwrap();
+        let start = s.clone();
+        let mut mem = Mem::default();
+        assert!(matches!(
+            objective.eta(&s, &start, &mut mem),
+            Eta::Frames(_)
+        ));
+        s.action = HOLD_FREEFALL;
+        s.holding = true;
+        s.held_slot = Some(27);
+        let policy = &objective
+            .gen0_policies_with_buttons(&start, ButtonConstraints::new(A_BUTTON, 0).unwrap())[0]
+            .1;
+        assert_eq!(
+            policy.pad(&[start.clone(), s.clone()], &[]).button,
+            B_BUTTON
+        );
+        s.held_slot = Some(11);
+        assert!(matches!(objective.eta(&s, &start, &mut mem), Eta::Lost));
+        s = start.clone();
+        s.objects = Some(Arc::new(vec![obj("bhvGoomba", 27, [0.; 3], 1, 1)]));
+        assert!(matches!(objective.eta(&s, &start, &mut mem), Eta::Lost));
+    }
 
     #[test]
     fn exposed_edge_ignores_internal_floor_seams() {
