@@ -25,7 +25,8 @@ fn restored_atlas_bindings() -> anyhow::Result<()> {
             122375,
         )
     };
-    let mut game = obrrt_core::version::generator(&format!("{root}/{rom}"))?.create_game()?;
+    let generator = obrrt_core::version::generator(&format!("{root}/{rom}"))?;
+    let mut game = generator.create_game()?;
     let tree = Tree::load(atlas)?;
     let pads = venturi::util::load_m64(&format!("{root}/{movie}"))?;
     let mask = ButtonConstraints::new(A_BUTTON, 0)?;
@@ -44,7 +45,11 @@ fn restored_atlas_bindings() -> anyhow::Result<()> {
         if let Some((obj, start, mem)) = &mut launch {
             match obj.eta(&s, start, mem) {
                 obrrt_core::Eta::Done => {
-                    assert_eq!(s.frame, 122216);
+                    // The controller now requires the speed-preserving
+                    // landing one frame after the reflection.
+                    assert_eq!(s.frame, 122217);
+                    assert_eq!(s.action, obrrt_core::layout::ACT_IDLE);
+                    assert!(s.forward_vel > 400.);
                     seen.insert("reflection");
                     launch = None;
                 }
@@ -76,11 +81,12 @@ fn restored_atlas_bindings() -> anyhow::Result<()> {
             assert!(plans.iter().flatten().all(|p| p.button & A_BUTTON == 0));
             if label == "launch" {
                 assert!(plans.is_empty());
-                assert!(
-                    obj.gen0_seeds(&s)[0]
-                        .iter()
-                        .any(|p| p.button & A_BUTTON != 0)
-                );
+                assert!(obj.gen0_policies_with_buttons(&s, mask).is_empty());
+                let mut probe = generator.create_game()?;
+                let launches = obrrt_search::ga::materialize_gen0_policies(
+                    obj.as_ref(), &s, &game, &mut probe,
+                )?;
+                assert!(launches.iter().any(|pads| pads.iter().any(|p| p.button & A_BUTTON != 0)));
                 launch = Some((obj, s.clone(), Default::default()));
             } else if label == "draw" {
                 let bob = s.objects().iter().find(|o| o.slot == 11).unwrap();

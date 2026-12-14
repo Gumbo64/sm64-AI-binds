@@ -6134,6 +6134,22 @@ impl Search {
         Ok(())
     }
 
+    // Charge every completed attempt, including async jobs whose source
+    // was replaced. Dropped rollouts have cost but no archive yield.
+    fn record_directive(&mut self, src: usize, kind: &'static str, met: bool, frames: u64, m: &Merged) {
+        let group = self.archive.cells[src].group;
+        let local = self.stage_kinds.entry(group).or_default();
+        for k in [self.kinds.entry(kind).or_default(), local.entry(kind).or_default()] {
+            k.tried += 1;
+            k.met += met as u64;
+            k.succ += (m.changed > 0) as u64;
+            k.added += m.added as u64;
+            k.improved += m.improved as u64;
+            k.frames += frames;
+        }
+        self.ctx_kinds.invalidate();
+    }
+
     /// Atomically merges a GA expansion's rollouts (or its fallback pellet)
     /// and credits its source once.
     fn merge_ga(&mut self, arm: Option<u8>, g: GaOut) {
@@ -6187,23 +6203,7 @@ impl Search {
             if first_node < self.archive.nodes.len() {
                 self.directive_telemetry.ranges.push((first_node, self.archive.nodes.len(), kind));
             }
-            let grp = self.archive.cells[src].group;
-            let k = self.kinds.entry(kind).or_default();
-            k.tried += 1;
-            k.met += g.met as u64;
-            k.succ += (m.changed > 0) as u64;
-            k.added += m.added as u64;
-            k.improved += m.improved as u64;
-            k.frames += g.frames;
-            let sk_map = self.stage_kinds.entry(grp).or_default();
-            let sk = sk_map.entry(kind).or_default();
-            sk.tried += 1;
-            sk.met += g.met as u64;
-            sk.succ += (m.changed > 0) as u64;
-            sk.added += m.added as u64;
-            sk.improved += m.improved as u64;
-            sk.frames += g.frames;
-            self.ctx_kinds.invalidate();
+            self.record_directive(src, kind, g.met, g.frames, &m);
         }
         // Track solved-regime stall duration so macro-diversity escape ramps up cleanly on 0f plateaus.
         if self.regime() == crate::speed::AdaptiveRegime::Solved {
@@ -6695,6 +6695,11 @@ impl Search {
                     self.ga.stale += 1;
                     self.ga.expansions += 1;
                     self.ga.frames += sim_frames;
+                    self.ga.met += met as u64;
+                    self.ga.eligible += eligible as u64;
+                    if let Some(kind) = kind {
+                        self.record_directive(src, kind, met, sim_frames, &Merged::default());
+                    }
                     self.count_rollout_cost(src, sim_frames);
                     return Ok(());
                 }

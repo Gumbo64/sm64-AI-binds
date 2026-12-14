@@ -3640,21 +3640,17 @@ impl Archive {
                             && l.prog == target_prog
                             && (!focus_top_sub || l.sub_prog >= max_sub)
                     })
-                    .max_by(|(_, a), (_, b)| {
-                        let sub_a = if max_sub > 0 {
-                            0.45 * (a.sub_prog as f32 / max_sub as f32) / (1.0 + (a.visits / 50.0).sqrt())
+                    // Redrawing the incumbent on each comparison gives
+                    // the last of N identical lanes a 1/2 chance.
+                    .map(|(idx, lane)| {
+                        let bonus = if max_sub > 0 {
+                            0.45 * (lane.sub_prog as f32 / max_sub as f32) / (1.0 + (lane.visits / 50.0).sqrt())
                         } else {
                             0.0
                         };
-                        let sub_b = if max_sub > 0 {
-                            0.45 * (b.sub_prog as f32 / max_sub as f32) / (1.0 + (b.visits / 50.0).sqrt())
-                        } else {
-                            0.0
-                        };
-                        let sa = a.sample(rng) + sub_a;
-                        let sb = b.sample(rng) + sub_b;
-                        sa.total_cmp(&sb)
+                        (idx, lane.sample(rng) + bonus)
                     })
+                    .max_by(|a, b| a.1.total_cmp(&b.1))
                     .map(|(idx, _)| idx);
                 match best_lane {
                     Some(idx) => &grp.lanes[idx].cells,
@@ -4164,6 +4160,26 @@ mod tests {
         assert_eq!(a.cells[h2].frames, 90);
         assert!(!a.cells[h2].damaged);
         assert!(!a.cells[d2].dominated, "faster damaged K2 is not dominated by slower healthy K2");
+    }
+
+    #[test]
+    fn frontier_draws_once_per_lane_without_order_bias() {
+        let mut a = mk_archive();
+        for i in 1..=4 {
+            merge_one(&mut a, mk_found(vec![(0, 0, i)], 9, 1, [0; 3], 8, false));
+        }
+        let g = &mut a.groups[1];
+        g.lanes = g.cells.iter().map(|&id| {
+            let mut lane = Lane::new(g.max_prog, 0);
+            lane.cells.push(id);
+            lane
+        }).collect();
+        let mut hits = [0; 4];
+        let mut rng = SmallRng::seed_from_u64(146);
+        for _ in 0..10_000 {
+            hits[a.select_with_frontier(&mut rng, 1, 1.0) - 1] += 1;
+        }
+        assert!(hits.iter().all(|n| (2250..=2750).contains(n)), "{hits:?}");
     }
 
     #[test]

@@ -10,7 +10,8 @@
 //!    modal state or one with no objective falls back to a pellet.)
 //! 3. With learning on, sample a completion rate for each kind from its stage
 //!    posterior, then apply the progress bonus, atlas weights and share floors.
-//!    Draw one directive in proportion to the resulting weights.
+//!    Blend that prior with measured yield per frame, then convert desired
+//!    frame shares to pick weights using the cost per expansion.
 //! 4. Run `obrrt_search::ga::Worker::attempt_full` from that state with
 //!    obrrt2's `GaParams` (budgets from the objective's `ga_budget`, else
 //!    16 / 5 / 150 with 3x generations: up to 36 000 simulated frames).
@@ -75,19 +76,6 @@ impl KindStats {
     /// Borrowed pseudo-tries have no corresponding archive yield.
     fn productive(&self) -> bool {
         self.tried > 0 && self.added.saturating_add(self.improved) >= self.tried
-    }
-
-    /// These two precise controllers can churn neighboring cells indefinitely
-    /// without completing. Cool only their productive zero-met contexts after
-    /// 256 real tries. Keep at least 10% of the normal pre-share-floor weight.
-    fn completion_decay(&self, kind: &str) -> f64 {
-        if self.met == 0 && self.tried > 256 && self.productive()
-            && matches!(kind, "Inverse::Wallkick" | "Inverse::Arc")
-        {
-            (256.0 / self.tried as f64).max(0.1)
-        } else {
-            1.0
-        }
     }
 
     fn loses_explicit_floor(&self) -> bool {
@@ -1510,16 +1498,70 @@ fn eligible_with_bindings_opts(
             } else {
                 kind_bandit_mult(eff_ks, raw_m, fm, frontier_focus, star_far_or_pre100c)
             };
-            let decay = eff_ks.map_or(1.0, |s| s.completion_decay(okind));
-            let w = o.obj_weight(st) * m * fm * decay;
-            let explicit_dead = decay < 1.0 || eff_ks.is_some_and(KindStats::loses_explicit_floor);
+            let w = o.obj_weight(st) * m * fm;
+            let explicit_dead = eff_ks.is_some_and(KindStats::loses_explicit_floor);
             let floor_aw = atlas_w
                 .filter(|&aw| aw >= EXPLICIT_HIGH_WEIGHT_MIN && !star_far_or_pre100c && !explicit_dead);
             (w.is_finite() && w > 0.0).then_some((o, w, floor_aw))
         })
         .collect();
     let scored = yield_follow_guide_to_near_star(st, scored);
-    apply_explicit_high_weight_floors(rebalance_instance_mass(st, scored))
+    let mut scored = apply_explicit_high_weight_floors(rebalance_instance_mass(st, scored));
+    if let Some(stats) = stage_kinds.or(kinds) {
+        allocate_frames(&mut scored, stats);
+    }
+    scored
+}
+
+/// Each kind gets one budget, even when it offers several targets. The
+/// existing weights (including exploration floors) are a prior on *frames*.
+/// Only real observations in this context have a matching cost and reward.
+fn allocate_frames(scored: &mut [(Arc<dyn Objective>, f64)], stats: &crate::directive_bandit::KindMap) {
+    const PRIOR_TRIES: f64 = crate::directive_bandit::PRIOR_UNKNOWN;
+    if scored.len() < 2 || stats.is_empty() {
+        return;
+    }
+    let mut mass = BTreeMap::new();
+    for (obj, weight) in scored.iter() {
+        *mass.entry(obj.kind()).or_insert(0.0) += weight;
+    }
+    let mut total = 0.0;
+    let mut rates = 0.0;
+    let mut frames = 0.0;
+    let mut tries = 0.0;
+    // Use Archive::credit's addition discount. Completion already informs
+    // the prior. A trivial completion loop alone earns no archive yield.
+    let rate = |s: &KindStats| {
+        (s.improved as f64 + 0.35 * s.added as f64) / s.frames as f64
+    };
+    for (&kind, &weight) in &mass {
+        if let Some(s) = stats.get(kind).filter(|s| s.frames > 0 && s.tried > 0) {
+            total += weight;
+            rates += rate(s);
+            frames += s.frames as f64;
+            tries += s.tried as f64;
+        }
+    }
+    if tries == 0.0 {
+        return;
+    }
+    // Keep cold kinds at their original weight (estimated pooled cost).
+    // Dividing by mean cost is essential: proportional picks alone would
+    // multiply a long kind's desired frame share by its duration again.
+    let typical = frames / tries;
+    for (&kind, weight) in &mut mass {
+        let Some(s) = stats.get(kind).filter(|s| s.frames > 0 && s.tried > 0) else {
+            *weight = 1.0;
+            continue;
+        };
+        let n = s.tried as f64;
+        let target = if rates > 0.0 { total * rate(s) / rates } else { *weight };
+        let budget = (PRIOR_TRIES * *weight + n * target) / (PRIOR_TRIES + n);
+        *weight = (budget / *weight) * (typical / (s.frames as f64 / n));
+    }
+    for (obj, weight) in scored {
+        *weight *= mass[obj.kind()];
+    }
 }
 
 /// ETA (frames) under which a `Star::Collect` counts as "immediately collectable".
@@ -2911,23 +2953,99 @@ mod speedbuild_ga_tests {
         );
     }
 
-    #[test]
-    fn productive_inverse_misses_cool_locally_and_recover_on_completion() {
-        for kind in ["Inverse::Wallkick", "Inverse::Arc"] {
-            let mut s = KindStats { added: 4096, prior: [2000.0, 50.0, 10.0], ..Default::default() };
-            for (tried, factor) in [(256, 1.0), (512, 0.5), (1024, 0.25), (4096, 0.1)] {
-                s.tried = tried;
-                assert_eq!(s.completion_decay(kind), factor);
-                assert_eq!(s.completion_decay("Inverse::FollowGuide"), 1.0);
-                assert_eq!(s.completion_decay("Coins::ClusterTour"), 1.0);
-            }
-            s.met = 1;
-            assert_eq!(s.completion_decay(kind), 1.0);
-            s.met = 0;
-            s.added = 0;
-            assert!(s.is_dead_throttled());
-            assert_eq!(s.completion_decay(kind), 1.0, "do not double throttle");
+    struct Arm(&'static str);
+    impl Objective for Arm {
+        fn kind(&self) -> &'static str { self.0 }
+        fn key(&self) -> String { self.0.into() }
+        fn obj_weight(&self, _: &St) -> f64 { 1.0 }
+        fn base_criteria(&self, _: &St) -> bool { true }
+        fn eta(&self, _: &St, _: &St, _: &mut obrrt_core::Mem) -> obrrt_core::Eta {
+            obrrt_core::Eta::Frames(1.0)
         }
+    }
+
+    fn measured(cost: u64, cells: u64) -> KindStats {
+        KindStats { tried: 256, succ: 256, added: 256 * cells, frames: 256 * cost, ..Default::default() }
+    }
+
+    #[test]
+    fn frame_budget_overcomes_large_prior_and_preserves_productive_long_arms() {
+        for (cost, cells, prior) in [(500, 5, 100.0), (200, 40, 0.01)] {
+            let stats = BTreeMap::from([("long", measured(cost, cells)), ("fast", measured(25, 2))]);
+            let mut scored = apply_explicit_high_weight_floors(vec![
+                (Arc::new(Arm("long")), prior, Some(40.0)),
+                (Arc::new(Arm("fast")), 1.0, Some(10.0)),
+            ]);
+            allocate_frames(&mut scored, &stats);
+            let mut rng = SmallRng::seed_from_u64(146);
+            let long = (0..100_000).filter(|_| pick(scored.iter().map(|c| c.1), &mut rng) == 0).count() as u64;
+            let share = (long * cost) as f64 / (long * cost + (100_000 - long) * 25) as f64;
+            if cost == 500 {
+                assert!(long < 1000 && (0.08..0.15).contains(&share), "{long} picks, {share}");
+            } else {
+                assert!((0.67..0.75).contains(&share), "{long} picks, {share}");
+            }
+        }
+    }
+
+    #[test]
+    fn sampled_star_budget_uses_stage_cost_even_with_frontier_boost() {
+        let mut star = crate::testutil::obj("bhvStar", 1, [200., 200., 0.]);
+        star.interact_type = obrrt_core::layout::INTERACT_STAR_OR_KEY;
+        let st = St {
+            level: 14, area: 1, course: 14, action: 0x0400_0440, health: 0x880,
+            lives: 4, dialog: -1, menu_mode: -1, objects: Some(Arc::new(vec![star])),
+            ..Default::default()
+        };
+        let local = BTreeMap::from([("Star::Collect", measured(500, 5)), ("fast", measured(25, 2))]);
+        let global = BTreeMap::from([("Star::Collect", measured(25, 2)), ("fast", measured(500, 5))]);
+        let mut rng = SmallRng::seed_from_u64(146);
+        for _ in 0..32 {
+            let candidates = eligible_with_bindings_opts(
+                &st, &mut rng, Some(&global), Some(&local), None, None, true, false, false,
+                vec![Arc::new(Arm("fast"))], false, true, None,
+            );
+            let weight = |kind| candidates.iter().find(|(o, _)| o.kind() == kind).unwrap().1;
+            assert!(weight("Star::Collect") * 500. < weight("fast") * 25. / 5.);
+        }
+    }
+
+    #[test]
+    fn empty_archive_yield_keeps_prior_frame_shares_until_an_improvement() {
+        let mut stats = BTreeMap::from([
+            ("a", KindStats { met: 256, succ: 0, ..measured(500, 0) }),
+            ("b", KindStats { succ: 0, ..measured(25, 0) }),
+        ]);
+        let share = |stats: &crate::directive_bandit::KindMap| {
+            let mut scored: Vec<(Arc<dyn Objective>, f64)> = vec![
+                (Arc::new(Arm("a")), 3.), (Arc::new(Arm("b")), 1.),
+            ];
+            allocate_frames(&mut scored, stats);
+            let a = scored[0].1 * 500.;
+            a / (a + scored[1].1 * 25.)
+        };
+        assert!((share(&stats) - 0.75).abs() < 1e-12);
+        stats.get_mut("b").unwrap().improved = 256;
+        assert!((share(&stats) - 3. / 260.).abs() < 1e-12);
+    }
+
+    #[test]
+    fn frame_budget_uses_local_totals_once_and_keeps_cold_kinds() {
+        let mut scored: Vec<(Arc<dyn Objective>, f64)> = vec![
+            (Arc::new(Arm("a")), 1.), (Arc::new(Arm("a")), 3.),
+            (Arc::new(Arm("b")), 4.), (Arc::new(Arm("cold")), 2.),
+        ];
+        let mut stats = BTreeMap::from([
+            ("a", measured(500, 5)), ("b", measured(25, 2)),
+            ("cold", KindStats { prior: [16., 16., 16.], ..Default::default() }),
+        ]);
+        stats.get_mut("a").unwrap().prior = [16., 16., 16.];
+        allocate_frames(&mut scored, &stats);
+        assert_eq!(scored[3].1, 2.);
+        assert!((scored[1].1 / scored[0].1 - 3.).abs() < 1e-12);
+        let a = (scored[0].1 + scored[1].1) * 500.;
+        let b = scored[2].1 * 25.;
+        assert!((a / (a + b) - (4. * 0.5 + 256. / 9.) / 260.).abs() < 1e-12);
     }
 
     #[test]
