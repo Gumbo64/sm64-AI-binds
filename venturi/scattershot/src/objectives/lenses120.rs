@@ -607,6 +607,26 @@ mod tests {
         );
         assert!(mb_tree.key(&coins_only).is_empty(), "MoneybagDupeLens must be silent with 0 live moneybags");
 
+        // `max_awake_bags` silences the dupe lens once all meadow bags are awake.
+        let mb_capped_json = r#"{"kind":"MoneybagDupeLens","params":{"level":10,"area":1,"pos":[-2550.0,1150.0,-3900.0],"radius":900.0,"max_awake_bags":20}}"#;
+        let mb_capped = crate::objective::Tree::load(mb_capped_json).unwrap();
+        let make_bags = |awake: usize, popping: usize| {
+            let mut v = Vec::new();
+            for i in 0..awake {
+                let mut b = obj("bhvMoneybag", i as u16, [-2400.0, 1177.0, -4200.0]);
+                b.action = 2;
+                v.push(b);
+            }
+            for i in 0..popping {
+                let mut b = obj("bhvMoneybag", (awake + i) as u16, [-2400.0, 1177.0, -4200.0]);
+                b.action = 0;
+                v.push(b);
+            }
+            with_objects(st([-2350.0, 1170.0, -4100.0], 0.0, 10, 1, 0), v)
+        };
+        assert!(!mb_capped.key(&make_bags(19, 10)).is_empty(), "active below max_awake_bags even with 10 popping");
+        assert!(mb_capped.key(&make_bags(20, 0)).is_empty(), "silent once awake bags >= max_awake_bags");
+
         // Exhaustive sweep across phases, bag counts, and coin counts MUST stay <= 16v (never 196v!).
         let mut distinct = std::collections::HashSet::new();
         for act in 0..=7 {
@@ -793,6 +813,9 @@ pub struct MoneybagDupeLens {
     pub pos: Option<[f32; 3]>,
     #[serde(default)]
     pub radius: Option<f32>,
+    /// Silent once at least this many awake `bhvMoneybag` instances (`o.action > 0`) exist.
+    #[serde(default)]
+    pub max_awake_bags: Option<i32>,
 }
 
 impl Objective for MoneybagDupeLens {
@@ -825,6 +848,7 @@ impl Objective for MoneybagDupeLens {
 
         let mut phase = 0i32;
         let mut live_bags = 0i32;
+        let mut awake_bags = 0i32;
         let mut bag_near_mario = false;
         let mut has_nearby_coins = false;
         for o in objs {
@@ -835,6 +859,9 @@ impl Objective for MoneybagDupeLens {
                     continue;
                 }
                 live_bags += 1;
+                if Some(o.bhv) == bag_bhv && o.action > 0 {
+                    awake_bags += 1;
+                }
                 if dist_sq_3(o.pos, st.pos) <= 750.0 * 750.0 {
                     bag_near_mario = true;
                 }
@@ -847,6 +874,9 @@ impl Objective for MoneybagDupeLens {
             {
                 has_nearby_coins = true;
             }
+        }
+        if self.max_awake_bags.is_some_and(|m| awake_bags >= m) {
+            return;
         }
         // Anti-bloat cap: fire ONLY near a live Moneybag, with <= 4 * 2 * 2 = 16 distinct values!
         if live_bags > 0 && bag_near_mario {
@@ -1894,6 +1924,10 @@ pub struct SLMeadowHarvest {
     /// are retained by potential alone.
     #[serde(default)]
     pub potential_tiers: bool,
+    /// Compact 4-value `coins_potential` mode (`<60` / `60..109` / `110..139` / `>=140`)
+    /// without multiplying by `harvest_tier` (`<= 4v` max, prevents `4*3=12v` bloat).
+    #[serde(default)]
+    pub compact_potential: bool,
 }
 
 fn default_true_meadow() -> bool {
@@ -1971,6 +2005,11 @@ impl SLMeadowHarvest {
                 0
             }
         };
+        if self.compact_potential {
+            let cp = st.coins as usize + moving_in_meadow;
+            let tier = i32::from(cp >= 60) + i32::from(cp >= 110) + i32::from(cp >= 140);
+            return Some(tier);
+        }
         if self.potential_tiers {
             let cp = st.coins as usize + moving_in_meadow;
             let pt = i32::from(cp >= 60) + i32::from(cp >= 140);
@@ -2868,6 +2907,29 @@ mod sl_meadow_harvest_tests {
         assert_eq!(key(&t, &sl(meadow, 9, 0, 20)), None);
         // Active at min_coins.
         assert!(key(&t, &sl(meadow, 10, 0, 20)).is_some());
+    }
+
+    #[test]
+    fn compact_potential_stays_at_most_4v() {
+        let t = Tree::load(
+            r#"{"kind":"Root","params":{},"children":[
+                {"kind":"SLMeadowHarvest","params":{"compact_potential":true,"min_coins":10}}]}"#,
+        )
+        .unwrap();
+        let meadow = [-2400.0, 1177.0, -4200.0];
+        let mut seen = HashSet::new();
+        for coins in [10, 15, 25, 35, 55, 68] {
+            for loose in [4, 20, 55, 95, 130] {
+                if let Some(v) = key(&t, &sl(meadow, coins, 0, loose)) {
+                    seen.insert(v);
+                }
+            }
+        }
+        assert!(seen.len() <= 4 && seen.iter().all(|v| (0..4).contains(v)), "got {seen:?}");
+        assert_eq!(key(&t, &sl(meadow, 10, 0, 40)), Some(0));
+        assert_eq!(key(&t, &sl(meadow, 10, 0, 55)), Some(1));
+        assert_eq!(key(&t, &sl(meadow, 15, 0, 100)), Some(2));
+        assert_eq!(key(&t, &sl(meadow, 15, 0, 130)), Some(3));
     }
 }
 
