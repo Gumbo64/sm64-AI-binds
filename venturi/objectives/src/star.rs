@@ -402,7 +402,10 @@ impl Objective for Collect {
         if got {
             return Eta::Done;
         }
-        if s.zone() != self.zone {
+        // The save bit is written on touch. Once another star starts
+        // the exit dance there is no remaining approach in this visit.
+        // A no-exit dance (100 coins) can still lead to our target.
+        if s.zone() != self.zone || s.action == obrrt_core::layout::ACT_STAR_DANCE_EXIT {
             return Eta::Lost;
         }
         let (target, static_fall) = self.aim(s);
@@ -498,6 +501,26 @@ mod tests {
     use super::*;
     use crate::extra::testkit::{obj, st};
     use obrrt_core::layout::LEVEL_BOWSER_1;
+
+    #[test]
+    fn wrong_exit_ends_approach_but_no_exit_and_target_grabs_survive() {
+        use obrrt_core::layout::{ACT_STAR_DANCE_EXIT, ACT_STAR_DANCE_NO_EXIT, LEVEL_WF};
+        let star = obj("bhvStar", 1, [3000., 100., 0.], 0, 0);
+        let mut b = st(LEVEL_WF, [0.; 3], vec![star.clone()]);
+        b.course = 2;
+        let collect = Collect::new(&b, &star);
+        assert!(collect.base_criteria(&b));
+        let mut s = b.clone();
+        s.objects = None; // GA step without a pool scan
+        s.course_stars[1] = 0x40;
+        s.action = ACT_STAR_DANCE_NO_EXIT;
+        assert!(matches!(collect.eta(&s, &b, &mut Mem::default()), Eta::Frames(_)));
+        s.course_stars[1] |= 2;
+        s.action = ACT_STAR_DANCE_EXIT;
+        assert!(matches!(collect.eta(&s, &b, &mut Mem::default()), Eta::Lost));
+        s.course_stars[1] |= 1;
+        assert!(matches!(collect.eta(&s, &b, &mut Mem::default()), Eta::Done));
+    }
 
     #[test]
     fn bowser_key_spawning_targets_floor_under_key() {
