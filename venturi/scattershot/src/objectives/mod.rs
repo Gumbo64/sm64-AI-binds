@@ -2,6 +2,7 @@
 
 mod abc;
 pub mod gate;
+pub mod dyn_platform;
 pub mod generic;
 pub mod stars;
 pub mod interact;
@@ -45,6 +46,7 @@ fn build_kind(kind: &str, p: Value) -> Result<Box<dyn Objective>> {
         "Lens" => Box::new(serde_json::from_value::<lens::Lens>(p)?),
         "PauseGtLens" => Box::new(serde_json::from_value::<lens::PauseGtLens>(p)?),
         "HolpFreezeLens" => Box::new(serde_json::from_value::<lens::HolpFreezeLens>(p)?),
+        "DynPlatformRide" => Box::new(serde_json::from_value::<dyn_platform::DynPlatformRide>(p)?.checked()?),
         "PhaseLens" => Box::new(lens::Lens::from(serde_json::from_value::<lens::PhaseLens>(p)?)),
         "RngLens" => Box::new(serde_json::from_value::<lens::RngLens>(p)?),
         "RamEquiv" => Box::new(serde_json::from_value::<ram_equiv::RamEquiv>(p)?.checked()?),

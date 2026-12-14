@@ -1,0 +1,52 @@
+{
+  "name": "WF Whomp King to Caged Island",
+  "version": "us",
+  "doc": "US Act 1, WF:S5 from the 17-star spawn. Climb, lure east, bait the slam and launch off the rising slab.",
+  "config": {
+    "tech": "all,-moatwarp",
+    "directive_weights": { "Star::Collect": 0.0 }
+  },
+  "atlas": {
+    "kind": "Root", "name": "WF_Cage",
+    "params": { "grid_log2": 10, "key_course_stars": true },
+    "children": [
+      { "kind": "Busy" },
+      {
+        "kind": "Stage", "name": "WF_Arena",
+        "params": {
+          "level": 24, "area": 1, "stage_bonus": 50,
+          "grid_log2": 8, "y_grid_log2": 8,
+          "bound_directives": [
+            { "kind": "WallKick::Climb", "weight": 4,
+              "target": { "kind": "Cylinder", "x": 3370, "z": 2655, "r": 350, "y_min": 1330, "y_max": 1580 } },
+            { "kind": "WallKick::Climb", "weight": 3,
+              "target": { "kind": "Cylinder", "x": 1934, "z": 995, "r": 300, "y_min": 2555, "y_max": 2730 } },
+            { "kind": "WallKick::Climb", "weight": 3,
+              "target": { "kind": "Cylinder", "x": 1420, "z": 620, "r": 240, "y_min": 3580, "y_max": 3690 } },
+            { "kind": "Inverse::GoTo", "weight": 4,
+              "target": { "kind": "Cylinder", "x": 0, "z": 0, "r": 480, "y_min": 3580, "y_max": 3690 } }
+          ]
+        },
+        "children": [
+          {
+            "kind": "DynPlatformRide", "name": "KingRide",
+            "params": {
+              "level": 24, "area": 1, "behavior": "bhvWhompKingBoss", "slot": 52,
+              "dest": [2880, 4300, 190], "dest_radius": 350, "max_dist": 2400,
+              "grid_log2": 0, "silent_if_star": ["WF:5"],
+              "bound_directives": [
+                { "kind": "Inverse::DynLaunch", "weight": 12,
+                  "target": {
+                    "kind": "DynLaunch", "platform_bhv": "bhvWhompKingBoss", "slot": 52,
+                    "dest": { "kind": "Cylinder", "x": 2880, "z": 190, "r": 100, "y_min": 4200, "y_max": 4400 },
+                    "allow_gp_trigger": true, "allow_edge_grind": true, "allow_wallkick": true, "horizon": 140
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

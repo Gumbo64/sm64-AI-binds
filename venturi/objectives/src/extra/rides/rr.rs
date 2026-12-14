@@ -17,8 +17,7 @@
 //! and 699-700 (1.3 B frames) got no star in RR but the red coins'. This objective's ETA is the whole remaining
 //! track (arc length / 10, from projecting the carpet's position on the path), so a state further along is
 //! rated better however far the attempt started; it finds the carpet by pool slot; Done: standing on it
-//! within `END_LEAD` of the track's last waypoint (the jump to whatever it leads to is `Star::Collect`'s / the
-//! GA's). The weights: path 8 is a goal (>= OBRRT_GOAL_MIN 20) while the Big House star is missing; the others are
+//! at the solved departure or within `END_LEAD` when no star transfer is known. The weights: path 8 is a goal (>= OBRRT_GOAL_MIN 20) while the Big House star is missing; the others are
 //! stepping stones that are only rated while a star they lead towards (index 0 ship, 1 big house) is missing.
 
 use std::sync::Arc;
@@ -27,6 +26,7 @@ use obrrt_core::layout::LEVEL_RR;
 use obrrt_core::{Eta, Mem, Obj, Objective, St, dist, frames_for};
 
 use super::common::grounded;
+use crate::inverse::dyn_launch;
 
 const PATH0: [[f32; 3]; 16] = [
     [4500.0, -1820.0, 2050.0], [5250.0, -1840.0, 2050.0], [5860.0, -1430.0, 2070.0], [6260.0, -1430.0, 2070.0],
@@ -114,6 +114,12 @@ fn project(path: &[[f32; 3]], p: [f32; 3]) -> (f32, f32, f32) {
         acc += l2.sqrt();
     }
     (best.0, best.1, acc)
+}
+
+/// Distance already carried, measured along the path even on switchbacks.
+pub fn arc_frames(o: &Obj) -> Option<i32> {
+    let path = path_of(carpet_path(o)?)?;
+    Some((project(path, o.pos).0 / SPEED as f32) as i32)
 }
 
 /// (star indices it leads towards, weight) per path. From 2026-11-21 (the user): every carpet is a goal while any
@@ -267,7 +273,8 @@ impl Objective for Ride {
         leads(self.path).1
     }
     fn base_criteria(&self, s: &St) -> bool {
-        self.open(s) && self.carpet(s).is_some_and(|p| p.action != 4 && !(Self::on(s, p) && self.left(p).0 <= END_LEAD))
+        self.open(s) && self.carpet(s).is_some_and(|p| p.action != 4 &&
+            (!Self::on(s,p) || self.left(p).0 > END_LEAD || dyn_launch::legacy(s,p,p.pos[1]+TOP,None).is_some_and(|plan| plan.t > 0)))
     }
     fn exists_in(&self, s: &St) -> bool {
         self.open(s) && self.carpet(s).is_some()
@@ -279,6 +286,9 @@ impl Objective for Ride {
         let Some(p) = self.carpet(s) else { return Eta::Lost };
         let (left, reset) = self.left(p);
         let on = Self::on(s, p);
+        if on && !reset && let Some(plan) = dyn_launch::legacy(s, p, p.pos[1]+TOP, None) {
+            return if plan.t == 0 { Eta::Done } else { Eta::Frames(plan.t as f64) };
+        }
         if on && !reset && left <= END_LEAD {
             return Eta::Done;
         }
@@ -300,6 +310,10 @@ impl Objective for Ride {
         let board = frames_for(dist(s.pos, [p.pos[0], p.pos[1] + TOP, p.pos[2]])) + BOARD_FRAMES;
         let wait = if p.action == 1 { WAIT } else { 0.0 };
         Eta::Frames(board + wait + ride)
+    }
+    fn gen0_policies(&self, s: &St) -> Vec<(usize, obrrt_core::PadPolicy)> {
+        self.carpet(s).and_then(|p| dyn_launch::legacy(s,p,p.pos[1]+TOP,None))
+            .map(dyn_launch::policies).unwrap_or_default()
     }
     fn success_value(&self) -> f64 {
         if self.path == 8 { 3.0 } else { 1.5 }

@@ -1767,3 +1767,108 @@ mod tests {
         assert_eq!(p.arrival(|at| (at[0] - behind[0]).abs() / 10.0, 60), None);
     }
 }
+/// Snapshot at the end of an object update. The chase and slam depend on
+/// Mario. Start the deterministic forecast once the slab has landed.
+#[derive(Clone, Copy, Debug)]
+pub struct WhompKinematics {
+    pub floor_y: f32,
+    pub vy: f32,
+    pub pos: Point,
+    pub yaw: i32,
+    pub pitch: i32,
+    pub timer: i32,
+    pub sub_action: i32,
+    pub shake: i32,
+    pub king: bool,
+    pub health: i32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct WhompFaces {
+    pub back: [Point; 4],
+    pub head: [Point; 4],
+    pub back_ny: f32,
+    pub head_ny: f32,
+}
+
+impl WhompKinematics {
+    pub fn from_object(o: &obrrt_core::Obj) -> Self {
+        Self {
+            floor_y: o.home[1],
+            vy: 0.,
+            pos: o.pos,
+            yaw: o.yaw,
+            pitch: o.pitch_roll[0],
+            timer: o.timer,
+            sub_action: if o.pitch_roll[0] < 0x4000 { 10 } else { 0 },
+            shake: 0,
+            king: o.bhv_name() == "bhvWhompKingBoss",
+            health: o.health,
+        }
+    }
+
+    /// whomp_seg6_collision_06020A0C. The back and head share
+    /// vertices 2,3. The front is at local z=-3 (not z=0).
+    pub fn faces(&self) -> WhompFaces {
+        use obrrt_core::target::{add, scale};
+        let k = if self.king { 2. } else { 1. };
+        let rad = std::f32::consts::TAU / 65536.;
+        let pitch = (self.pitch & !15) as f32 * rad;
+        let yaw = (self.yaw & !15) as f32 * rad;
+        let vertex = |x, y, z| {
+            add(
+                self.pos,
+                super::rotate(scale([x, y, z], k), [pitch, yaw, 0.]),
+            )
+            .map(f32::trunc)
+        };
+        let left = if obrrt_core::version::current() == obrrt_core::Version::Jp { -200. } else { -150. };
+        let a = vertex(left, 430., -100.);
+        let b = vertex(150., 430., -100.);
+        WhompFaces {
+            back: [a, b, vertex(150., 50., -100.), vertex(left, 50., -100.)],
+            head: [a, b, vertex(150., 430., -3.), vertex(left, 430., -3.)],
+            back_ny: pitch.sin(),
+            head_ny: pitch.cos(),
+        }
+    }
+
+    /// One whomp_on_ground_general tick. A fatal pound ends the forecast.
+    pub fn step(&mut self, pound: bool) -> Option<WhompFaces> {
+        if self.sub_action == 10 {
+            if self.pitch <= 0 {
+                return None;
+            }
+            self.pitch = (self.pitch - 0x200).max(0);
+        } else {
+            if self.king && self.sub_action == 1 {
+                if self.shake < 10 {
+                    self.pos[1] += if self.shake % 2 == 0 { -8. } else { 8. };
+                } else {
+                    self.sub_action = 10;
+                }
+                self.shake += 1;
+            } else if pound {
+                if !self.king || self.health <= 1 {
+                    return None;
+                }
+                self.health -= 1;
+                self.sub_action = 1;
+                self.shake = 0;
+            }
+            if self.timer > 100 {
+                self.sub_action = 10;
+            }
+        }
+        // cur_obj_move_standard runs after the shake. The floor clips
+        // downward offsets and reflects the residual vertical velocity.
+        self.vy = (self.vy - 4.).max(-78.);
+        self.pos[1] += self.vy;
+        if self.pos[1] < self.floor_y {
+            self.pos[1] = self.floor_y;
+            if self.vy < 0. { self.vy *= -0.5; }
+        }
+        self.timer += 1;
+        Some(self.faces())
+    }
+}

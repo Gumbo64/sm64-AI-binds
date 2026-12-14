@@ -19,6 +19,7 @@ use obrrt_core::{Eta, Mem, Obj, Objective, St, dist, frames_for};
 
 use super::common::{Ident, Shape, grounded, to_local};
 use super::intercept;
+use crate::inverse::dyn_launch;
 
 /// Units a frame these platforms carry Mario at (elevators and track
 /// platforms move ~5-15 u/frame), for the ride's remaining distance.
@@ -426,6 +427,17 @@ impl Objective for ApexJump {
         let moved = pos_moved.max(dyaw_rad * 900.0);
         let near_apex = moved >= (self.travel() * 0.85).max(self.travel() - 30.0);
         let top = self.spec.shape.top(p);
+        // A directed departure can precede the geometric apex.
+        if let Some(plan) = dyn_launch::legacy(start, p0, self.spec.shape.top(p0)[1], self.spec.star) {
+            let elapsed = s.frame.saturating_sub(start.frame);
+            if elapsed >= u32::from(plan.t) && s.action_has(ACT_FLAG_AIR) && s.pos[1] > top[1] + 20.0
+                && obrrt_core::target::dot(s.vel, obrrt_core::target::sub(plan.hit,s.pos)) > 0. {
+                return Eta::Done;
+            }
+            if on(&self.spec,s,p) {
+                return Eta::Frames(f64::from(u32::from(plan.t).saturating_sub(elapsed))+1.);
+            }
+        }
         // Done: carried to apex AND jumped off cleanly above the platform!
         if near_apex && s.action_has(ACT_FLAG_AIR) && s.pos[1] > top[1] + 20.0 && dist(s.pos, top) < 400.0 {
             return Eta::Done;
@@ -435,6 +447,10 @@ impl Objective for ApexJump {
             return Eta::Frames(ride + 6.0);
         }
         Eta::Frames(frames_for(dist(s.pos, top)) + BOARD_FRAMES + ride + 6.0)
+    }
+    fn gen0_policies(&self, s: &St) -> Vec<(usize, obrrt_core::PadPolicy)> {
+        self.plat(s).and_then(|p| dyn_launch::legacy(s,p,self.spec.shape.top(p)[1],self.spec.star))
+            .map(dyn_launch::policies).unwrap_or_default()
     }
     fn success_value(&self) -> f64 {
         if self.spec.star.is_some() { 4.0 } else { 2.0 }
@@ -447,6 +463,9 @@ impl Objective for ApexJump {
     }
     fn steer_button(&self, s: &St) -> u16 {
         let Some(p) = self.plat(s) else { return 0 };
+        if let Some(plan) = dyn_launch::legacy(s,p,self.spec.shape.top(p)[1],self.spec.star) {
+            return if plan.t == 0 { A_BUTTON } else { 0 };
+        }
         if on(&self.spec, s, p) && (p.pos[1] - p.home[1]).abs() >= (self.travel() * 0.80).min(200.0) {
             A_BUTTON
         } else {

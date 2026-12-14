@@ -4,6 +4,7 @@ pub mod bullyfst;
 mod clip;
 mod contact;
 pub mod dyngeo;
+pub mod dyn_launch;
 pub mod lipsquish;
 mod dynamic;
 pub mod rng_inv;

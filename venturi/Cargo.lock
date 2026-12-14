@@ -2895,6 +2895,7 @@ dependencies = [
  "anyhow",
  "lz4_flex",
  "obrrt-core",
+ "obrrt-objectives",
  "rand 0.9.5",
  "rand_distr",
  "rayon",

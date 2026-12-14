@@ -1000,6 +1000,7 @@ fn is_snap_excluded(kind: &str) -> bool {
             | "Inverse::Cannon"
             | "Inverse::RngSteer"
             | "Inverse::DynGeo"
+            | "Inverse::DynLaunch"
             | "Inverse::SpeedBuild"
             | "Tech::HyperWalk"
             | "Tech::BljRun"
