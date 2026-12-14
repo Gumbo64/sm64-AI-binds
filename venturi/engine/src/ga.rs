@@ -3011,6 +3011,25 @@ mod speedbuild_ga_tests {
     }
 
     #[test]
+    fn empty_archive_yield_keeps_prior_frame_shares_until_an_improvement() {
+        let mut stats = BTreeMap::from([
+            ("a", KindStats { met: 256, succ: 0, ..measured(500, 0) }),
+            ("b", KindStats { succ: 0, ..measured(25, 0) }),
+        ]);
+        let share = |stats: &crate::directive_bandit::KindMap| {
+            let mut scored: Vec<(Arc<dyn Objective>, f64)> = vec![
+                (Arc::new(Arm("a")), 3.), (Arc::new(Arm("b")), 1.),
+            ];
+            allocate_frames(&mut scored, stats);
+            let a = scored[0].1 * 500.;
+            a / (a + scored[1].1 * 25.)
+        };
+        assert!((share(&stats) - 0.75).abs() < 1e-12);
+        stats.get_mut("b").unwrap().improved = 256;
+        assert!((share(&stats) - 3. / 260.).abs() < 1e-12);
+    }
+
+    #[test]
     fn frame_budget_uses_local_totals_once_and_keeps_cold_kinds() {
         let mut scored: Vec<(Arc<dyn Objective>, f64)> = vec![
             (Arc::new(Arm("a")), 1.), (Arc::new(Arm("a")), 3.),
