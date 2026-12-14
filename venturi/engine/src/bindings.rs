@@ -116,9 +116,9 @@ fn add_pause_phases(
     }
 }
 
-pub(crate) fn objectives_from_meta(
-    game: &SM64Game,
+pub fn objectives_from_mem(
     st: &St,
+    mem: &[u8],
     tree: &Tree,
     group: u16,
     zone_frames: u32,
@@ -136,6 +136,11 @@ pub(crate) fn objectives_from_meta(
     )
     .filter_map(|b| {
         explicit_rng |= matches!(b.target, TargetVolume::RuntimeRng);
+        // Skip directives whose active Stage/rule weight is <= 0.0 before running
+        // expensive target binding/eligibility (e.g. BitFS Pyramid 1 EnemyLure).
+        if tree.directive_weight(st, b.kind.name()).is_some_and(|w| w <= 0.0) {
+            return None;
+        }
         let guide = if let TargetVolume::GuideTransition {
             lookahead_min,
             lookahead_max,
@@ -148,9 +153,7 @@ pub(crate) fn objectives_from_meta(
         } else {
             None
         };
-        game.with_memory(|mem| {
-            obrrt_objectives::inverse::bind_for_search(st, mem, b, guide, coin_star_only)
-        })
+        obrrt_objectives::inverse::bind_for_search(st, mem, b, guide, coin_star_only)
             .map(Arc::<dyn Objective>::from)
     })
     // v106: `Inverse::FollowGuide` is implicitly available whenever a guide route is
@@ -162,6 +165,21 @@ pub(crate) fn objectives_from_meta(
         resolved.push(Arc::from(obj));
     }
     resolved
+}
+
+pub(crate) fn objectives_from_meta(
+    game: &SM64Game,
+    st: &St,
+    tree: &Tree,
+    group: u16,
+    zone_frames: u32,
+    key: &[crate::archive::Entry],
+    route: Option<&Route>,
+    guide_anchor: Option<usize>,
+) -> Vec<Arc<dyn Objective>> {
+    game.with_memory(|mem| {
+        objectives_from_mem(st, mem, tree, group, zone_frames, key, route, guide_anchor)
+    })
 }
 
 pub(crate) fn objectives(
@@ -689,5 +707,68 @@ mod tests {
         for (_, policy) in obj.gen0_policies_with_buttons(&st, mask) {
             assert_eq!(policy.pad(std::slice::from_ref(&st), &[]).button & mask.forbid, 0);
         }
+    }
+
+    #[test]
+    fn zero_weight_directive_rules_skip_binding_generation() {
+        let spec = json!({
+            "kind": "Root",
+            "children": [{
+                "kind": "Stage",
+                "params": {
+                    "level": 19,
+                    "area": 1,
+                    "directive_rules": [{
+                        "min_x": -2450.0,
+                        "max_x": -1350.0,
+                        "min_y": -3250.0,
+                        "max_y": -2650.0,
+                        "min_z": -1150.0,
+                        "max_z": -315.0,
+                        "weights": { "Inverse::GoTo": 0.0 }
+                    }],
+                    "directive_weights": { "Inverse::GoTo": 18.0 },
+                    "bound_directives": [{
+                        "kind": "Inverse::GoTo",
+                        "weight": 6.0,
+                        "target": {
+                            "kind": "Box",
+                            "min": [-2000.0, -3000.0, -400.0],
+                            "max": [-1800.0, -2800.0, -200.0]
+                        }
+                    }]
+                }
+            }]
+        });
+        let tree = Tree::load(&spec.to_string()).unwrap();
+        let mut st = St {
+            level: 19,
+            area: 1,
+            pos: [-2000.0, -2950.0, -715.0],
+            health: 0x280,
+            lives: 4,
+            action: 0x0400_0440,
+            dialog: -1,
+            menu_mode: -1,
+            objects: Some(Arc::new(Vec::new())),
+            ..Default::default()
+        };
+        let key_in = tree.key(&st);
+        let group_in = tree.group(&st);
+        let objs_in = objectives_from_mem(&st, &[], &tree, group_in, 0, &key_in, None, None);
+        assert!(
+            !objs_in.iter().any(|o| o.kind() == "Inverse::GoTo"),
+            "zero-weight directive_rule must skip binding before bind_for_search"
+        );
+
+        // Outside the zero-weight rule box (Track 85 lip z=-306), the directive binds normally.
+        st.pos = [-1945.0, -3060.0, -306.0];
+        let key_out = tree.key(&st);
+        let group_out = tree.group(&st);
+        let objs_out = objectives_from_mem(&st, &[], &tree, group_out, 0, &key_out, None, None);
+        assert!(
+            objs_out.iter().any(|o| o.kind() == "Inverse::GoTo"),
+            "directive must still bind outside zero-weight directive_rule box"
+        );
     }
 }

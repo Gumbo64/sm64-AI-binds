@@ -1,7 +1,7 @@
 {
   "version": "jp",
   "name": "Bitfs0xAJpAtlas",
-  "doc": "Bowser in the Fire Sea (BitFS) 0xA (A-Button Challenge) Atlas for JP. v19: scopes PauseGt to Track 85 boarding, restricts BullyTrackEscort, downweights OOB battery micro-churn, v18b extraction + 3.00x re-bounce. v20: fixes 49% PauseGt bloat (gt_mod 16->4, r 450->300), parent-stage Mario::Settle/Rng::Toggle/GtPhase downweight (was 41.9% combined), PU(0,+18) peak-tilt DynGeo. v21: corrects PU(0,+36) Q-step 2 miscount, adds Q-step 4 2.36M speed target, fixes steep-ceiling threshold to -0.5, zeroes parent Settle/Toggle micro-churn, replaces disproved Pyr2 Track 85 pocket with East-rim uphill-dive stomp-squish. v22: wires 3-frame open-air stomp-squish (4.132x) + ACT_FREEFALL_LAND OOB-hold 2f (3.000x re-bounce), fixes SquishCancel 472/0 eligibility gate, adds stomp-squish East-rim DynGeo. v25: raised-rim gate (nx*bully_dx<0), 2-step contour-dive without Z|B, DIAG 1 midair release fix, Pyramid 1 Platform::Board directive_rules suppression (was 28.3% hijack in v24). Use --forbid-buttons A in BitFS.",
+  "doc": "Bowser in the Fire Sea (BitFS) 0xA (A-Button Challenge) Atlas for JP. v19: scopes PauseGt to Track 85 boarding, restricts BullyTrackEscort, downweights OOB battery micro-churn, v18b extraction + 3.00x re-bounce. v20: fixes 49% PauseGt bloat (gt_mod 16->4, r 450->300), parent-stage Mario::Settle/Rng::Toggle/GtPhase downweight (was 41.9% combined), PU(0,+18) peak-tilt DynGeo. v21: corrects PU(0,+36) Q-step 2 miscount, adds Q-step 4 2.36M speed target, fixes steep-ceiling threshold to -0.5, zeroes parent Settle/Toggle micro-churn, replaces disproved Pyr2 Track 85 pocket with East-rim uphill-dive stomp-squish. v22: wires 3-frame open-air stomp-squish (4.132x) + ACT_FREEFALL_LAND OOB-hold 2f (3.000x re-bounce), fixes SquishCancel 472/0 eligibility gate, adds stomp-squish East-rim DynGeo. v25: raised-rim gate (nx*bully_dx<0), 2-step contour-dive without Z|B, DIAG 1 midair release fix, Pyramid 1 Platform::Board directive_rules suppression (was 28.3% hijack in v24). v28: 3-phase freefall inward stomp (ACT_DIVE_SLIDE -> ACT_FREEFALL, never direct B into Bully 27, off_rim_bully_dx = 259 - 395*(|nx|-0.38)) and Pyramid 1 Inverse::EnemyLure directive_rules suppression (was 66,291 rejects in v27). Use --forbid-buttons A in BitFS.",
   "atlas": {
     "kind": "Root",
     "name": "Bitfs0xAJpAtlas",
@@ -91,7 +91,7 @@
       {
         "kind": "Stage",
         "name": "Course_BitFS",
-        "doc": "L19A1 lower course. v19: PauseGt scoped to Track 85 boarding, BullyTrackEscort restricted to east escort, OOB battery micro-churn downweight. v20: parent-stage Settle/Toggle/GtPhase downweight (was 41.9% combined), PU(0,+18) peak-tilt DynGeo in OOB battery. v21: zeroes Settle/Toggle (was 31.7% micro-churn), East-rim stomp-squish DynGeo replaces disproved Pyr2 pocket. v22: stomp-squish eligibility gate fix (472/0), 3-frame stomp + OOB-hold wired in SquishCancel/BullyFst. v25: Pyramid 1 directive_rules suppresses Platform::Board (was 28.3% hijack) while preserving Track 85 boarding.",
+        "doc": "L19A1 lower course. v19: PauseGt scoped to Track 85 boarding, BullyTrackEscort restricted to east escort, OOB battery micro-churn downweight. v20: parent-stage Settle/Toggle/GtPhase downweight (was 41.9% combined), PU(0,+18) peak-tilt DynGeo in OOB battery. v21: zeroes Settle/Toggle (was 31.7% micro-churn), East-rim stomp-squish DynGeo replaces disproved Pyr2 pocket. v22: stomp-squish eligibility gate fix (472/0), 3-frame stomp + OOB-hold wired in SquishCancel/BullyFst. v25: Pyramid 1 directive_rules suppresses Platform::Board (was 28.3% hijack) while preserving Track 85 boarding. v28: suppresses Inverse::EnemyLure inside Pyramid 1 directive_rules (eliminates 66,291 rejects in v27 while keeping Track 85/Upper Deck EnemyLure active).",
         "params": {
           "level": 19,
           "area": 1,
@@ -113,7 +113,8 @@
                 "Platform::Ride": 0.0,
                 "Mario::Settle": 0.0,
                 "Rng::Toggle": 0.0,
-                "Pause::GtPhase": 0.0
+                "Pause::GtPhase": 0.0,
+                "Inverse::EnemyLure": 0.0
               }
             }
           ],
