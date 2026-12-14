@@ -10,6 +10,7 @@ pub mod rng_inv;
 pub mod enemy;
 pub mod reffollow;
 mod resolve;
+pub mod quarter_step;
 pub mod speedbuild;
 pub use clip::{
     ConvexCornerBoost, PusherPlacement, VelocityCone, WallPreimage, solve_convex_corner_boost,

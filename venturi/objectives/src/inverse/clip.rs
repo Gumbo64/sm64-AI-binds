@@ -82,11 +82,7 @@ impl Barrier {
 
 // The partition index wraps in a PU, but wall plane/projection tests use the
 // original float X/Z. Only floor lookup uses the wrapped coordinates.
-fn in_collision_cells(p: Point) -> bool {
-    [p[0], p[2]]
-        .into_iter()
-        .all(|x| ((x as i32) as i16 as i32).abs() < 8192)
-}
+use super::quarter_step::{in_collision_cells, quarters};
 
 fn wall_probe(pos: Point, wall: &geo::Tri, radius: f32) -> bool {
     if wall.kind as u32 == SURFACE_CAMERA_BOUNDARY
@@ -100,7 +96,7 @@ fn wall_probe(pos: Point, wall: &geo::Tri, radius: f32) -> bool {
 /// Exact SM64 single-wall radial push (`find_wall_collisions` in `surface_collision.c`).
 /// When `pos` lies within `[-radius, radius]` of `wall`'s plane and inside its dropped-axis
 /// projection at `pos[1]`, SM64 pushes Mario horizontally along `wall.n` to distance `radius`.
-fn wall_push_once(pos: Point, wall: &geo::Tri, radius: f32) -> Option<(Point, f32)> {
+pub(super) fn wall_push_once(pos: Point, wall: &geo::Tri, radius: f32) -> Option<(Point, f32)> {
     if wall.kind as u32 == SURFACE_CAMERA_BOUNDARY {
         return None;
     }
@@ -186,7 +182,8 @@ fn solve_step(
     if vn <= 2. * (barrier.half[2] + probes[0].1.min(probes[1].1)) && !edge_speed {
         return None;
     }
-    let end = add(start, velocity);
+    let path = quarters(start, velocity);
+    let end = path[4];
     if barrier.side(end) <= barrier.half[2] {
         return None;
     }
@@ -198,12 +195,12 @@ fn solve_step(
                     .any(|wall| wall_probe(add(p, [0., y, 0.]), wall, r))
             })
     };
-    if !(1..=4).all(|q| clear(add(start, scale(step, q as f32)))) {
+    if !path[1..].iter().copied().all(clear) {
         return None;
     }
     for q in 1..=4 {
-        let before = add(start, scale(step, (q - 1) as f32));
-        let after = add(before, step);
+        let before = path[q as usize - 1];
+        let after = path[q as usize];
         let Some(cross) = barrier.crossing(before, after) else {
             continue;
         };
@@ -961,7 +958,11 @@ pub(super) fn bind(st: &St, mem: &[u8], binding: &BoundDirective) -> Option<Box<
     if matches!(binding.kind, BoundKind::Wallclip) {
         clip.plans = solve_wallclip(&binding.target, &collision.walls, st);
         clip.plans.retain(|plan| {
-            (1..=plan.quarter).all(|q| on_floor(add(st.pos, scale(plan.velocity, q as f32 / 4.))))
+            let path = quarters(st.pos, plan.velocity);
+            // A corner boost changes velocity at contact. Only the straight
+            // slab skip has a known continuation through quarter four.
+            let last = if plan.clearance == 0. { plan.quarter } else { 4 };
+            path[1..=last as usize].iter().copied().all(on_floor)
         });
         if clip.plans.is_empty() {
             return None;
