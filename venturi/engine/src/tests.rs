@@ -128,7 +128,8 @@ fn bayes() {
     (a.cells[0].visits, a.cells[0].succ) = (10.0, 8.0);
     assert!(a.merge(rollout(0, &a, &[1])).changed > 0);
     assert_eq!((a.cells[0].visits, a.cells[0].succ), (11.0, 9.0));
-    assert_eq!((a.cells[1].a0, a.cells[1].b0), (1.5, 0.5));
+    // v145: prior comes from lane base rate (default 0.25 for cold lane), not parent.p()
+    assert_eq!((a.cells[1].a0, a.cells[1].b0), (0.5, 1.5));
     // A faster source earns credit without changing any other cell.
     a.cells[1].frames = 100;
     let mut r = rollout(1, &a, &[1]);
@@ -170,9 +171,12 @@ fn replacement_resets_evidence() {
     assert!(a.merge(rollout(2, &a, &[1])).changed > 0);
     let c = &a.cells[1];
     assert_eq!((c.visits, c.succ, c.frames, a.replaced), (2.0, 1.0, 2, 1));
-    // The prior comes from cell 2's posterior mean at the time.
-    let m = (a.cells[2].a0 + 6.0) / (a.cells[2].a0 + a.cells[2].b0 + 6.0);
-    assert!((c.a0 - 2.0 * m).abs() < 1e-6 && (c.b0 - 2.0 * (1.0 - m)).abs() < 1e-6);
+    // v145: prior comes from the source lane's observed rate, not cell 2's posterior.
+    let lane_idx = a.cells[2].lane as usize;
+    let group_idx = a.cells[2].group as usize;
+    let m = a.lane_base_rate(group_idx, lane_idx);
+    assert!((c.a0 - 2.0 * m).abs() < 1e-6 && (c.b0 - 2.0 * (1.0 - m)).abs() < 1e-6,
+        "v145: prior a0={} b0={} should match lane rate m={m}", c.a0, c.b0);
 }
 
 #[test]

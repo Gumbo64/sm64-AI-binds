@@ -3051,7 +3051,8 @@ impl Archive {
             return None;
         }
         let node = self.push_node(&mut f, frames, parent, inputs, entered);
-        let m = self.cells[src].p();
+        let src_cell = &self.cells[src];
+        let m = self.lane_base_rate(src_cell.group as usize, src_cell.lane as usize);
         let (a0, b0) = cell_prior(m, f.riding_harvest);
         if let Some(coins) = self.coin_pareto_val(&f.key) {
             let bucket = self.find_pareto_bucket(&f.key);
@@ -3408,6 +3409,15 @@ impl Archive {
     #[inline]
     pub(crate) fn unvisited_bonus_eligible(&self, c: &Cell) -> bool {
         !c.damaged || (!c.dominated && self.find_tiers(&c.key).0.is_none())
+    }
+
+    /// v145: Lane-calibrated empirical base rate for cell priors, replacing
+    /// the survivorship-biased parent posterior chain (p50=0.79 vs 26% actual).
+    pub(crate) fn lane_base_rate(&self, group: usize, lane: usize) -> f32 {
+        self.groups.get(group)
+            .and_then(|g| g.lanes.get(lane))
+            .filter(|l| l.visits >= 8.0)
+            .map_or(0.25, |l| (l.succ / l.visits).clamp(0.05, 0.50))
     }
 
     /// Local replay frames eligible to start an expansion. The route end is
@@ -4848,5 +4858,53 @@ mod v98_riding_harvest_tests {
         a.credit_inner(c0, &m_adv, false);
         assert_eq!(a.groups[0].lanes[lane_idx].visits, 2.0);
         assert_eq!(a.groups[0].lanes[lane_idx].succ, 1.0);
+    }
+
+    #[test]
+    fn v145_lane_calibrated_prior_replaces_parent_chain() {
+        let dummy = super::tests::dummy_save();
+        let mut a = Archive::new(&dummy, &dummy, vec![(0, 0, 0)], 0);
+        let src = a.add_cell(
+            vec![(0, 0, 0)].into(), 0, 100, 1.0, 1.0, 0, false,
+            [0, 0, 0], 8, false, 0, 0, 0, 0, 0, 0, None,
+        );
+        a.cells[src].visits = 10.0;
+        a.cells[src].succ = 8.0;
+        a.cells[src].a0 = 1.0;
+        a.cells[src].b0 = 1.0;
+        let inflated_p = a.cells[src].p();
+        assert!(inflated_p > 0.70, "setup: parent p={inflated_p:.2} should be inflated");
+
+        let lane_idx = a.cells[src].lane as usize;
+        let group_idx = a.cells[src].group as usize;
+        a.groups[group_idx].lanes[lane_idx].visits = 50.0;
+        a.groups[group_idx].lanes[lane_idx].succ = 13.0;
+
+        let rate = a.lane_base_rate(group_idx, lane_idx);
+        assert!((rate - 0.26).abs() < 0.01, "lane_base_rate={rate:.3}, expected ~0.26");
+
+        let found = Found {
+            key: vec![(0, 0, 1)],
+            group: 0,
+            wedges: 8,
+            ..Default::default()
+        };
+        let parent_node = a.cells[src].node as usize;
+        let (child_id, _) = a.insert(found, 110, parent_node, &[sm64_binds::GamePad::default()], src, false).unwrap();
+
+        let child = &a.cells[child_id];
+        let child_p = child.p();
+        assert!(child_p < 0.55, "v145: child prior mean={child_p:.3} must be < 0.55 (lane-calibrated)");
+        assert!(child_p > 0.10, "v145: child prior mean={child_p:.3} must be > 0.10");
+
+        let default_rate = a.lane_base_rate(99, 99);
+        assert!((default_rate - 0.25).abs() < 1e-6, "missing lane should default to 0.25");
+
+        a.groups[group_idx].lanes[lane_idx].visits = 20.0;
+        a.groups[group_idx].lanes[lane_idx].succ = 18.0;
+        assert!(a.lane_base_rate(group_idx, lane_idx) <= 0.50 + 1e-6);
+
+        a.groups[group_idx].lanes[lane_idx].succ = 0.1;
+        assert!(a.lane_base_rate(group_idx, lane_idx) >= 0.05 - 1e-6);
     }
 }
