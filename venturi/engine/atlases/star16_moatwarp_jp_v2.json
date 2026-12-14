@@ -216,8 +216,23 @@
             "Mario::Settle": 0.0,
             "Tech::JumpKick": 0.0,
             "*": 0.01,
-            "Tech::VcutmBasementSblj": 96.0
-          }
+            "Tech::VcutmBasementSblj": 96.0,
+            "Inverse::SpeedBuild": 96
+          },
+          "bound_directives": [
+            {
+              "kind": "Inverse::SpeedBuild",
+              "weight": 12,
+              "target": {
+                "kind": "Cylinder",
+                "x": -3379,
+                "z": -2025,
+                "r": 600,
+                "y_min": -865,
+                "y_max": -765
+              }
+            }
+          ]
         },
         "children": [
           {
@@ -230,10 +245,12 @@
                 787
               ],
               "radius": 1000,
-              "grid_log2": 7,
+              "grid_log2": 0,
               "speed_step": 40,
-              "yaw_sectors": 4,
-              "payoff_speed": 0
+              "yaw_sectors": 0,
+              "payoff_speed": 0,
+              "actions": [],
+              "max_speed_bucket": 5
             }
           },
           {
@@ -246,10 +263,12 @@
                 420
               ],
               "radius": 900,
-              "grid_log2": 7,
+              "grid_log2": 0,
               "speed_step": 80,
-              "yaw_sectors": 4,
-              "payoff_speed": 6115
+              "yaw_sectors": 0,
+              "payoff_speed": 0,
+              "actions": [],
+              "max_speed_bucket": 5
             }
           },
           {
@@ -262,10 +281,12 @@
                 -71
               ],
               "radius": 900,
-              "grid_log2": 7,
-              "speed_step": 80,
-              "yaw_sectors": 4,
-              "payoff_speed": 0
+              "grid_log2": 0,
+              "speed_step": 1200,
+              "yaw_sectors": 0,
+              "payoff_speed": 0,
+              "actions": [],
+              "max_speed_bucket": 5
             }
           },
           {
@@ -278,9 +299,9 @@
                 -2025
               ],
               "radius": 900,
-              "grid_log2": 7,
+              "grid_log2": 0,
               "speed_step": 0,
-              "yaw_sectors": 4,
+              "yaw_sectors": 0,
               "actions": []
             }
           },
@@ -289,7 +310,7 @@
             "name": "VCutMBasementSbljGrounds",
             "doc": "Protects conserved >=500k slideVel VCutM exit, shallow bank Z-exit, and dry PU1/PU2 (y=-511) states into the undrained Basement Moat Door.",
             "params": {
-              "grid_log2": 8
+              "grid_log2": 0
             }
           }
         ]
@@ -322,7 +343,7 @@
             "name": "VCutMBasementSbljVCutM",
             "doc": "Uncapped log1.5 SBLJ ladder on VCutM SE rising platform (-16 -> -1.11M) + diagonal PU void exit conserving slideVel.",
             "params": {
-              "grid_log2": 8
+              "grid_log2": 0
             }
           }
         ]
@@ -374,7 +395,10 @@
             "Tech::Door30Blj": 0.0,
             "Tech::MipsDoor1Clip": 0.0,
             "Tech::MipsClip": 0.0
-          }
+          },
+          "exclude_tricks": [
+            "basement_door30_sblj"
+          ]
         },
         "children": [
           {
@@ -449,7 +473,10 @@
             "Tech::Door30Blj": 0.0,
             "Tech::MipsDoor1Clip": 0.0,
             "Tech::MipsClip": 0.0
-          }
+          },
+          "exclude_tricks": [
+            "basement_door30_sblj"
+          ]
         },
         "children": [
           {
@@ -525,7 +552,10 @@
             "Tech::Door30Blj": 0.0,
             "Tech::MipsDoor1Clip": 0.0,
             "Tech::MipsClip": 0.0
-          }
+          },
+          "exclude_tricks": [
+            "basement_door30_sblj"
+          ]
         },
         "children": [
           {
@@ -857,6 +887,24 @@
               "max_dist": 1200,
               "emit_pos": false
             }
+          },
+          {
+            "kind": "Lens",
+            "name": "LLLVolcanoApron",
+            "params": {
+              "center": [
+                85,
+                335,
+                -2833
+              ],
+              "radius": 950,
+              "grid_log2": 0,
+              "speed_step": 15,
+              "vspeed_step": 0,
+              "yaw_sectors": 0,
+              "actions": [],
+              "max_speed_bucket": 5
+            }
           }
         ]
       },
@@ -1054,10 +1102,28 @@
                 2100
               ],
               "radius": 380,
-              "grid_log2": 7,
+              "grid_log2": 0,
               "speed_step": 0,
-              "yaw_sectors": 4,
+              "yaw_sectors": 0,
               "actions": []
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "BasementBLJ",
+            "params": {
+              "center": [
+                -926,
+                -1044,
+                1496
+              ],
+              "radius": 900,
+              "grid_log2": 0,
+              "speed_step": 40,
+              "yaw_sectors": 0,
+              "payoff_speed": 0,
+              "actions": [],
+              "max_speed_bucket": 5
             }
           }
         ]
@@ -1139,7 +1205,10 @@
             "BowserStage::Enter": 32.0,
             "WarpHole::Enter": 24.0,
             "*": 0.05
-          }
+          },
+          "exclude_tricks": [
+            "basement_door30_sblj"
+          ]
         },
         "children": [
           {
@@ -1206,10 +1275,28 @@
                 99
               ],
               "radius": 600,
-              "grid_log2": 7,
+              "grid_log2": 0,
               "speed_step": 0,
-              "yaw_sectors": 4,
+              "yaw_sectors": 0,
               "actions": []
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "BitFSElevatorBLJ",
+            "params": {
+              "center": [
+                -6288,
+                2495,
+                563
+              ],
+              "radius": 900,
+              "grid_log2": 0,
+              "speed_step": 40,
+              "yaw_sectors": 0,
+              "payoff_speed": 0,
+              "actions": [],
+              "max_speed_bucket": 5
             }
           }
         ]
@@ -1238,10 +1325,30 @@
             "name": "Bowser2Fight",
             "params": {
               "bhv": "bhvBowser",
+              "grid_log2": 0,
+              "boss_grid_log2": 0,
               "step": 200,
-              "sectors": 8,
+              "sectors": 0,
               "spin_step": 1024,
               "dy_step": 0
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Bowser2BLJ",
+            "params": {
+              "center": [
+                -2798,
+                727,
+                -1266
+              ],
+              "radius": 900,
+              "grid_log2": 0,
+              "speed_step": 40,
+              "yaw_sectors": 0,
+              "payoff_speed": 0,
+              "actions": [],
+              "max_speed_bucket": 5
             }
           }
         ]
@@ -1262,9 +1369,12 @@
             "BowserStage::Enter": 32.0,
             "WarpHole::Enter": 24.0,
             "*": 0.05
-          }
-        },
-        "children": []
+          },
+          "exclude_tricks": [
+            "basement_door30_sblj",
+            "basement_mips_door2_clip"
+          ]
+        }
       },
       {
         "kind": "Stage",
@@ -1281,7 +1391,10 @@
             "Mario::GoToCastle": 32.0,
             "Mario::Settle": 24.0,
             "*": 0.05
-          }
+          },
+          "exclude_tricks": [
+            "bitfs_elevator_blj"
+          ]
         },
         "children": []
       },
@@ -1399,9 +1512,9 @@
                 1558
               ],
               "radius": 500,
-              "grid_log2": 7,
+              "grid_log2": 0,
               "speed_step": 40,
-              "yaw_sectors": 4,
+              "yaw_sectors": 0,
               "payoff_speed": 90
             }
           },
@@ -1432,10 +1545,29 @@
                 3050
               ],
               "radius": 500,
-              "grid_log2": 7,
+              "grid_log2": 0,
               "speed_step": 40,
-              "yaw_sectors": 4,
+              "yaw_sectors": 0,
               "payoff_speed": 90
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Climb3FLanding",
+            "params": {
+              "center": [
+                -200,
+                3174,
+                3920
+              ],
+              "radius": 450,
+              "grid_log2": 0,
+              "speed_step": 0,
+              "yaw_sectors": 0,
+              "actions": [
+                "walking"
+              ],
+              "max_speed_bucket": 5
             }
           }
         ]
@@ -1483,9 +1615,9 @@
                 -629
               ],
               "radius": 800,
-              "grid_log2": 7,
+              "grid_log2": 0,
               "speed_step": 40,
-              "yaw_sectors": 4,
+              "yaw_sectors": 0,
               "payoff_speed": 40
             }
           },
@@ -1499,9 +1631,9 @@
                 -921
               ],
               "radius": 800,
-              "grid_log2": 7,
+              "grid_log2": 0,
               "speed_step": 40,
-              "yaw_sectors": 4,
+              "yaw_sectors": 0,
               "payoff_speed": 40
             }
           },
@@ -1515,9 +1647,9 @@
                 -6030
               ],
               "radius": 600,
-              "grid_log2": 7,
+              "grid_log2": 0,
               "speed_step": 0,
-              "yaw_sectors": 4,
+              "yaw_sectors": 0,
               "actions": []
             }
           }
@@ -1547,8 +1679,10 @@
             "name": "Bowser3Fight",
             "params": {
               "bhv": "bhvBowser",
+              "grid_log2": 0,
+              "boss_grid_log2": 0,
               "step": 200,
-              "sectors": 8,
+              "sectors": 0,
               "spin_step": 1024,
               "dy_step": 0
             }

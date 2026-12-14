@@ -26,6 +26,9 @@ use obrrt_core::target::{BoundDirective, BoundKind, Point, Volume, add, scale, s
 use obrrt_core::{DenseKeep, Eta, GaBudget, GamePad, Mem, Objective, PadPolicy, Precision, St, dist, frames_for, geo};
 
 use super::{Collision, solver};
+use super::quarter_step::{self, Flight, Release, Stall, stick};
+use crate::extra::tech::moatwarp::{BANK, STALL, WARP, WARP_RADIUS};
+use obrrt_core::buttons::START_BUTTON;
 use crate::extra::tech::cupbraking::{BrakingBypass, all_braking_bypasses};
 use crate::extra::tech::hyperbuild::{
     ACT_BRAKING, ACT_BUTT_SLIDE_AIR, ACT_CROUCH_SLIDE, ACT_FREEFALL, ACT_RIDING_SHELL_GROUND,
@@ -1044,9 +1047,15 @@ impl Objective for InverseSpeedBuild {
                 GamePad::new(0, x, y)
             }))];
         }
+        if self.sites.is_empty()
+            && let Some(pad) = ground_release(s, &self.shapes, &self.goal)
+        {
+            return vec![(1, PadPolicy::new(move |_, _| pad))];
+        }
         let mut policies = Vec::new();
         let goal = self.goal.clone();
         for site in self.sites.iter().take(3).cloned() {
+            let targets = self.shapes.clone();
             let limit = site
                 .transfer
                 .map_or(180, |t| (t.total_frames.ceil() as usize + 60).clamp(40, 240));
@@ -1056,6 +1065,13 @@ impl Objective for InverseSpeedBuild {
                 PadPolicy::new(move |traj, _inputs| {
                     let st = traj.last().unwrap();
                     let need_spd = site.transfer.map_or(g.min_speed, |t| t.launch_speed).min(site.fv_max);
+                    // A volume within this frame can be reached before the
+                    // multi-frame carry estimate, including by a negative builder.
+                    if site.transfer.is_none_or(|t| t.mode == TransferMode::SlopeCarry)
+                        && let Some(pad) = ground_release(st, &targets, &g)
+                    {
+                        return pad;
+                    }
                     // Phase 3: speed ready -> steer transfer to target_pos!
                     if st.forward_vel.abs() >= need_spd {
                         let [dx, _, dz] = sub(g.target_pos, st.pos);
@@ -1099,6 +1115,399 @@ impl Objective for InverseSpeedBuild {
             ));
         }
         policies
+    }
+}
+
+/// Invert a one-frame ground carry from the live velocity, including the
+/// floor cosine. Airborne and multi-frame transfers keep their own models.
+fn ground_release(s: &St, targets: &[Volume], goal: &SpeedBuildGoal) -> Option<GamePad> {
+    if s.action_has(obrrt_core::layout::ACT_FLAG_AIR)
+        || s.forward_vel.abs() < goal.min_speed
+        || goal.required_action.is_some_and(|a| s.action != a)
+    {
+        return None;
+    }
+    let speed = s.forward_vel.abs() * s.floor_normal[1];
+    if speed <= 0. {
+        return None;
+    }
+    let flip = if s.forward_vel < 0. { i16::MIN } else { 0 };
+    let aim = |motion: i16| {
+        let want = motion.wrapping_add(flip);
+        let (_, _, face) = stick(want, s.cam_yaw);
+        if face.wrapping_sub(s.yaw).unsigned_abs() > 0x800
+            || goal
+                .target_yaw
+                .is_some_and(|a| face.wrapping_sub(a).unsigned_abs() > 0x1800)
+        {
+            return None;
+        }
+        Some(face.wrapping_add(flip))
+    };
+    let flight = Flight {
+        vy: 0.,
+        speed: Some((speed, speed)),
+        repeat: false,
+    };
+    for target in targets {
+        if dist(s.pos, target.project(s.pos)) > speed || target.contains(s.pos) {
+            continue;
+        }
+        if let Some(hit) = quarter_step::solve(s.pos, target, flight, aim, |_, _| true) {
+            let (x, y, _) = stick(hit.yaw.wrapping_add(flip), s.cam_yaw);
+            return Some(GamePad::new(0, x, y));
+        }
+    }
+    None
+}
+
+const WALKING: u32 = 0x0400_0440;
+const LONG_JUMP: u32 = 0x0300_0888;
+const LONG_LAND: u32 = 0x479;
+
+pub(super) fn is_moat_target(s: &St, b: &BoundDirective) -> bool {
+    s.zone() == (16, 1)
+        && b.min_speed.is_none()
+        && b.required_action.is_none()
+        && b.target_yaw.is_none()
+        && matches!(b.target.explicit(),
+            Some(Volume::Cylinder { center, r, half_y: 50. })
+                if center == WARP && r == WARP_RADIUS)
+}
+
+struct MoatWarp {
+    target: Volume,
+    collision: std::sync::Arc<Collision>,
+    weight: f64,
+}
+pub(super) fn bind_moat(s: &St, mem: &[u8], b: &BoundDirective) -> Option<Box<dyn Objective>> {
+    if !moat_start(s) {
+        return None;
+    }
+    geo::want_static_floors();
+    geo::observe_floors(mem, s);
+    Some(Box::new(MoatWarp {
+        target: b.target.explicit()?,
+        collision: std::sync::Arc::new(Collision::from_memory(s, mem)),
+        weight: b.weight,
+    }))
+}
+
+fn moat_start(s: &St) -> bool {
+    s.zone() == (16, 1)
+        && s.progress() == (0, 0)
+        && s.controllable()
+        && s.alive()
+        && !s.holding
+        && !s.action_has(ACT_FLAG_SWIMMING)
+        && (dist(s.pos, BANK) < 100.
+            || (matches!(s.action, LONG_LAND | LONG_JUMP | WALKING)
+                && s.forward_vel < 0.
+                && (800.0..3500.).contains(&s.pos[0])
+                && (-200.0..850.).contains(&s.pos[2])))
+}
+
+impl Objective for MoatWarp {
+    fn kind(&self) -> &'static str {
+        BoundKind::SpeedBuild.name()
+    }
+    fn key(&self) -> String {
+        "Inverse::SpeedBuild MoatWarp".into()
+    }
+    fn base_criteria(&self, s: &St) -> bool {
+        moat_start(s)
+    }
+    fn obj_weight(&self, _: &St) -> f64 {
+        self.weight
+    }
+    fn precision(&self) -> Precision {
+        Precision::Precise
+    }
+    fn target_zone(&self) -> Option<(u16, u8)> {
+        Some((18, 1))
+    }
+    fn dense_keep(&self) -> DenseKeep {
+        DenseKeep::Every { n: 1, air: true }
+    }
+    fn ga_budget(&self) -> Option<GaBudget> {
+        Some(GaBudget {
+            population: 32,
+            generations: 6,
+            horizon: 128,
+        })
+    }
+    fn eta(&self, s: &St, _: &St, _: &mut Mem) -> Eta {
+        if s.zone() == (18, 1) {
+            return Eta::Done;
+        }
+        if s.zone() != (16, 1) || !s.alive() {
+            return Eta::Lost;
+        }
+        if self.target.contains(s.pos) {
+            return Eta::Frames(1.);
+        }
+        if s.hdist(STALL) < 120. && s.forward_vel < -500. {
+            if let Some(plan) = moat_release(
+                s,
+                &self.target,
+                &self.collision.floors,
+                &self.collision.walls,
+            ) {
+                return Eta::Frames(
+                    2. * plan.pumps as f64
+                        + if s.action == WALKING {
+                            1.
+                        } else {
+                            7. - s.action_timer.min(5) as f64
+                        },
+                );
+            }
+        }
+        Eta::Frames(
+            10. + s.hdist(STALL) as f64 / 140. + frames_for((1200. + s.forward_vel).max(0.)),
+        )
+    }
+    fn gen0_policies(&self, _: &St) -> Vec<(usize, PadPolicy)> {
+        let target = self.target.clone();
+        let collision = self.collision.clone();
+        vec![(
+            128,
+            PadPolicy::new(move |states, played| {
+                moat_pad(states.last().unwrap(), played, &target, &collision)
+            }),
+        )]
+    }
+}
+
+// Tuck south first, then pin sideways. The final rung needs less drag.
+fn pump_pin(z: f32, speed: f32) -> i32 {
+    if z < -85. {
+        -0x6e70
+    } else if speed > 3500. {
+        13844
+    } else {
+        11400
+    }
+}
+fn landing_pin(speed: f32) -> i32 {
+    if speed > 6050. {
+        0x6300
+    } else if speed < 2000. {
+        -0x6200
+    } else {
+        11400
+    }
+}
+
+/// Forecast the pinned BLJ cycles, then invert the walk -> neutral A launch.
+/// The camera and contact position are re-read before each actual pad.
+pub fn moat_release(
+    s: &St,
+    target: &Volume,
+    floors: &[geo::Tri],
+    walls: &[geo::Tri],
+) -> Option<Release> {
+    let walking = s.action == WALKING;
+    let mut stall = Stall {
+        pos: s.pos,
+        forward_vel: s.forward_vel,
+        yaw: s.yaw,
+        cam_yaw: s.cam_yaw,
+        max_turn: if walking { 0 } else { 0x800 },
+    };
+    let air = |fv: f32, off: i32| {
+        let (_, _, yaw) = stick(s.yaw.wrapping_add(off as i16), s.cam_yaw);
+        fv + 0.35 + 1.5 * quarter_step::direction(yaw.wrapping_sub(s.yaw))[2] + 2.
+    };
+    if s.action == LONG_JUMP {
+        stall.forward_vel = air(stall.forward_vel, landing_pin(-stall.forward_vel))
+    }
+    for pumps in 0..=6 {
+        let walk = if walking {
+            stall.forward_vel
+        } else {
+            stall.forward_vel + 1.1
+        };
+        // Neutral update_air_without_turn applies approach_f32 and the -16 cap.
+        let fv = walk * 0.8 + 0.35 + 2.;
+        let vy = 42. + walk * 0.25;
+        let contact = |k: u8, mut p: Point| {
+            // The warp pocket pushes Mario away from its west wall on q4.
+            // An earlier push invalidates the constant-velocity preimage.
+            for h in [150., 30.] {
+                for wall in walls {
+                    if let Some((pushed, _)) =
+                        super::clip::wall_push_once(add(p, [0., h, 0.]), wall, 50.)
+                    {
+                        if k < 4 {
+                            return None;
+                        }
+                        p[0] = pushed[0];
+                        p[2] = pushed[2];
+                    }
+                }
+            }
+            let [x, z] = quarter_step::floor_cell(p);
+            let y = geo::floor_below(floors, x as f32, z as f32, p[1].trunc() + 78.)?;
+            if p[1] <= y {
+                if k < 4 {
+                    return None;
+                }
+                p[1] = y;
+            }
+            (k < 4 || target.contains(p)).then_some(p)
+        };
+        if let Some(mut plan) =
+            quarter_step::release(stall, target, pumps, fv, vy, false, |k, p| {
+                contact(k, p).is_some()
+            })
+        {
+            if plan.hit.hit_k == 4 {
+                plan.hit.landing = contact(4, plan.hit.landing)?;
+                return Some(plan);
+            }
+        }
+        if walking || stall.forward_vel < -6600. {
+            break;
+        }
+        let jump = air(
+            stall.forward_vel * 1.5,
+            pump_pin(stall.pos[2], -stall.forward_vel),
+        );
+        stall.forward_vel = air(jump, landing_pin(-jump));
+        if stall.pos[2] < -85. {
+            stall.pos[2] = STALL[2]
+        }
+    }
+    None
+}
+
+fn moat_pad(s: &St, played: &[GamePad], target: &Volume, collision: &Collision) -> GamePad {
+    let speed = -s.forward_vel;
+    let aim = |btn, yaw: i32| {
+        let (x, y, _) = stick(yaw as i16, s.cam_yaw);
+        GamePad::new(btn, x, y)
+    };
+    let pin = |btn, off| aim(btn, s.yaw as i32 + off);
+    let neutral = |b| GamePad::new(b, 0, 0);
+    if s.level != 16 || s.pos[0] < 0. {
+        return neutral(0);
+    }
+    // Complete the ordinary three-input unpause tail after Start+A.
+    if s.play_mode == 2 {
+        let n = played
+            .iter()
+            .rev()
+            .take(3)
+            .position(|p| p.button & (START_BUTTON | A_BUTTON) == (START_BUTTON | A_BUTTON));
+        return neutral(Z_TRIG | if n == Some(1) { START_BUTTON } else { 0 });
+    }
+    let held = played.last().is_some_and(|p| p.button & A_BUTTON != 0);
+    if s.hdist(STALL) < 120. && speed > 500. {
+        if s.action == WALKING {
+            return neutral(
+                if moat_release(s, target, &collision.floors, &collision.walls).is_some() {
+                    A_BUTTON
+                } else {
+                    0
+                },
+            );
+        }
+        if s.action == LONG_JUMP {
+            return pin(Z_TRIG, landing_pin(speed));
+        }
+        let Some(plan) = moat_release(s, target, &collision.floors, &collision.walls) else {
+            return neutral(Z_TRIG);
+        };
+        if plan.pumps == 0 {
+            if s.action_timer >= 5 {
+                return GamePad::new(Z_TRIG, plan.stick.0, plan.stick.1);
+            }
+            return neutral(Z_TRIG);
+        }
+        return pin(
+            if held { Z_TRIG } else { Z_TRIG | A_BUTTON },
+            pump_pin(s.pos[2], speed),
+        );
+    }
+    if s.action == LONG_LAND {
+        if held {
+            return if speed < 40. {
+                pin(Z_TRIG, 0x7000)
+            } else {
+                neutral(Z_TRIG)
+            };
+        }
+        // Pause-buffer the transition onto the apron and the wall impact.
+        // The intervening unbuffered pump must travel all four ground quarters.
+        let buffer = (300.0..480.0).contains(&speed) || speed > 700.;
+        let btn = Z_TRIG | A_BUTTON | if buffer { START_BUTTON } else { 0 };
+        // Invert s_next=1.5*s-2.35-1.5*cos(stick-face). Propagate the
+        // apron and capture speeds backward with nominal drag 0.95 (fixed
+        // point 1.9). The narrow floor transitions instead need side input.
+        let n = (1212.0f32 / speed).log(1.5).round();
+        let want = if speed < 220. {
+            1.9 + (241.48 - 1.9) / 1.5f32.powf(n - 5.)
+        } else {
+            1.9 + (1212. - 1.9) / 1.5f32.powf(n - 1.)
+        };
+        let cos = ((speed * 1.5 - want - 2.35) / 1.5).clamp(-1., 1.);
+        // At the steep-to-shallow seam the third jump must land west
+        // of X=3331. Increase the westward component for an eastward miss.
+        let turn = if speed > 500. && speed < 700. {
+            29400
+        } else if speed > 700. {
+            27000
+        } else if speed < 17. {
+            27300
+        } else if speed < 26. {
+            30400
+        } else if speed < 40. {
+            27300 + ((s.pos[0] - 3342.1).max(0.) * 1800.) as i32
+        } else if speed > 220. && speed < 300. {
+            18100
+        } else {
+            (cos.acos() * 32768. / PI) as i32
+        };
+        return pin(
+            btn,
+            if speed > 40. && speed < 700. {
+                -turn
+            } else {
+                turn
+            },
+        );
+    }
+    if s.action == LONG_JUMP {
+        // First arc: reverse, hold back over the apex, then steer north
+        // to meet the bank before the air speed crosses the -16 drag gate.
+        let off = if s.vel[1] > 18. {
+            -30000
+        } else if s.vel[1] > -12. {
+            31685
+        } else if s.vel[1] > -16. {
+            27500
+        } else if s.vel[1] > -20. {
+            28800
+        } else {
+            -29500
+        };
+        return pin(Z_TRIG, off);
+    }
+    match s.action {
+        0x0c00_0232 => GamePad::new(0, -10, 9),
+        obrrt_core::layout::ACT_IDLE => {
+            // Crouch slide adds 0x200. Aim for the north edge before the wall tuck.
+            let yaw = solver::angle(s.pos[0] - STALL[0], s.pos[2] + 111.);
+            aim(U_CBUTTONS, yaw as i32 - 0x200)
+        }
+        WALKING if s.forward_vel > 8. => {
+            // Bias back across the bank with a partial stick to stay above water.
+            let (x, y) = super::stick_for_yaw_and_mag(s.yaw.wrapping_add(27562), s.cam_yaw, 26.9);
+            GamePad::new(Z_TRIG, x, y)
+        }
+        ACT_CROUCH_SLIDE => pin(A_BUTTON | Z_TRIG, 26300),
+        _ => neutral(0),
     }
 }
 
@@ -1171,7 +1580,7 @@ pub(super) fn bind(
         target_yaw: binding.target_yaw,
         required_action: binding.required_action,
     };
-    let sites = scan_pin_sites(
+    let mut sites = scan_pin_sites(
         &collision.floors,
         &collision.walls,
         st,
@@ -1179,6 +1588,38 @@ pub(super) fn bind(
         terrain_type,
         &goal,
     );
+    // The scanner has only a point. Once the volume is known, replace
+    // the one-frame carry estimate with an admissible speed interval.
+    for site in &mut sites {
+        let Some(plan) = site.transfer.as_mut() else { continue };
+        if plan.mode != TransferMode::SlopeCarry || plan.flight_frames > 1. {
+            continue;
+        }
+        let ny = site.floor_normal[1];
+        let flight = Flight {
+            vy: 0.,
+            speed: Some((goal.min_speed * ny, site.fv_max * ny)),
+            repeat: false,
+        };
+        let flip = if site.method.is_negative_builder() { i16::MIN } else { 0 };
+        let aim = |motion: i16| {
+            let facing = motion.wrapping_add(flip);
+            (facing.wrapping_sub(site.build_yaw).unsigned_abs() <= 0x800
+                && goal.target_yaw.is_none_or(|y| facing.wrapping_sub(y).unsigned_abs() <= 0x1800))
+                .then_some(motion)
+        };
+        if let Some(hit) = shapes.iter().find_map(|target| {
+            quarter_step::solve(site.pin_pos, target, flight, aim, |_, _| true)
+        }) {
+            plan.launch_speed = hit.speed / ny;
+            plan.arrival_speed = plan.launch_speed;
+            plan.launch_yaw = hit.yaw.wrapping_add(flip);
+            plan.yaw_error = goal.target_yaw.map_or(0, |a| a.wrapping_sub(plan.launch_yaw).unsigned_abs());
+            plan.total_frames = 1. + (plan.launch_speed - st.forward_vel.abs()).max(0.) / site.net_accel.max(0.05);
+        } else {
+            site.transfer = None;
+        }
+    }
     let edge = (goal.min_speed <= 48.).then(|| {
         super::edge::EdgeRun::detect(st, target_pos, &collision.floors)
     }).flatten();
@@ -1335,6 +1776,24 @@ mod tests {
         let tr = brk.transfer.expect("expected feasible ACT_FREEFALL transfer");
         assert_eq!(tr.mode, TransferMode::Freefall);
         assert!(tr.launch_speed <= brk.fv_max + 0.5);
+    }
+
+    #[test]
+    fn one_frame_carry_uses_live_speed_and_floor_cosine() {
+        let mut s = st(LEVEL_WF, 1, [0.; 3], ACT_WALKING);
+        s.yaw = i16::MIN;
+        s.forward_vel = -400.;
+        s.floor_normal[1] = 0.75;
+        let goal = SpeedBuildGoal {
+            target_pos: [0., 0., 150.],
+            min_speed: 300.,
+            target_yaw: Some(i16::MIN),
+            required_action: None,
+        };
+        let volumes = [Volume::cuboid(goal.target_pos, [1.; 3])];
+        assert!(ground_release(&s, &volumes, &goal).is_some());
+        s.floor_normal[1] = 1.;
+        assert!(ground_release(&s, &volumes, &goal).is_none());
     }
 
     #[test]

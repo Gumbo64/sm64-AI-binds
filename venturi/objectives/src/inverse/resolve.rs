@@ -329,6 +329,9 @@ fn resolve(
         BoundKind::DynGeo => return dynamic::bind(st, mem, binding),
         BoundKind::Wallclip | BoundKind::PusherClip => return clip::bind(st, mem, binding),
         BoundKind::EnemyLure => return enemy::bind(st, mem, binding),
+        BoundKind::SpeedBuild if speedbuild::is_moat_target(st, binding) => {
+            return speedbuild::bind_moat(st, mem, binding);
+        }
         BoundKind::SpeedBuild => return speedbuild::bind(st, mem, binding, guide, coin_star_only),
         BoundKind::Cannon if st.action != ACT_IN_CANNON || st.action_state != 2 => return None,
         BoundKind::Wallkick => {
