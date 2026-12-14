@@ -95,7 +95,7 @@ fn opening_from_power_on() -> anyhow::Result<()> {
         assert!(contacts.iter().all(Option::is_some) && contacts.windows(2).all(|p| p[0] < p[1]));
 
         // Continue the same game. The spatial route belongs to the atlas.
-        // Always execute the first policy of the highest-weight live Arc.
+        // Select ground movement where the Arc cannot reach the next ramp.
         let mut paused = false;
         let mut kick = false;
         let mut rebound = false;
@@ -117,9 +117,12 @@ fn opening_from_power_on() -> anyhow::Result<()> {
             let key = tree.key(&st);
             let binding = tree
                 .active_bindings(&st, tree.group(&st) as usize, None, &key)
-                .filter(|b| matches!(b.kind, BoundKind::Arc))
+                .filter(|b| match milestone {
+                    "ramp top" | "kick" => matches!(b.kind, BoundKind::InverseGoTo),
+                    _ => matches!(b.kind, BoundKind::Arc),
+                })
                 .max_by(|a, b| a.weight.total_cmp(&b.weight))
-                .unwrap_or_else(|| panic!("no Arc for {milestone} at {f}"));
+                .unwrap_or_else(|| panic!("no movement policy for {milestone} at {f}"));
             let obj = game
                 .with_memory(|m| obrrt_objectives::inverse::bind(&st, m, binding, None))
                 .unwrap();
@@ -220,6 +223,9 @@ fn opening_from_power_on() -> anyhow::Result<()> {
         let mut upright = false;
         let mut buffered_exit = false;
         let mut drop_roll = false;
+        let mut heavy_throw = false;
+        let mut light_hold = false;
+        let mut air_throw = false;
         for (height, contact) in [
             (3984., None),
             (4279., Some((135, ContactMode::Launch))),
@@ -231,6 +237,11 @@ fn opening_from_power_on() -> anyhow::Result<()> {
             (5706., Some((122, ContactMode::Launch))),
             (6079., Some((132, ContactMode::Launch))),
             (6359., Some((121, ContactMode::Launch))),
+            (6359., Some((u16::MAX, ContactMode::Pound))),
+            (6588., Some((u16::MAX, ContactMode::Launch))),
+            (6876., Some((u16::MAX, ContactMode::Launch))),
+            (6876., Some((u16::MAX, ContactMode::Throw))),
+            (7322., Some((u16::MAX, ContactMode::AirThrow))),
         ] {
             let st = read_state(&game, f, true);
             let key = tree.key(&st);
@@ -238,7 +249,7 @@ fn opening_from_power_on() -> anyhow::Result<()> {
                 .active_bindings(&st, tree.group(&st) as usize, None, &key)
                 .find(|b| match contact {
                     Some(goal) => matches!(&b.target, TargetVolume::Contact {slot,mode,..} if (*slot,*mode)==goal),
-                    None => matches!(b.kind, BoundKind::Arc)
+                    None => matches!(b.kind, BoundKind::InverseGoTo)
                         && b.target.explicit().is_some_and(|v| (v.center()[1] - height).abs() < 100.),
                 })
                 .unwrap_or_else(||panic!("missing binding for Y{height} at {f}"));
@@ -258,9 +269,15 @@ fn opening_from_power_on() -> anyhow::Result<()> {
                 let s = read_state(&game, f, true);
                 assert_eq!(s.zone(), st.zone());
                 assert!(s.health > 0x100);
+                heavy_throw |= s.action == 0x8000_0589 && s.pos[1] == 6876.;
+                light_hold |= heavy_throw && s.action == 0x442 && s.holding;
+                air_throw |= light_hold && s.action == 0x8300_08ab;
                 upright |= s.floor_obj == Some(134) && s.pos[1] == 5059. && s.floor_y == 5059.;
                 buffered_exit |= upright && s.play_mode == 2 && s.action == 0x0088_0456;
-                if height == 6359. && s.action == 0x0100_08a6 && pad.button & obrrt_core::buttons::B_BUTTON != 0 {
+                if height == 6359.
+                    && s.action == 0x0100_08a6
+                    && pad.button & obrrt_core::buttons::B_BUTTON != 0
+                {
                     drop_roll |= s.objects().iter().any(|o| {
                         o.slot == 121 && o.bhv_name() == "bhvGoomba" && o.pos[1] < o.home[1]
                     });
@@ -272,6 +289,7 @@ fn opening_from_power_on() -> anyhow::Result<()> {
             assert!(matches!(eta, obrrt_core::Eta::Done));
             eprintln!("{opening:?} landing f{f} {:.2?}", end.pos);
         }
+        assert!(air_throw, "missing heavy throw, light hold or air throw");
         assert!(upright && buffered_exit);
         assert!(drop_roll, "missing rollout on the falling Goomba");
         assert_eq!(movie.len(), f as usize);
@@ -340,7 +358,7 @@ fn kick_across_drop() -> anyhow::Result<()> {
     let binding = tree
         .active_bindings(&st, tree.group(&st) as usize, None, &key)
         .find(|b| {
-            matches!(b.kind, BoundKind::Arc)
+            matches!(b.kind, BoundKind::InverseGoTo)
                 && b.target
                     .explicit()
                     .is_some_and(|v| v.center()[1] < st.pos[1] - 150.)
@@ -398,7 +416,7 @@ fn gap_ramps_and_enemy_contacts() -> anyhow::Result<()> {
         let binding = tree
             .active_bindings(&st, tree.group(&st) as usize, None, &key)
             .find(|b| {
-                matches!(b.kind, BoundKind::Arc)
+                matches!(b.kind, BoundKind::Arc | BoundKind::InverseGoTo)
                     && b.target
                         .explicit()
                         .is_some_and(|v| (v.center()[1] - height).abs() < 100.)
@@ -904,6 +922,13 @@ fn reference_lens_variants() -> anyhow::Result<()> {
         }
     }
     for (lens, values) in tree.insts.iter().zip(&seen) {
+        if matches!(
+            lens.name.as_deref(),
+            Some("BombPush18A" | "GoombaBulldoze18B" | "ChuckyaLure19" | "ChuckyaClip20")
+        ) {
+            eprintln!("{:?} emitted {} variants", lens.name, values.len());
+            assert!(values.len() <= 12);
+        }
         assert!(
             values.len() <= 16,
             "{:?} emitted {} values",
@@ -921,9 +946,9 @@ fn reference_lens_variants() -> anyhow::Result<()> {
 /// forbidden A-presses, `ga.met > 0` on iter 0, and autonomous Frame-0 climbing
 /// all the way through `Ascent01 -> ... -> Ascent04 -> RunwayEdge -> StepRunway
 /// -> StepEdge -> Ascent05 (Y>=1186) -> UpperApproach -> Ascent06 (Y>=2555) ->
-/// Ascent07 (Y>=2809) -> ... -> Ascent17 (Y>=6359)` with a fresh Frame-0 replay.
+/// Ascent07 (Y>=2809) -> ... -> Ascent19 (Y=6876)` with a fresh Frame-0 replay.
 #[test]
-fn atlas_search_frame0_climbs_past_ascent16() -> anyhow::Result<()> {
+fn atlas_search_frame0_climbs_through_ascent19() -> anyhow::Result<()> {
     let Ok(rom) = std::env::var("ABC_TRIALS_ROM") else {
         return Ok(());
     };
@@ -939,12 +964,16 @@ fn atlas_search_frame0_climbs_past_ascent16() -> anyhow::Result<()> {
     cfg.buttons = mask;
     cfg.trial_from = 0;
     cfg.trial_goal = Some(venturi::config::TrialGoal::parse("zone:25.1")?);
-    cfg.speed.apply_regime_defaults(venturi::speed::AdaptiveRegime::Explore);
+    cfg.speed
+        .apply_regime_defaults(venturi::speed::AdaptiveRegime::Explore);
     // Keep the exact GA directive runner + Thompson archive selection while
     // using a lightweight GA budget so debug `cargo test` climbs cleanly in seconds.
     cfg.ga.by_frames = false;
-    cfg.ga.share = 0.85;
-    cfg.ga.params.scale = 0.25;
+    cfg.ga.share = 1.0;
+    cfg.frontier_bias = 1.0;
+    cfg.ga.params.scale = 0.1;
+    obrrt_core::flags::set("OBRRT_GA_POP", "1");
+    obrrt_core::flags::set("OBRRT_GA_HORIZON", "8");
 
     let mut search = venturi::search::Search::new(&generator, tree, cfg, 1)?;
     let n_seeded = search.seed_boot()?;
@@ -957,8 +986,8 @@ fn atlas_search_frame0_climbs_past_ascent16() -> anyhow::Result<()> {
         );
     }
 
-    let mut hit_asc17 = false;
-    for it in 0..80 {
+    let mut hit_asc19 = false;
+    for it in 0..75 {
         search.iterate()?;
         let best_map = search.best();
         let has = |name: &str| best_map.iter().any(|(k, v)| *k == name && v.is_some());
@@ -971,8 +1000,14 @@ fn atlas_search_frame0_climbs_past_ascent16() -> anyhow::Result<()> {
             assert!(has("Ascent01"), "iter=0 must include Ascent01");
             assert!(has("Traverse02"), "iter=0 must reach Traverse02");
         }
-        if it % 10 == 0 || has("Ascent17") {
-            let max_y = search.archive.cells.iter().map(|c| c.pos[1]).max().unwrap_or(0);
+        if it % 10 == 0 || has("Ascent19") {
+            let max_y = search
+                .archive
+                .cells
+                .iter()
+                .map(|c| c.pos[1])
+                .max()
+                .unwrap_or(0);
             eprintln!(
                 "atlas_search_frame0 iter={it} cells={} max_y={max_y} met={} ops={} dirs={:?}",
                 search.archive.cells.len(),
@@ -981,14 +1016,14 @@ fn atlas_search_frame0_climbs_past_ascent16() -> anyhow::Result<()> {
                 search.directives_line(6),
             );
         }
-        if has("Ascent17") {
-            hit_asc17 = true;
+        if has("Ascent19") {
+            hit_asc19 = true;
             break;
         }
     }
     assert!(
-        hit_asc17,
-        "expected Search to climb autonomously from Frame 0 through Ascent04..Ascent17"
+        hit_asc19,
+        "expected Search to climb autonomously from Frame 0 through Ascent04..Ascent19"
     );
     let best_map = search.best();
     for milestone in [
@@ -1020,27 +1055,29 @@ fn atlas_search_frame0_climbs_past_ascent16() -> anyhow::Result<()> {
         "SnufitRunway",
         "Ascent16",
         "Ascent17",
+        "Ascent18",
+        "Ascent19",
     ] {
         assert!(
             best_map.iter().any(|(k, v)| *k == milestone && v.is_some()),
             "missing milestone {milestone} in best={best_map:?}"
         );
     }
-    let asc17_cell = search
+    let asc19_cell = search
         .archive
         .cells
         .iter()
         .filter(|c| {
-            c.key
-                .iter()
-                .any(|&(id, _, _)| search.tree.insts[id as usize].name.as_deref() == Some("Ascent17"))
+            c.key.iter().any(|&(id, _, _)| {
+                search.tree.insts[id as usize].name.as_deref() == Some("Ascent19")
+            })
         })
         .min_by_key(|c| c.frames)
-        .expect("Ascent17 cell");
-    let asc17_pads = search.archive.path(asc17_cell.node as usize);
+        .expect("Ascent19 cell");
+    let asc19_pads = search.archive.path(asc19_cell.node as usize);
     assert!(
-        asc17_pads.iter().all(|p| (p.button & A_BUTTON) == 0),
-        "Ascent17 path violated --forbid-buttons A!"
+        asc19_pads.iter().all(|p| (p.button & A_BUTTON) == 0),
+        "Ascent19 path violated --forbid-buttons A!"
     );
     // Fresh Frame-0 replay verification (zero RAM edits, zero A-presses).
     let mut verify = generator.create_game()?;
@@ -1051,16 +1088,25 @@ fn atlas_search_frame0_climbs_past_ascent16() -> anyhow::Result<()> {
     let mut frozen_pos = None;
     let mut bounced = false;
     let mut falling_roll = false;
-    for (i, &pad) in asc17_pads.iter().enumerate() {
+    let mut landed18 = false;
+    let mut grabbed = false;
+    let mut thrown = false;
+    for (i, &pad) in asc19_pads.iter().enumerate() {
         let s = read_state(&verify, i as u32, bounced);
+        landed18 |= s.pos[1] == 6588. && s.floor_y == 6588.;
+        grabbed |= landed18 && s.action == 0x0002_0370;
+        thrown |= grabbed && s.action == 0x0102_08bd;
         if bounced && s.action == ROLLOUT && s.pos[1] > 6079. {
-            falling_roll |= s.objects().iter().any(|o| {
-                o.slot == 121 && o.bhv_name() == "bhvGoomba" && o.pos[1] < o.home[1]
-            });
+            falling_roll |= s
+                .objects()
+                .iter()
+                .any(|o| o.slot == 121 && o.bhv_name() == "bhvGoomba" && o.pos[1] < o.home[1]);
         }
-        if i >= 5 && s.action == ROLLOUT && s.pos[1] > 5000.0
-            && asc17_pads[i - 5].button & (START_BUTTON | B_BUTTON) == START_BUTTON | B_BUTTON
-            && asc17_pads[i - 1].button & B_BUTTON != 0
+        if i >= 5
+            && s.action == ROLLOUT
+            && s.pos[1] > 5000.0
+            && asc19_pads[i - 5].button & (START_BUTTON | B_BUTTON) == START_BUTTON | B_BUTTON
+            && asc19_pads[i - 1].button & B_BUTTON != 0
         {
             recovered = true;
         }
@@ -1079,14 +1125,20 @@ fn atlas_search_frame0_climbs_past_ascent16() -> anyhow::Result<()> {
         assert_eq!(pad.button & A_BUTTON, 0);
         verify.step_game(pad)?;
     }
+    assert!(thrown, "missing Ascent18 landing and Chuckya throw");
     assert!(falling_roll, "missing Goomba drop during rollout");
     assert!(recovered, "missing Pause::DiveRecover at the Whomp lip");
-    assert!(frozen > 3 && bounced, "missing Pause::GtPhase and Snufit rebound");
-    let end = read_state(&verify, asc17_pads.len() as u32, false);
-    assert_eq!(end.zone(), (9, 1), "Ascent17 replay must stay in Trials");
     assert!(
-        end.pos[1] == 6359.0 && end.floor_y == end.pos[1] && !end.action_has(obrrt_core::layout::ACT_FLAG_AIR),
-        "Ascent17 Frame-0 replay landed at {:.2?} (floor_y={:.2})",
+        frozen > 3 && bounced,
+        "missing Pause::GtPhase and Snufit rebound"
+    );
+    let end = read_state(&verify, asc19_pads.len() as u32, false);
+    assert_eq!(end.zone(), (9, 1), "Ascent19 replay must stay in Trials");
+    assert!(
+        end.pos[1] == 6876.0
+            && end.floor_y == end.pos[1]
+            && !end.action_has(obrrt_core::layout::ACT_FLAG_AIR),
+        "Ascent19 Frame-0 replay landed at {:.2?} (floor_y={:.2})",
         end.pos,
         end.floor_y
     );
