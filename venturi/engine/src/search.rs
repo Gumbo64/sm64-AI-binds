@@ -33,9 +33,31 @@ use objective_scattershot::objectives::busy::is_pure_time_stop_cutscene;
 
 type Counts = BTreeMap<&'static str, u64>;
 
+const ARM_NAMES: [&str; 10] = ["route", "explore", "escape", "trial", "frontier", "riding", "port", "seed", "gpu_ts", "probe_rand"];
+const PICK_WINDOW: usize = 4096;
+
+fn pick_entropy(picks: &std::collections::VecDeque<usize>, cells: usize) -> f64 {
+    let n = picks.len() as f64;
+    let support = cells.min(picks.len());
+    if support < 2 {
+        return 0.0;
+    }
+    let mut freq = BTreeMap::new();
+    for id in picks {
+        *freq.entry(id).or_insert(0usize) += 1;
+    }
+    freq.values().map(|&v| {
+        let p = v as f64 / n;
+        -p * p.ln()
+    }).sum::<f64>() / (support as f64).ln()
+}
+
 #[derive(Default)]
 struct DirectiveTelemetry {
     // Inserting untried kinds into the live bandit changes its default weights.
+    // Archive nodes are append-only. One range per productive GA merge,
+    // including replacements. Gaps belong to seed, pellet or propagation work.
+    ranges: Vec<(usize, usize, &'static str)>,
     eligible: Counts,
     done: Counts,
     to: BTreeMap<&'static str, Counts>,
@@ -43,6 +65,24 @@ struct DirectiveTelemetry {
 }
 
 impl DirectiveTelemetry {
+    fn lineage(&self, mut node: usize, parent: impl Fn(usize) -> i32) -> Counts {
+        let mut counts = Counts::new();
+        while node != 0 {
+            let i = self.ranges.partition_point(|&(_, end, _)| end <= node);
+            if let Some(&(start, _, kind)) = self.ranges.get(i)
+                && start <= node
+            {
+                *counts.entry(kind).or_default() += 1;
+            }
+            let next = parent(node);
+            if next < 0 || next as usize >= node {
+                break;
+            }
+            node = next as usize;
+        }
+        counts
+    }
+
     fn record(&mut self, obs: Observation) {
         for kind in obs.eligible {
             *self.eligible.entry(kind).or_default() += 1;
@@ -3218,10 +3258,11 @@ pub struct Search {
     /// v129: Real frame-improvement successes (`m.improved > 0`) by predicted p decile.
     pub calib_imp: [f32; 10],
     /// v129: Per-selector-arm `(picks, changed, improved)` for Thompson telemetry:
-    /// 0=speed_route, 1=speed_explore, 2=speed_escape, 3=trial, 4=frontier, 5=riding, 6=port, 7=seed, 8=gpu_ts.
-    arm_stats: [(u64, u64, u64); 9],
-    /// Maps cell index -> last selector arm that picked it (for outcome attribution).
-    last_arm: std::collections::HashMap<usize, u8>,
+    /// 0=speed_route, 1=speed_explore, 2=speed_escape, 3=trial, 4=frontier, 5=riding, 6=port, 7=seed, 8=gpu_ts, 9=probe_rand.
+    arm_stats: [(u64, u64, u64); ARM_NAMES.len()],
+    selected_arm: Option<u8>,
+    recent_picks: std::collections::VecDeque<usize>,
+    probe_rng: SmallRng,
     /// Selected-cell visit histogram `(picks, improved)` for `v=0`, `v=1..3`, `v=4..15`, `v=16+`.
     visit_hist: [(u64, u64); 4],
     /// Selected-cell temporal window quartiles `Q1..Q4` `(picks, improved)` across `[from .. cap]`.
@@ -3431,6 +3472,14 @@ mod route_tests {
         sp.check_guide_graft(&search.archive, anchor as u32, 0, 0);
         assert_eq!(sp.pop_guide_graft().map(|(cid, _)| cid), Some(anchor as u32));
         Ok(())
+    }
+
+    #[test]
+    fn telemetry_entropy_and_lineage() {
+        assert_eq!(pick_entropy(&[2, 2, 2].into(), 3), 0.0);
+        assert!((pick_entropy(&[1, 2, 1, 2].into(), 2) - 1.0).abs() < 1e-9);
+        let t = DirectiveTelemetry { ranges: vec![(1, 3, "A"), (4, 5, "B"), (5, 6, "C")], ..Default::default() };
+        assert_eq!(t.lineage(5, |id| [0, 0, 1, 2, 0, 3][id]), Counts::from([("A", 2), ("C", 1)]));
     }
 
     #[test]
@@ -3903,6 +3952,8 @@ impl Search {
         new_archive.track = track;
         self.tree = Arc::new(new_tree);
         self.archive = new_archive;
+        self.directive_telemetry.ranges.clear();
+        self.recent_picks.clear();
         self.reset_gpu_cells();
         self.stage_kinds.clear();
         self.ctx_kinds.clear();
@@ -3953,8 +4004,10 @@ impl Search {
             operators: Default::default(),
             calib: [(0.0, 0.0); 10],
             calib_imp: [0.0; 10],
-            arm_stats: [(0, 0, 0); 9],
-            last_arm: std::collections::HashMap::new(),
+            arm_stats: [(0, 0, 0); ARM_NAMES.len()],
+            selected_arm: None,
+            recent_picks: std::collections::VecDeque::with_capacity(PICK_WINDOW),
+            probe_rng: SmallRng::seed_from_u64(seed ^ 0x8eda_62fb_19cd_3465),
             visit_hist: [(0, 0); 4],
             time_quart: [(0, 0); 4],
             gpu_ts: crate::gpu_seed::connect_thompson_from_env(),
@@ -4967,6 +5020,8 @@ impl Search {
             .map(|src| self.archive.path(src.root.new_root_node as usize)).collect();
         self.reset_gpu_cells();
         self.archive = self.archive.fresh_like(&power_on, &ref_save, self.tree.key(&st0), zone(&st0));
+        self.directive_telemetry.ranges.clear();
+        self.recent_picks.clear();
         if let Some(dir) = &cold_dir {
             self.archive.enable_cold_storage(dir)?;
         }
@@ -5020,7 +5075,11 @@ impl Search {
         if arm == 8 && self.archive.cells.len().saturating_sub(cell) <= 1024 {
             self.gpu_recent += 1;
         }
-        self.last_arm.insert(cell, arm);
+        self.selected_arm = Some(arm);
+        if self.recent_picks.len() == PICK_WINDOW {
+            self.recent_picks.pop_front();
+        }
+        self.recent_picks.push_back(cell);
         cell
     }
 
@@ -5189,6 +5248,20 @@ impl Search {
         out
     }
 
+    // Rejection sampling is uniform conditional on success. Bound work for
+    // sparse windows and leave the normal RNG stream untouched on misses.
+    fn select_ts_arm(&mut self, mode: u32, from: u32, to: u32) -> Option<usize> {
+        if self.gpu_ts.is_some() && self.archive.cells.len() >= 256 && self.probe_rng.random_bool(0.01) {
+            for _ in 0..64 {
+                let id = self.probe_rng.random_range(0..self.archive.cells.len());
+                if Self::ts_valid(&self.archive, self.speed.as_ref(), id, from, to) {
+                    return Some(self.note_select_arm(id, 9));
+                }
+            }
+        }
+        self.select_gpu_thompson(mode, from, to).map(|c| self.note_select_arm(c, 8))
+    }
+
     /// The base cell of the next expansion.
     fn select(&mut self, explore: bool, ga: bool) -> Option<usize> {
         if let Some(seed) = self.pending_trial_seed.take()
@@ -5248,8 +5321,8 @@ impl Search {
         let frontier = self.ts_frontier && !route;
         if (gpu || frontier) && self.rng.random_bool(if route { 0.65 } else { 0.75 }) {
             let mode = u32::from(self.speed.is_some() && explore);
-            if gpu && let Some(c) = self.select_gpu_thompson(mode, from, to) {
-                return Some(self.note_select_arm(c, 8));
+            if gpu && let Some(c) = self.select_ts_arm(mode, from, to) {
+                return Some(c);
             }
             if frontier && let Some(c) = frontier_pick(
                 self.archive.groups.iter().flat_map(|g| &g.lanes),
@@ -5524,7 +5597,7 @@ impl Search {
             };
             let n = r.inputs.len() as u64;
             let m = self.archive.merge(r);
-            self.count(cell as usize, op, cell_p, &m, n);
+            self.count(None, cell as usize, op, cell_p, &m, n);
             self.drain_log();
         }
         // Phase 1a (`--guide-m64`): Automatic cross-game human segment grafting!
@@ -5858,7 +5931,7 @@ impl Search {
         ((u64::from(frames.saturating_sub(lo)) * 4) / u64::from(span)).min(3) as usize
     }
 
-    fn count(&mut self, src: usize, op: Operator, p: f32, m: &Merged, frames: u64) {
+    fn count(&mut self, arm: Option<u8>, src: usize, op: Operator, p: f32, m: &Merged, frames: u64) {
         self.count_rollout_cost(src, frames);
         let s = &mut self.operators[op.index()];
         s.rollouts += 1;
@@ -5873,7 +5946,7 @@ impl Search {
         self.calib_imp[dec] += (m.improved > 0) as u8 as f32;
         let chg = (m.changed > 0) as u64;
         let imp = (m.improved > 0) as u64;
-        if let Some(&arm) = self.last_arm.get(&src) {
+        if let Some(arm) = arm {
             let a = &mut self.arm_stats[arm as usize];
             a.1 += chg;
             a.2 += imp;
@@ -5894,9 +5967,11 @@ impl Search {
     pub fn iterate(&mut self) -> Result<()> {
         let ga = self.ga_batch();
         self.ga.batches += ga as u64;
+        let mut arms = Vec::with_capacity(self.workers.len());
         let jobs: Vec<Job> = (0..self.workers.len())
             .filter_map(|_| {
                 let src = self.select(false, ga)?;
+                arms.push(self.selected_arm.take());
                 let mut rng = SmallRng::seed_from_u64(self.rng.random());
                 if ga && !self.archive.cells[src].busy {
                     return Some(Job::Ga { src, rng });
@@ -5973,15 +6048,16 @@ impl Search {
             })
             .collect::<Result<_>>()?;
         done.sort_unstable_by_key(|(idx, _, _)| *idx);
-        for (_, d, obs) in done {
+        for (idx, d, obs) in done {
+            let arm = arms[idx];
             self.directive_telemetry.record(obs);
             match d {
                 Done::Pellet(op, r) => {
                     let (src, p, frames) = (r.src, r.p, r.inputs.len() as u64);
                     let m = self.archive.merge(r);
-                    self.count(src, op, p, &m, frames);
+                    self.count(arm, src, op, p, &m, frames);
                 }
-                Done::Ga(g) => self.merge_ga(g),
+                Done::Ga(g) => self.merge_ga(arm, g),
             }
             self.drain_log();
         }
@@ -5992,7 +6068,7 @@ impl Search {
 
     /// Atomically merges a GA expansion's rollouts (or its fallback pellet)
     /// and credits its source once.
-    fn merge_ga(&mut self, g: GaOut) {
+    fn merge_ga(&mut self, arm: Option<u8>, g: GaOut) {
         let (src, p) = (g.src, g.p);
         // The first rollout is the observed winner. Save its last candidate
         // before the merge consumes the rollouts. Only queue new cells.
@@ -6006,6 +6082,7 @@ impl Search {
         } else {
             None
         };
+        let first_node = self.archive.nodes.len();
         let merged = if g.op == Operator::Ga {
             self.archive.merge_batch(src, g.parts)
         } else {
@@ -6024,7 +6101,7 @@ impl Search {
             }
             self.ga_arrivals.push_back((id, 0));
         }
-        self.count(src, g.op, p, &m, g.frames);
+        self.count(arm, src, g.op, p, &m, g.frames);
         let s = &mut self.ga;
         if g.op != Operator::Ga {
             s.fallbacks += 1;
@@ -6039,6 +6116,9 @@ impl Search {
         s.improved += m.improved as u64;
         s.stale += stale as u64;
         if let Some(kind) = g.kind {
+            if first_node < self.archive.nodes.len() {
+                self.directive_telemetry.ranges.push((first_node, self.archive.nodes.len(), kind));
+            }
             let grp = self.archive.cells[src].group;
             let k = self.kinds.entry(kind).or_default();
             k.tried += 1;
@@ -6303,6 +6383,7 @@ impl Search {
     /// `ShellRejumpSeed`, and `Pellet` (including guide-aware `PressThrough`)
     /// jobs to worker threads. Returns `(job, is_prop)`.
     fn next_async_job(&mut self, prop_in_flight: usize, max_prop_in_flight: usize) -> Result<Option<(AsyncJob, bool)>> {
+        self.selected_arm = None;
         if prop_in_flight < max_prop_in_flight
             && let Some(prop_job) = self.next_prop_job()?
         {
@@ -6325,8 +6406,7 @@ impl Search {
                 && rng.random_bool(eff_explore);
             let src = if macro_escape {
                 let (from, to) = (self.cfg.speed.from_frame, self.cfg.speed.to_frame);
-                self.select_gpu_thompson(2, from, to)
-                    .map(|c| self.note_select_arm(c, 8))
+                self.select_ts_arm(2, from, to)
                     .or_else(|| {
                         self.speed
                             .as_ref()
@@ -6507,7 +6587,7 @@ impl Search {
 
     /// v124/v125: Pure-RAM atomic merge of one finished async worker's pre-played,
     /// per-bucket-filtered, LZ4-packed rollouts (ZERO coordinator WASM!).
-    fn merge_async_work(&mut self, work: AsyncDoneKind) -> Result<()> {
+    fn merge_async_work(&mut self, arm: Option<u8>, work: AsyncDoneKind) -> Result<()> {
         match work {
             AsyncDoneKind::Pellet { op, src, p, parts, sim_frames, ga_fallback } => {
                 if ga_fallback {
@@ -6519,7 +6599,7 @@ impl Search {
                     self.archive.merge_batch(src, parts)
                 };
                 if let Some(m) = merged {
-                    self.count(src, op, p, &m, sim_frames);
+                    self.count(arm, src, op, p, &m, sim_frames);
                 } else {
                     let s = &mut self.operators[op.index()];
                     s.rollouts += 1;
@@ -6550,7 +6630,7 @@ impl Search {
                     self.count_rollout_cost(src, sim_frames);
                     return Ok(());
                 }
-                self.merge_ga(GaOut {
+                self.merge_ga(arm, GaOut {
                     src,
                     p,
                     op: Operator::Ga,
@@ -7436,6 +7516,9 @@ impl Search {
             drop(done_tx);
             drop(ret_tx);
 
+            // Keep the original pick through snapshot and fallback requests.
+            // Multiple workers can concurrently expand the same source.
+            let mut worker_arms = vec![None; n_workers];
             // Seed every worker immediately.
             let mut in_flight = 0usize;
             let mut prop_in_flight = 0usize;
@@ -7446,6 +7529,7 @@ impl Search {
                     if let Some(tx) = &job_txs[wid] {
                         let _ = tx.send(job);
                         in_flight += 1;
+                        worker_arms[wid] = self.selected_arm.take();
                         if is_prop {
                             prop_in_flight += 1;
                         }
@@ -7581,7 +7665,7 @@ impl Search {
                             if is_prop {
                                 prop_in_flight = prop_in_flight.saturating_sub(1);
                             }
-                            if let Err(e) = self.merge_async_work(kind) {
+                            if let Err(e) = self.merge_async_work(worker_arms[wid].take(), kind) {
                                 loop_err = Some(e);
                                 stop = true;
                             }
@@ -7601,6 +7685,7 @@ impl Search {
                                         if let Some(tx) = &job_txs[wid] {
                                             let _ = tx.send(job);
                                             in_flight += 1;
+                                            worker_arms[wid] = self.selected_arm.take();
                                             if jp {
                                                 prop_in_flight += 1;
                                             }
@@ -7613,6 +7698,7 @@ impl Search {
                                         {
                                             let _ = tx.send(job);
                                             in_flight += 1;
+                                            worker_arms[wid] = self.selected_arm.take();
                                             if jp {
                                                 prop_in_flight += 1;
                                             }
@@ -7745,10 +7831,13 @@ impl Search {
         let legacy = format_directives_line(&self.kinds, top_n);
         let telemetry = &self.directive_telemetry;
         let lines = telemetry.lines(&telemetry.snapshot(&self.kinds));
-        if lines.is_empty() {
-            return legacy;
-        }
-        Some(format!("{}\n{lines}", legacy.unwrap_or_default()))
+        let mut burns: Vec<_> = self.kinds.iter().filter(|(_, s)| s.frames > 0).collect();
+        burns.sort_by_key(|(_, s)| std::cmp::Reverse(s.frames));
+        let rows = burns.iter().map(|(k, s)| {
+            let pct = 100.0 * s.frames as f64 / self.ga.frames.max(1) as f64;
+            format!("{k}:{}/{}/{}/{pct:.2}%", s.frames, s.tried, s.met)
+        }).collect::<Vec<_>>().join(" ");
+        Some(format!("{}\n{lines}\nga_frames {} {} {rows}", legacy.unwrap_or_default(), self.ga.frames, self.ga.expansions))
     }
 
     /// The best (fewest) frames of a cell with an entry from each named
@@ -7776,7 +7865,6 @@ impl Search {
     /// selected-cell visit histogram, temporal quartile focus, active window health
     /// & top-10 cell concentration, and operator frame share).
     pub fn thompson_telemetry(&mut self) -> String {
-        const ARM_NAMES: [&str; 9] = ["route", "explore", "escape", "trial", "frontier", "riding", "port", "seed", "gpu_ts"];
         let arms: Vec<String> = self
             .arm_stats
             .iter()
@@ -7933,7 +8021,11 @@ impl Search {
             })
             .collect();
         let telemetry = &self.directive_telemetry;
-        let kinds: serde_json::Map<String, Value> = telemetry.snapshot(&self.kinds).iter().map(|(k, s)| (k.to_string(), s.json())).collect();
+        let kinds: serde_json::Map<String, Value> = telemetry.snapshot(&self.kinds).iter().map(|(k, s)| {
+            let mut row = s.json();
+            row["frame_pct"] = json!(100.0 * s.frames as f64 / self.ga.frames.max(1) as f64);
+            (k.to_string(), row)
+        }).collect();
         let g = &self.ga;
         let ga = json!({"share": self.cfg.ga.share, "by_frames": self.cfg.ga.by_frames, "harvest": self.cfg.ga.harvest.name(), "learn": self.cfg.ga.learn,
             "batches": g.batches, "expansions": g.expansions, "fallbacks": g.fallbacks, "eligible": g.eligible, "met": g.met, "succ": g.succ,
@@ -7945,6 +8037,15 @@ impl Search {
             "replaced": a.replaced, "improved_per_mframe": self.improved_per_mframe(), "mem": mem,
             "groups": self.group_stats(), "operators": ops, "ga": ga});
         let mut stats = stats;
+        let arms: BTreeMap<_, _> = ARM_NAMES.iter().zip(self.arm_stats)
+            .map(|(name, (tried, changed, improved))| (*name, json!({ "tried": tried, "changed": changed, "improved": improved })))
+            .collect();
+        let entropy = pick_entropy(&self.recent_picks, a.cells.len());
+        stats["bandit"] = json!({"entropy": entropy, "window": self.recent_picks.len(), "arms": arms});
+        let node = if a.cells.is_empty() { 0 } else { a.cells[self.export_cell()].node as usize };
+        stats["lineage_top"] = json!(telemetry.lineage(node, |i| a.nodes[i].parent));
+        println!("lineage_top {}", stats["lineage_top"]);
+        println!("bandit {}", stats["bandit"]);
         let el = obrrt_objectives::inverse::enemy::bind_stats();
         if el.attempts > 0 {
             stats["enemy_lure"] = json!({
