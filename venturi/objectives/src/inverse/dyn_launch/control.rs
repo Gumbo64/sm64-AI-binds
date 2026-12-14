@@ -99,6 +99,9 @@ pub struct ConditionedForecast {
     /// Collision angles in pitch, yaw, roll order.
     pub angles: Vec<[i16; 3]>,
     pub aboard: Vec<bool>,
+    // A live contact determines the jump chain and available speed. Never
+    // propagate the final rider's readiness back over earlier contacts.
+    elevator_moves: Option<Vec<Option<Options>>>,
 }
 
 impl PlatformForecast {
@@ -140,6 +143,7 @@ impl PlatformForecast {
             };
             let mut angles = Vec::new();
             let mut aboard_ticks = Vec::new();
+            let mut elevator_moves = is_elevator(first).then(Vec::new);
             let mut thwomp_draws = Vec::new();
             let mut pending_draw = false;
             for t in 0..=horizon {
@@ -158,6 +162,9 @@ impl PlatformForecast {
                     && o.timer == 0;
                 angles.push([o.pitch_roll[0] as i16, o.yaw as i16, o.pitch_roll[1] as i16]);
                 aboard_ticks.push(aboard(&state, o));
+                if let Some(moves) = &mut elevator_moves {
+                    moves.push(Options::elevator(&state));
+                }
                 let edge = game.with_memory(|mem| {
                     if aboard(&state, o) {
                         return Some(state.pos);
@@ -178,6 +185,7 @@ impl PlatformForecast {
                 angles,
                 thwomp_draws,
                 aboard: aboard_ticks,
+                elevator_moves,
             })
         })();
         game.load_state(&saved)?;
@@ -323,7 +331,10 @@ impl BoardingArc {
 impl ConditionedForecast {
     /// Zero-horizon observation for a feedback policy with no WASM handle.
     pub(super) fn contact(s: &St, o: &Obj) -> Self {
-        let mut platform = PlatformForecast { slot: o.slot, samples: Vec::with_capacity(1) };
+        let mut platform = PlatformForecast {
+            slot: o.slot,
+            samples: Vec::with_capacity(1),
+        };
         platform.push(o.pos, s.pos, None);
         Self {
             platform,
@@ -331,12 +342,42 @@ impl ConditionedForecast {
             thwomp_draws: Vec::new(),
             angles: vec![[o.pitch_roll[0] as i16, o.yaw as i16, o.pitch_roll[1] as i16]],
             aboard: vec![aboard(s, o)],
+            elevator_moves: is_elevator(o).then(|| vec![Options::elevator(s)]),
         }
     }
 
     /// Restrict a departure to ticks with confirmed rider support. A
     /// platform's exposed vertex alone does not imply Mario is there.
     pub fn departure(&self, goal: &Volume, mut opt: Options) -> Option<Launch> {
+        // Explicit move requests retain the caller's envelope for comparisons.
+        // Otherwise take the first supported, prepared move that can land.
+        if opt.landing
+            && opt.only_move.is_none()
+            && let Some(moves) = &self.elevator_moves
+        {
+            for (t, ready) in moves.iter().enumerate().skip(opt.boarded_at as usize) {
+                let Some(ready) = ready else { continue };
+                if !self.aboard[t] {
+                    continue;
+                }
+                let contact = PlatformForecast {
+                    slot: self.platform.slot,
+                    samples: vec![self.platform.samples[t]],
+                };
+                let options = Options {
+                    only_move: ready.only_move,
+                    jump_speed: ready.jump_speed,
+                    triple_ready: ready.triple_ready,
+                    boarded_at: 0,
+                    ..opt
+                };
+                if let Some(mut plan) = solve_optimal_launch(&contact, goal, options, None) {
+                    plan.t = t as u16;
+                    return Some(plan);
+                }
+            }
+            return None;
+        }
         let mut f = PlatformForecast {
             slot: self.platform.slot,
             samples: self.platform.samples.clone(),

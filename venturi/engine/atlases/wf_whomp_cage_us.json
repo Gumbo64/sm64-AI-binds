@@ -3,8 +3,7 @@
   "version": "us",
   "doc": "US Act 1, WF:S5 from the 17-star spawn. Climb, lure east, bait the slam and launch off the rising slab.",
   "config": {
-    "tech": "all,-moatwarp",
-    "directive_weights": { "Star::Collect": 0.0 }
+    "tech": "all,-moatwarp"
   },
   "atlas": {
     "kind": "Root", "name": "WF_Cage",
@@ -15,6 +14,7 @@
         "kind": "Stage", "name": "WF_Arena",
         "params": {
           "level": 24, "area": 1, "stage_bonus": 50,
+          "directive_weights": { "Star::Collect": 0.0 },
           "grid_log2": 8, "y_grid_log2": 8,
           "directive_rules": [
             { "min_y": 3500, "missing_stars": ["WF:5"],
@@ -45,6 +45,23 @@
                     "kind": "DynLaunch", "platform_bhv": "bhvWhompKingBoss", "slot": 52,
                     "dest": { "kind": "Cylinder", "x": 2880, "z": 190, "r": 100, "y_min": 4200, "y_max": 4400 },
                     "allow_gp_trigger": true, "allow_edge_grind": true, "allow_wallkick": true, "horizon": 340
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "kind": "DynPlatformRide", "name": "WFDoubleElevatorLaunch",
+            "params": {
+              "level": 24, "area": 1, "behavior": "bhvCheckerboardPlatformSub", "slot": 99,
+              "dest": [487, 3584, -1028], "dest_radius": 120, "max_dist": 850, "launch_max_dist": 650,
+              "grid_log2": 0, "silent_if_star": ["WF:5"],
+              "bound_directives": [
+                { "kind": "Inverse::DynLaunch", "weight": 40.0,
+                  "target": {
+                    "kind": "DynLaunch", "platform_bhv": "bhvCheckerboardPlatformSub", "slot": 99,
+                    "dest": { "kind": "Box", "min": [437, 3584, -1078], "max": [537, 3606, -978] },
+                    "horizon": 120
                   }
                 }
               ]

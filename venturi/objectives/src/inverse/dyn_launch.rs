@@ -54,7 +54,8 @@ impl PlatformForecast {
         let speed = crate::extra::collectibles::shell_kin::air_step(s.forward_vel, 0., 0.);
         let mut v = scale(quarter_step::direction(s.yaw), speed);
         v[1] = s.vel[1];
-        let mut board = plan_bare_clip_board(mem, self.slot, sub(s.pos, delta), [v], Approach::Air)?;
+        let mut board =
+            plan_bare_clip_board(mem, self.slot, sub(s.pos, delta), [v], Approach::Air)?;
         board.pos = add(board.pos, delta);
         Some(board)
     }
@@ -361,6 +362,22 @@ impl PlatformForecast {
     }
 }
 
+fn is_elevator(o: &Obj) -> bool {
+    matches!(
+        o.bhv_name(),
+        "bhvWfElevatorTowerPlatform"
+            | "bhvCheckerboardPlatformSub"
+            | "bhvElevator"
+            | "bhvHmcElevatorPlatform"
+            | "bhvRrElevatorPlatform"
+            | "bhvTTCElevator"
+            | "bhvWdwExpressElevatorPlatform"
+            | "bhvWdwExpressElevator"
+            | "bhvMeshElevator"
+            | "bhvPyramidElevator"
+    )
+}
+
 fn is_whomp(o: &Obj) -> bool {
     matches!(o.bhv_name(), "bhvWhompKingBoss" | "bhvSmallWhomp")
 }
@@ -368,6 +385,8 @@ fn is_whomp(o: &Obj) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Move {
     Jump,
+    DoubleJump,
+    Rollout,
     LongJump,
     LongJumpDive,
     JumpDive,
@@ -492,6 +511,13 @@ pub fn solve_optimal_launch(
                 42. + opt.jump_speed.unwrap_or_default() * 0.25,
                 4.,
             ),
+            (
+                DoubleJump,
+                32.,
+                52. + opt.jump_speed.unwrap_or_default() * 0.25,
+                4.,
+            ),
+            (Rollout, 32., 30., 4.),
             (LongJump, 42., 30., 2.),
             (LongJumpDive, 46., 30., 2.),
             (JumpDive, 39., 50., 4.),
@@ -503,7 +529,12 @@ pub fn solve_optimal_launch(
             if opt.only_move.is_some_and(|m| m != movement) {
                 continue;
             }
-            if movement == Jump && opt.jump_speed.is_none() {
+            // These require specific landing actions, never assume either
+            // from an unconditioned mesh forecast.
+            if matches!(movement, DoubleJump | Rollout) && opt.only_move != Some(movement) {
+                continue;
+            }
+            if matches!(movement, Jump | DoubleJump) && opt.jump_speed.is_none() {
                 continue;
             }
             let (speed, vy, reach, loss) = if let Some(fv) = opt.rider_speed {
@@ -768,9 +799,12 @@ pub(super) fn bind(
         .and_then(|f| solve_optimal_launch(f, &dest, opt, Some(mem)));
     // An unoccupied lift forecast cannot predict departure. Require
     // strict boarding or existing support, then track actual contact.
-    let elevator_chain = o.bhv_name() == "bhvWfElevatorTowerPlatform"
+    let elevator_chain = is_elevator(o)
         && landing
-        && (aboard(s, o) || forecast.as_ref().is_some_and(|f| f.coast_board(s, mem).is_some()));
+        && (aboard(s, o)
+            || forecast
+                .as_ref()
+                .is_some_and(|f| f.coast_board(s, mem).is_some()));
     Some(Box::new(Ride {
         elevator_chain,
         zone: s.zone(),
@@ -1027,7 +1061,28 @@ impl Objective for Ride {
                 self.horizon,
                 PadPolicy::new(move |states, _| {
                     let s = states.last().unwrap();
-                    ride.object(s).map_or(GamePad::new(0, 0, 0), |o| ride.elevator_pad(s, o))
+                    let Some(o) = ride.object(s) else {
+                        return GamePad::new(0, 0, 0);
+                    };
+                    // A strict approach was forecast with a neutral stick.
+                    // Do not steer it away when the previous floor differs.
+                    if states.len() == 1
+                        && !aboard(s, o)
+                        && s.vel[1] < 0.
+                        && matches!(s.action, 0x0300_0880 | 0x0300_0881 | 0x0100_0882)
+                    {
+                        return GamePad::new(0, 0, 0);
+                    }
+                    if s.action == 0x0100_0882
+                        && let Some(start) = states.iter().rev().find(|st| aboard(st, o))
+                        && let Some(opt) = Options::elevator(start)
+                        && let Some(plan) =
+                            ConditionedForecast::contact(start, o).departure(&ride.dest, opt)
+                        && plan.movement == TripleJump
+                    {
+                        return triple_pad(s, plan);
+                    }
+                    ride.elevator_pad(s, o)
                 }),
             )];
         }
@@ -1237,6 +1292,42 @@ pub(crate) fn policies(plan: Launch) -> Vec<(usize, PadPolicy)> {
     )]
 }
 
+impl Options {
+    /// A pressed A has one meaning on each prepared support frame.
+    /// Never spend a triple jump before its double-jump landing or
+    /// substitute an unprepared flip just because it would reach.
+    pub fn elevator(s: &St) -> Option<Self> {
+        let movement = match s.action {
+            0x0400_0472 if s.forward_vel > 20. => TripleJump,
+            0x0400_0470 | 0x0400_0471 => DoubleJump,
+            0x0000_0443 => Sideflip,
+            0x0c00_8220 => Backflip,
+            0x0088_0456 if s.forward_vel > 0. => Rollout,
+            0x0400_0472 | 0x0400_0440 | ACT_IDLE => Jump,
+            _ => return None,
+        };
+        Some(Self {
+            landing: true,
+            only_move: Some(movement),
+            triple_ready: movement == TripleJump,
+            jump_speed: Some(s.forward_vel),
+            ..Self::default()
+        })
+    }
+}
+
+// Triple jumps retain the takeoff yaw. The stick supplies at most ten
+// units of lateral drift per frame. Reserve some forward acceleration
+// even when the cross-track miss consumes the whole flight.
+fn triple_pad(s: &St, plan: Launch) -> GamePad {
+    let cross = plan.yaw.wrapping_sub(s.yaw) as f32 * std::f32::consts::TAU / 65536.;
+    let lateral = horizontal(sub(plan.hit, plan.edge)) * cross.sin() / f32::from(plan.air);
+    let correction = (lateral / 10.).clamp(-0.978, 0.978).asin();
+    let heading = (s.yaw as f32 * 360. / 65536. + correction.to_degrees()).round();
+    let a = heading.to_radians() - s.cam_yaw as f32 * std::f32::consts::TAU / 65536.;
+    GamePad::new(A_BUTTON, (a.sin() * 100.) as i8, (-a.cos() * 100.) as i8)
+}
+
 impl Ride {
     // Re-check the actual rider each tick. Facing away sets up a backflip
     // without a running start. Crouching also brakes the short run-up.
@@ -1249,11 +1340,27 @@ impl Ride {
         const START_CROUCHING: u32 = 0x0c00_8221;
         let d = sub(self.dest.center(), s.pos);
         let yaw = solver::angle(d[0], d[2]);
-        if s.action == BACKFLIP {
+        if matches!(s.action, BACKFLIP | 0x0100_0887 | 0x0100_08a6)
+            || (matches!(s.action, 0x0300_0880 | 0x0300_0881 | 0x0100_0882)
+                && (s.vel[1] > 0. || s.floor_obj != Some(o.slot)))
+        {
             return stick(s, yaw, A_BUTTON);
         }
         if !aboard(s, o) {
             return GamePad::new(0, 0, 0);
+        }
+        if let Some(plan) = ConditionedForecast::contact(s, o).departure(
+            &self.dest,
+            Options {
+                landing: true,
+                ..Options::default()
+            },
+        ) {
+            return if plan.movement == TripleJump {
+                triple_pad(s, plan)
+            } else {
+                launch_pad(s, plan, 0)
+            };
         }
         match s.action {
             // A light input exits the landing animation without a long
@@ -1263,19 +1370,7 @@ impl Ride {
                 crate::moves::modes::pad(0, -a.sin() * 14., a.cos() * 14.)
             }
             ACT_IDLE => stick(s, yaw.wrapping_add(i16::MIN), 0),
-            WALKING | CROUCH_SLIDE | START_CROUCHING => GamePad::new(Z_TRIG, 0, 0),
-            CROUCHING => {
-                let opt = Options {
-                    landing: true,
-                    only_move: Some(Backflip),
-                    ..Default::default()
-                };
-                let contact = ConditionedForecast::contact(s, o);
-                if let Some(plan) = contact.departure(&self.dest, opt) {
-                    return launch_pad(s, plan, 0);
-                }
-                GamePad::new(Z_TRIG, 0, 0)
-            }
+            WALKING | CROUCH_SLIDE | START_CROUCHING | CROUCHING => GamePad::new(Z_TRIG, 0, 0),
             _ => GamePad::new(0, 0, 0),
         }
     }
