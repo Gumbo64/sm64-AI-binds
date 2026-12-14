@@ -4592,6 +4592,44 @@ pub struct SSLPokeyBlueCoinImmune {
 fn default_ssl_level() -> u16 {
     8
 }
+
+/// B-Only action state lane for SSL — preserves rare 1-bit milestones
+/// (Cork Box bounce, burning, twirling, holding, knockback, quicksand).
+///
+/// `<= 6v`, zero spatial grid. 100% silent on normal actions (ACT_IDLE,
+/// ACT_PUNCHING, etc.) and outside `level`/`area`. Gate with `silent_if_star`
+/// in the atlas to silence after the target star.
+#[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct BOnlyStateLane {
+    #[serde(default = "default_ssl_level")]
+    pub level: u16,
+    #[serde(default = "default_one_u8")]
+    pub area: u8,
+}
+
+impl Objective for BOnlyStateLane {
+    fn fields(&self) -> &[&'static str] {
+        &["bonly_state"]
+    }
+
+    fn eval(&self, st: &St, cx: &mut Cx) {
+        if st.level != self.level || st.area != self.area {
+            return;
+        }
+        let v = match st.action {
+            0x0000_08AE => 1, // ACT_CRAZY_BOX_BOUNCE
+            0x0002_0449 => 2, // ACT_BURNING_GROUND
+            0x1080_08A4 => 3, // ACT_TWIRLING
+            0x0800_0207 => 4, // ACT_HOLD_IDLE
+            0x0002_0460 | 0x0002_0461 | 0x0002_0462 | 0x0002_0463
+            | 0x0002_0464 | 0x0002_0465 => 5, // knockbacks
+            0x0002_020D => 6, // ACT_IN_QUICKSAND
+            _ => return,
+        };
+        cx.put(0, v);
+    }
+}
 fn default_ssl_100c_star() -> [i16; 2] {
     [8, 7]
 }

@@ -145,7 +145,7 @@ fn live_punch_advance() -> anyhow::Result<()> {
     }
     let directive = BOnly::PunchAdvance {
         idle_gap: 2, quicksand_wait: 0, cubby_drift: false,
-        throw_on_hold: false, kick_burst: false,
+        throw_on_hold: false, kick_burst: false, horizon: 240,
     };
     let (limit, policy) = directive.gen0_policies(&start).pop().unwrap();
     let mut states = vec![start.clone()];

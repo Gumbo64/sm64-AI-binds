@@ -27,6 +27,9 @@ pub enum BOnly {
         throw_on_hold: bool,
         /// B,B,B kick-sand RNG burst near enemies (dist < 1200u).
         kick_burst: bool,
+        /// Rollout length in frames (150..=320): chains enough single punches at
+        /// ~1.933 u/f to cross multiple 256u spatial cells.
+        horizon: u16,
     },
     WaitAndTap {
         /// Neutral wait frames before the B pulse (up to 300 for sleep-on-sand RNG).
@@ -46,6 +49,7 @@ pub fn generate(rng: &mut SmallRng) -> [Arc<dyn Objective>; 2] {
             cubby_drift: rng.random_bool(0.3),
             throw_on_hold: rng.random_bool(0.5),
             kick_burst: rng.random_bool(0.2),
+            horizon: rng.random_range(150..=320),
         }),
         Arc::new(BOnly::WaitAndTap {
             wait: if rng.random_bool(0.3) {
@@ -97,10 +101,12 @@ impl Objective for BOnly {
                     .saturating_sub(s.frame.saturating_sub(start.frame) as usize)
                     as f64
             }
-            Self::PunchAdvance { .. } => {
+            Self::PunchAdvance { horizon, .. } => {
                 let (sin, cos) = (start.yaw as f32 * std::f32::consts::PI / 32768.).sin_cos();
                 let along = (s.pos[0] - start.pos[0]) * sin + (s.pos[2] - start.pos[2]) * cos;
-                (120. - along as f64) / 4.
+                let dist_rem = (500. - along as f64) / 2.;
+                let time_rem = (horizon as f64) - (s.frame.saturating_sub(start.frame) as f64);
+                dist_rem.min(time_rem)
             }
         };
         if remaining <= 0. {
@@ -125,10 +131,11 @@ impl Objective for BOnly {
 
     fn gen0_policies(&self, _: &St) -> Vec<(usize, PadPolicy)> {
         match self {
-            Self::PunchAdvance { throw_on_hold, .. } => {
+            Self::PunchAdvance { throw_on_hold, horizon, .. } => {
                 let throw = *throw_on_hold;
+                let h = *horizon as usize;
                 vec![(
-                    90,
+                    h,
                     PadPolicy::new(move |states, played| {
                         pad(states.last().is_some_and(|s| {
                             action_allows_b(s.action, throw)
@@ -141,19 +148,24 @@ impl Objective for BOnly {
     }
 
     fn ga_budget(&self) -> Option<GaBudget> {
+        let h = match *self {
+            Self::PunchAdvance { horizon, .. } => horizon as usize,
+            _ => 90,
+        };
         Some(GaBudget {
             population: 8,
             generations: 3,
-            horizon: 90,
+            horizon: h,
         })
     }
 
     fn gen0_seeds(&self, _: &St) -> Vec<Vec<GamePad>> {
         match *self {
-            Self::PunchAdvance { idle_gap, .. } => {
+            Self::PunchAdvance { idle_gap, horizon, .. } => {
+                let h = horizon as usize;
                 let gap = (idle_gap as usize).max(2);
                 [2, 3, 5, gap.min(8)]
-                    .map(|period| (0..90).map(|i| pad(i % period == 0)).collect())
+                    .map(|period| (0..h).map(|i| pad(i % period == 0)).collect())
                     .into()
             }
             Self::WaitAndTap { .. } => vec![],

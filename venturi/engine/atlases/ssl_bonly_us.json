@@ -47,6 +47,14 @@
               "center": [-2050, 1200, -580], "radius": 2600,
               "y_tiers": [200, 500, 800, 1050]
             }
+          },
+          {
+            "kind": "BOnlyStateLane",
+            "name": "BOnlyState",
+            "params": {
+              "silent_if_star": ["SSL:2"],
+              "level": 8, "area": 1
+            }
           }
         ]
       },
