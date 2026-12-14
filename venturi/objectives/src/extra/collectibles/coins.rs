@@ -1474,6 +1474,8 @@ impl Objective for ShellMeadowSweep {
     fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
         Some(obrrt_core::GaBudget { population: 16, generations: 5, horizon: 240 })
     }
+    /// Credit to the community SL 100c meadow brute-forcer (`sm64_us_gfxtest_260125`)
+    /// for projecting the cost of the turn to Red #6 as well as the ride.
     fn eta(&self, s: &St, start: &St, _mem: &mut Mem) -> Eta {
         if s.level != self.level || !s.alive() {
             return Eta::Lost;
@@ -1487,6 +1489,11 @@ impl Objective for ShellMeadowSweep {
         let goal = if finish { 95 } else { (start.coins + SHELL_SWEEP_GAIN).min(100) };
         if s.coins >= goal || s.has_star(self.course, 6) {
             return Eta::Done;
+        }
+        let exit = s.sl_meadow_exit();
+        if finish && s.coins == 93 && let Some(red) = exit {
+            // At quota the red is the entire remaining trip.
+            return Eta::Frames(shell_route::projected_exit_frames(s.pos, s.yaw, red) as f64);
         }
         let live = Self::live_coins(s);
         let cur_bags = Self::live_bags(s).len();
@@ -1513,8 +1520,16 @@ impl Objective for ShellMeadowSweep {
             None => return Eta::Lost,
         };
         // Coins owed (and early bag pops) dominate over re-target jumps.
-        let remaining = s.sl_meadow_exit().map_or(0.0, |red| dist(s.pos, red) as f64 / shell_kin::MAX_SPEED as f64);
-        Eta::Frames(owed * SHELL_SWEEP_COIN_FRAMES * 8.0 + travel.min(40.0) + remaining)
+        let remaining = exit.map_or(0.0, |red| {
+            // Before quota, also budget the speed deficit over the next
+            // pickup interval. The red lens already separates direction.
+            let deficit = (1.0 - s.forward_vel / 56.0).clamp(0.0, 1.0);
+            shell_route::projected_exit_frames(s.pos, s.yaw, red) as f64 + deficit as f64 * SHELL_SWEEP_COIN_FRAMES
+        });
+        // A phase transition is worth one pickup interval, well below
+        // the weight of a banked coin. No extra archive dimension.
+        let supply_credit = shell_route::potential_tier(s).unwrap_or(0) as f64 * SHELL_SWEEP_COIN_FRAMES;
+        Eta::Frames((owed * SHELL_SWEEP_COIN_FRAMES * 8.0 + travel.min(40.0) + remaining - supply_credit).max(0.0))
     }
     fn success_value(&self) -> f64 {
         2.5
@@ -1567,25 +1582,44 @@ impl Objective for ShellMeadowSweep {
             (SHELL_ROUTE_POLICY_FRAMES, policy)
         }).collect()
     }
+    /// Snow taps and facing-relative acceleration from the community SL 100c
+    /// meadow brute-forcer (`sm64_us_gfxtest_260125`). Use mutable pad genes
+    /// so the ordinary no-button planner remains deterministic. On cf4 snow,
+    /// Z (already suppressed while riding) requests one C tap per 24 frames,
+    /// directed by the dominant stick axis. B requests full forward thrust.
     fn pad_overlay(&self) -> Option<PadOverlay> {
+        use obrrt_core::buttons::{D_CBUTTONS, L_CBUTTONS, R_CBUTTONS, R_TRIG, U_CBUTTONS};
+        use obrrt_core::layout::{LEVEL_CCM, LEVEL_SL};
+        const CAMERA: u16 = D_CBUTTONS | L_CBUTTONS | R_CBUTTONS | U_CBUTTONS;
         // v128: Koopa-shell meadow overlay.
         // 0) v136: Dubins brake-turn stick and shell-jump A hold (see the type's doc).
         // 1) Never press Z while riding the shell (prevents accidental dismounts).
         // 2) Rising-edge A (midair shell jump) when grounded on the shell near >= 2
         //    hopping bhvMoneybag (> 55u above Mario, <= 450u horizontally) while total
-        //    coin supply < 105. Stick stays 100% the genome's so GA steers smoothly.
+        //    coin supply < 105.
         Some(PadOverlay::keyed(move |traj, played, g| {
-            let Some(s) = traj.last() else {
-                return (g, false);
+            let safe = g.button & !(R_TRIG | CAMERA);
+            let Some(s) = traj.last().filter(|s| Self::riding(s)) else {
+                return (GamePad::new(safe, g.stick_x, g.stick_y), safe != g.button);
             };
-            if !Self::riding(s) {
-                return (g, false);
+            let mut btn = safe & !Z_TRIG;
+            let snow = matches!(s.level as u32, LEVEL_SL | LEVEL_CCM) && s.cam_selection & 4 != 0;
+            if snow && g.button & Z_TRIG != 0 && !played.iter().rev().take(23).any(|p| p.button & CAMERA != 0) {
+                btn |= if g.stick_x.unsigned_abs() >= g.stick_y.unsigned_abs() {
+                    if g.stick_x < 0 { L_CBUTTONS } else { R_CBUTTONS }
+                } else if g.stick_y < 0 { D_CBUTTONS } else { U_CBUTTONS };
             }
-            let mut btn = g.button & !Z_TRIG;
-            let mut keyed = (g.button & Z_TRIG) != 0;
+            let mut keyed = btn != g.button;
             // v136: Dubins brake-turn (Auto band only) and the jump hold.
             let prev = traj.len().checked_sub(2).map(|i| &traj[i]);
-            let (stick_x, stick_y, braked) = Self::brake_stick(s, prev, g);
+            let (stick_x, stick_y, braked) = if snow && g.button & B_BUTTON != 0 {
+                btn &= !B_BUTTON;
+                let yaw = s.yaw as f32 * std::f32::consts::TAU / 65536.0;
+                let (x, y) = shell_kin::stick_towards(yaw, s.cam_yaw, SHELL_ROUTE_FULL_MAG);
+                (x, y, true)
+            } else {
+                Self::brake_stick(s, prev, g)
+            };
             keyed |= braked;
             if let Some(hold) = Self::hold_jump(s, prev) {
                 btn = if hold { btn | A_BUTTON } else { btn & !A_BUTTON };
@@ -2656,6 +2690,11 @@ mod tests {
         assert_eq!(sweep.steer_target(&s), Some(red));
         std::sync::Arc::make_mut(s.objects.as_mut().unwrap()).truncate(1);
         assert!(sweep.base_criteria(&s));
+        s.yaw = 16384;
+        let aligned = sweep.eta(&s, &s, &mut Mem::default()).frames();
+        s.yaw = -16384;
+        let away = sweep.eta(&s, &s, &mut Mem::default()).frames();
+        assert!((away - aligned - 16.0).abs() < 1e-5);
         let mut reached = s.clone();
         reached.coins = 95;
         assert!(matches!(sweep.eta(&reached, &s, &mut Mem::default()), Eta::Lost));
@@ -2810,6 +2849,27 @@ mod tests {
         assert_ne!(p_jump.button & A_BUTTON, 0, "must press A to shell-jump into hopping bags");
         let p_release = ov.pad(&[s_near], &[GamePad::new(A_BUTTON, 12, 99)], GamePad::new(A_BUTTON, 12, 99));
         assert_eq!(p_release.button & A_BUTTON, 0, "must release A on next frame for rising edge");
+    }
+
+    #[test]
+    fn snow_overlay_masks_camera_toggle_and_spaces_taps() {
+        use obrrt_core::buttons::{L_CBUTTONS, R_TRIG};
+        let mut s = shell_state(50.0, RIDE_GROUND, &[]);
+        let overlay = ShellMeadowSweep::new(&s).unwrap().pad_overlay().unwrap();
+        let gene = GamePad::new(Z_TRIG | R_TRIG, -80, 0);
+        for level in [10, 5, 9] {
+            for cf in [0, 4, 5] {
+                s.level = level;
+                s.cam_selection = cf;
+                let mut played = Vec::new();
+                for i in 0..49 {
+                    let pad = overlay.pad(std::slice::from_ref(&s), &played, gene);
+                    let tap = level != 9 && cf & 4 != 0 && i % 24 == 0;
+                    assert_eq!(pad.button, if tap { L_CBUTTONS } else { 0 });
+                    played.push(pad);
+                }
+            }
+        }
     }
 
     /// A riding state in SL at speed `v` along +z with awake bags at `bags`.

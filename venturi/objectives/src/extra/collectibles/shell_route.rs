@@ -191,6 +191,43 @@ impl Rider {
     }
 }
 
+/// The community SL 100c meadow brute-forcer (`sm64_us_gfxtest_260125`)
+/// counts banked coins plus active moving yellows, including the ten
+/// intangible spawn frames. Match the west harvest box in star120_us.
+/// The object reader already filters inactive pool slots.
+pub fn coins_potential(s: &obrrt_core::St) -> Option<usize> {
+    let west = |p: [f32; 3]| (-3800.0..=-800.0).contains(&p[0]) && (-5400.0..=-2400.0).contains(&p[2]);
+    if s.zone() != (obrrt_core::layout::LEVEL_SL as u16, 1)
+        || !s.action_has(obrrt_core::layout::ACT_FLAG_RIDING_SHELL)
+        || !(10..70).contains(&s.coins)
+        || !west(s.pos)
+        || s.has_star(10, 6)
+    {
+        return None;
+    }
+    let moving = obrrt_core::bhv_addr("bhvMovingYellowCoin")?;
+    let count = s.objects().iter().filter(|o| o.bhv == moving && west(o.pos)).count();
+    (count >= 4).then_some(s.coins as usize + count)
+}
+
+/// Three supply phases from the community SL 100c meadow brute-forcer
+/// (`sm64_us_gfxtest_260125`) potential, independent of seed and timer.
+pub fn potential_tier(s: &obrrt_core::St) -> Option<u8> {
+    coins_potential(s).map(|n| u8::from(n >= 60) + u8::from(n >= 140))
+}
+
+/// Projected Red #6 arrival from the community SL 100c meadow brute-forcer
+/// (`sm64_us_gfxtest_260125`). Use the live exit, horizontal distance and
+/// the shortest binary-angle turn, including the exact half-turn.
+pub fn projected_exit_frames(pos: [f32; 3], yaw: i16, exit: [f32; 3]) -> f32 {
+    let (dx, dz) = (exit[0] - pos[0], exit[2] - pos[2]);
+    if dx == 0.0 && dz == 0.0 {
+        return 0.0;
+    }
+    let target = (dx.atan2(dz) * (65536.0 / TAU)).round() as i32 as i16;
+    dx.hypot(dz) / 56.0 + target.wrapping_sub(yaw).unsigned_abs() as f32 / 2048.0
+}
+
 fn hd(a: [f32; 3], b: [f32; 3]) -> f32 {
     (a[0] - b[0]).hypot(a[2] - b[2])
 }
@@ -544,7 +581,13 @@ pub fn steer(scene: &Scene) -> Option<Steer> {
                             let funnel = (1.0 - left as f32 / FUNNEL_MAX_NEED as f32).max(0.0);
                             let approach = (hd(scene.rider.p, exit) - hd(r.end.p, exit))
                                 / (MAX_SPEED * SEG as f32);
-                            (ramp + funnel) * approach
+                            let gain = if funnel > 0.0 {
+                                projected_exit_frames(scene.rider.p, scene.rider.yaw as i16, exit)
+                                    - projected_exit_frames(r.end.p, r.end.yaw as i16, exit)
+                            } else {
+                                0.0
+                            };
+                            ramp * approach + funnel * gain / SEG as f32
                         });
                         let more = if refill {
                             let proximity = bags[HORIZON].iter()
