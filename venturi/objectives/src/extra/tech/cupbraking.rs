@@ -53,6 +53,9 @@ const TARGET_HSG_SPD: f32 = 150.0;
 const FLAT_BLJ_MIN_FV: f32 = -80.0;
 /// Minimum preserved positive speed during flat-ground C-Up reversal combo.
 const FLAT_REV_MIN_POS: f32 = 60.0;
+/// Minimum negative speed for backward `C_UP` uphill deceleration (`ACT_DECELERATING`:
+/// loses only 1 u/f instead of 4 u/f, ignores uphill slope decel, exits cleanly off ledges).
+const UPHILL_DECEL_MIN_FV: f32 = -16.0;
 /// Flat floor threshold (`ny >= 0.9971` cannot build `VerySlippery` braking HSG).
 const FLAT_NY: f32 = 0.9971;
 /// Minimum normal.y for proactive static slope discovery (rejects >69° floor-classified
@@ -385,6 +388,9 @@ pub struct BrakingHsg {
     /// Flat-ground hyperspeed BLJ exit speed reversal (`fv <= -80` -> `Z + C-Up`
     /// -> positive `CROUCH_SLIDE` -> `BRAKING` -> `B` / `A+B` `JUMP_KICK`).
     flat_reverse: bool,
+    /// Backward `C_UP` uphill coast (`ACT_DECELERATING`: `-1 u/f`, ignores uphill slope decel,
+    /// exits instantly on ledge drop — Bismuth 120★ Stars 2-8 CCM S2/100c claim).
+    uphill_decel: bool,
     /// Optional proactive pre-slope approach target discovered via static floor geometry.
     approach: Option<SlopeTarget>,
 }
@@ -408,7 +414,12 @@ impl Objective for BrakingHsg {
     }
 
     fn key(&self) -> String {
-        if self.flat_reverse {
+        if self.uphill_decel {
+            format!(
+                "cupbraking:uphill_decel:{}_{}:{},{},{}",
+                self.zone.0, self.zone.1, self.cell[0], self.cell[1], self.cell[2]
+            )
+        } else if self.flat_reverse {
             format!(
                 "cupbraking:flat:{}_{}:{},{},{}:{}",
                 self.zone.0,
@@ -441,6 +452,12 @@ impl Objective for BrakingHsg {
             return false;
         }
         let ny = s.floor_normal[1];
+        if self.uphill_decel {
+            return ny > 0.01
+                && ny < FLAT_NY
+                && (s.forward_vel <= UPHILL_DECEL_MIN_FV || s.action == ACT_DECELERATING)
+                && facing_downhill(s);
+        }
         if self.flat_reverse {
             return ny >= FLAT_NY
                 && (s.forward_vel <= FLAT_BLJ_MIN_FV
@@ -489,12 +506,25 @@ impl Objective for BrakingHsg {
     fn pad_overlay(&self) -> Option<PadOverlay> {
         let target_spd = self.target_spd;
         let flat_reverse = self.flat_reverse;
+        let uphill_decel = self.uphill_decel;
         let planned_bypass = self.bypass;
         Some(PadOverlay::keyed(move |traj, pads, g| {
             if let Some(s) = traj.last() {
                 let ny = s.floor_normal[1];
                 let spd = s.forward_vel.abs();
                 let held_b = pads.last().is_some_and(|p| p.button & B_BUTTON != 0);
+                if uphill_decel {
+                    // Backward C_UP uphill coast: holding U_CBUTTONS with neutral stick while
+                    // moving backward uphill enters ACT_DECELERATING (-1 u/f, ignores uphill
+                    // slope deceleration) and exits cleanly into ACT_FREEFALL at ledge drop.
+                    if s.action == ACT_FREEFALL {
+                        return (g, false);
+                    }
+                    if ny < FLAT_NY && (s.forward_vel <= UPHILL_DECEL_MIN_FV || s.action == ACT_DECELERATING) {
+                        return (GamePad::new(U_CBUTTONS, 0, 0), false);
+                    }
+                    return (g, false);
+                }
                 if flat_reverse {
                     // Flat-ground BLJ exit speed reversal (50-star door TAS combo):
                     // Z + C-Up (aimed by genome stick) -> positive CROUCH_SLIDE ->
@@ -588,6 +618,20 @@ impl Objective for BrakingHsg {
             return Eta::Lost;
         }
         let spd = s.forward_vel.abs();
+        if self.uphill_decel {
+            // Done once Mario coasts off the uphill ledge/crest into ACT_FREEFALL keeping speed
+            // or gains substantial elevation uphill via ACT_DECELERATING.
+            if (s.action == ACT_FREEFALL && spd >= 12.0 && s.pos[1] > start.pos[1] + 20.0)
+                || (s.pos[1] > start.pos[1] + 180.0 && spd >= 10.0)
+            {
+                return Eta::Done;
+            }
+            let dy_rem = (start.pos[1] + 180.0 - s.pos[1]).max(0.0);
+            if s.action == ACT_DECELERATING && spd > 4.0 {
+                return Eta::Frames((dy_rem / (spd * 0.25).max(2.0)) as f64 + 1.0);
+            }
+            return Eta::Frames((dy_rem / 6.0) as f64 + 8.0);
+        }
         if self.flat_reverse {
             let need_pos = (start.forward_vel.abs() * 0.65).max(FLAT_REV_MIN_POS);
             if s.action == ACT_JUMP_KICK && s.forward_vel >= need_pos {
@@ -691,11 +735,26 @@ pub fn generate(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     ) && ny > 0.01
         && ny < FLAT_NY;
     let flat_blj = ny >= FLAT_NY && b.forward_vel <= FLAT_BLJ_MIN_FV;
+    let uphill_back = ny > 0.01
+        && ny < FLAT_NY
+        && b.forward_vel <= UPHILL_DECEL_MIN_FV
+        && facing_downhill(b);
     let cell = [
         (b.pos[0] / 500.0).floor() as i32,
         (b.pos[1] / 500.0).floor() as i32,
         (b.pos[2] / 500.0).floor() as i32,
     ];
+    if uphill_back {
+        out.push(Arc::new(BrakingHsg {
+            zone: b.zone(),
+            cell,
+            target_spd: b.forward_vel.abs(),
+            bypass: BrakingBypass::CUp,
+            flat_reverse: false,
+            uphill_decel: true,
+            approach: None,
+        }));
+    }
     if let Some((bypass, _)) = classified {
         let target_spd = if b.forward_vel.abs() >= 140.0 {
             265.0
@@ -708,6 +767,7 @@ pub fn generate(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
             target_spd,
             bypass,
             flat_reverse: false,
+            uphill_decel: false,
             approach: None,
         }));
     } else if in_setup {
@@ -726,6 +786,7 @@ pub fn generate(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
                 BrakingBypass::CUp
             },
             flat_reverse: false,
+            uphill_decel: false,
             approach: None,
         }));
     } else if !flat_blj
@@ -754,6 +815,7 @@ pub fn generate(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
                 target_spd: TARGET_HSG_SPD,
                 bypass: t.bypass,
                 flat_reverse: false,
+                uphill_decel: false,
                 approach: Some(t),
             }));
         }
@@ -765,6 +827,7 @@ pub fn generate(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
             target_spd: (b.forward_vel.abs() * 0.75).max(FLAT_REV_MIN_POS),
             bypass: BrakingBypass::CUp,
             flat_reverse: true,
+            uphill_decel: false,
             approach: None,
         }));
     }

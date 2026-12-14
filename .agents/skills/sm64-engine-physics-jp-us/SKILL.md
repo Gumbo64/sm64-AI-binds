@@ -25,6 +25,9 @@ Facts marked **(verified)** were measured live on the JP/US WASM cores in this r
 - **Forward side-flip.** At `fv ≥ 16`, reverse the stick for 1 frame (`ACT_TURNING_AROUND`), then press A with the stick forward. `ACT_SIDE_FLIP` snaps `faceAngle` to the *current* stick: `vy = 62`, peak about +450u, at a cost of 1 ground frame (`docs/TAS_BUTTONS_AND_TRICKS.md`).
 - **Jump height needs A held.** Releasing A while rising cuts vertical speed. A 1-frame-A jump peaks only about +90u, while held A gives far more **(verified: 1-frame jump apex +90u on THI)**. Scripts that "press A once" to reach a ledge will fail.
 - **Wall kicks.** Hitting a wall in the air enters `ACT_AIR_HIT_WALL`. Pressing A in its short window wall-kicks. Back-to-back first-frame wall kicks and pause-buffered A resets appear in 7310M (`docs/TAS_BUTTONS_AND_TRICKS.md`).
+- **Backward `C_UP` uphill deceleration (`ACT_DECELERATING`).** Moving uphill backwards (`fv <= -16.0`, facing downhill) on a non-slippery slope and pressing `U_CBUTTONS` with neutral stick enters `ACT_DECELERATING (0x0400044A)`, losing an exact **`1.0 u/f`** instead of full uphill slope deceleration **(verified live on `ny=0.943`, `fvs = [-29.0, -28.0, -27.0, ...]`)**.
+- **Airborne `ACT_WALKING` via `ACT_FINISH_TURNING_AROUND`.** In `mario_actions_moving.c`, `perform_ground_step` returning `GROUND_STEP_LEFT_GROUND` sets `ACT_FREEFALL`, which is immediately overwritten back to **1 frame of midair `ACT_WALKING (0x04000440)`** if `is_anim_at_end(MARIO_ANIM_TURNING_PART2)` triggers on that exact ledge-exit frame (enables midair door opens / grounded actions off cliffs) **(verified live off WF `X=440` plateau: `y=3584.0`, `floor_y=2560.0`, `fv=19.03`)**.
+- **`find_floor` vertex-1 (`v1.y`) overshadowing & 1u misaligned corners.** `find_floor` compares triangles using integer `(x, z)` half-plane tests (creating `1u` seam gaps between steep slopes — **16 verified on live TTM `L36`**) and checks `v1.y` / `s16` floor-height truncation (creating `1×1u` away-from-origin flat-corner snap pockets outside wall collision — **47 corners verified on live TTM `L36`**).
 
 ## 3. Water
 
@@ -39,7 +42,8 @@ Facts marked **(verified)** were measured live on the JP/US WASM cores in this r
 
 ## 5. Objects, slots, spawns
 
-- 240 object slots at `gObjectPool + i*0x260`. Spawns pop the head of **`gFreeObjectList`** and despawns push slots back, so slot numbers depend on the exact allocation and free history. Example: freeing a Bob-omb explosion slot at the right frame restores the exact allocation, so a later star spawns in the same slot as in the reference (TTC `S6`) **(verified)**. Always find objects by behaviour plus position, never by slot.
+- 240 object slots at `gObjectPool + i*0x260`. Spawns pop the head of **`gFreeObjectList`** and despawns push slots back (LIFO stack linked via `Object.header.next` at offset `+0x60`; `obrrt_core::read::read_free_object_stack` recovers exact `VS1..VSk` without ROM-specific symbols — **`13/13` live spawn matches verified**). Example: freeing a Bob-omb explosion slot at the right frame restores the exact allocation, so a later star spawns in the same slot as in the reference (TTC `S6`) **(verified)**. Always find objects by behaviour plus position, never by slot.
+- **1-Up flicker visibility overwrite (`set_object_visibility(o, 3000)`).** `cur_obj_enable_rendering` / `set_object_visibility` clears `OBJ_RENDER_INVISIBLE` whenever Mario is within `3000u`, which can re-enable visibility of despawning/flickering 1-Up mushrooms across frames (used in ABC/glitch routing).
 - **Delayed-grab star cloning** (TTM/TTC, `bhvStarSpawnCoordinates` held about 104-106f) and other clone/dupe glitches are listed in `docs/COIN_ROUTING_ARCHITECTURE.md` §2.
 - **`gMarioCurrentRoom` persists across warps.** Leaving HMC from room 4 makes `boulder.inc.c` spawn a **phantom boulder** on the next HMC entry (V041). Running a visit that ends in a different room first (V042, room 6) clears it **(verified)**.
 - **100-coin star** spawns at Mario's position when the 100th coin is collected, so hold coin 99 until you stand where you want the star (e.g. next to the next star or the exit).
@@ -69,6 +73,7 @@ Facts marked **(verified)** were measured live on the JP/US WASM cores in this r
 | Wall collision / quarter-steps | Same pre-frame state can stop at a boundary on JP that US grazes and wall-kicks off (verified on one wall-kick case; V096's x≈307 wall forced a lower JP route, as reported on the board) | Re-solve locally on JP; don't expect the US inputs to carry over |
 | Star spawns (reported, V065) | A JP star appeared "bare" (different spawn/cutscene timing than US), as reported on the board; not re-verified here | Locate the star live (`jc.scan_jp_objects`) instead of hard-coding the US position or timing |
 | RNG | Same generator and cycle on both; values diverge as soon as any RNG consumer differs | Dial JP RNG to the US target seed at choke points (see stitching skill) |
+| `numCoins` `999` cap bug | JP copy-paste bug writes `gMarioState->numLives = 999` instead of capping `numCoins` at 999 (fixed in US) | On JP, coin count can exceed 999 and wrap `s16` at 32,768 / 65,536 |
 
 When you find a new difference, add a row here with the visit ID, the frame, and how you verified it (`venturi_cli.py diff --rom-a us --rom-b jp ...` output).
 

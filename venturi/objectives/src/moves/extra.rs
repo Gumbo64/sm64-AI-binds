@@ -99,6 +99,9 @@ pub enum Extra {
     AirKick,
     ForwardSideFlip,
     HyperFly,
+    QuickTurn,
+    Framewalk,
+    Vsc,
 }
 
 /// `OBRRT_MOVES_EXTRA=1`: the policies are offered (`legs` sets it unless
@@ -494,6 +497,9 @@ pub fn extra_pad(k: Extra, st: &St, target: [f32; 3], arrival: Arrival, frame: u
                 _ => None,
             }
         }
+        Extra::QuickTurn => super::tech::tech_pad(super::tech::Tech::QuickTurn, st, target, frame),
+        Extra::Framewalk => super::tech::tech_pad(super::tech::Tech::Framewalk, st, target, frame),
+        Extra::Vsc => super::tech::tech_pad(super::tech::Tech::Vsc, st, target, frame),
     }
 }
 
@@ -564,6 +570,20 @@ pub fn plausible(k: Extra, st: &St, ctx: &Ctx) -> bool {
                     || st.forward_vel >= 60.0
                     || a == ACT_DIVE_SLIDE
                     || matches!(a, ACT_DOUBLE_JUMP | ACT_DOUBLE_JUMP_LAND))
+        }
+        Extra::QuickTurn => {
+            ground
+                && ctx.yaw_err > 0x4800
+                && st.forward_vel.abs() < 26.0
+                && (is_land(a) || land_stop(a) || a == ACT_DECELERATING)
+        }
+        Extra::Framewalk => {
+            ground
+                && (st.floor_normal[1] < 0.88 && ctx.dy > 20.0
+                    || ctx.ahead.as_ref().is_some_and(|ah| ah.steepest(ctx.dir, ctx.hd.clamp(60.0, 500.0)) > 0.45))
+        }
+        Extra::Vsc => {
+            st.vel[1] > 2.0 && (ctx.dy > 30.0 || is_land(a))
         }
     }
 }

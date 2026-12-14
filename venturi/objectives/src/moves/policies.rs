@@ -93,6 +93,10 @@ pub enum Policy {
     AirKick,
     ForwardSideFlip,
     HyperFly,
+    /// Bismuth/Pannen subtitle claims: QuickTurn, 0xA uphill Framewalk, and C-Up VSC.
+    QuickTurn,
+    Framewalk,
+    Vsc,
 }
 
 /// The policies before extra.rs: all the mover offers without
@@ -104,7 +108,7 @@ pub fn offered() -> usize {
     if super::extra::extra_on() { POLICIES.len() } else { BASE_POLICIES }
 }
 
-pub const POLICIES: [Policy; 57] = [
+pub const POLICIES: [Policy; 60] = [
     Policy::Classify,
     Policy::Run,
     Policy::UphillKick,
@@ -162,6 +166,9 @@ pub const POLICIES: [Policy; 57] = [
     Policy::AirKick,
     Policy::ForwardSideFlip,
     Policy::HyperFly,
+    Policy::QuickTurn,
+    Policy::Framewalk,
+    Policy::Vsc,
 ];
 
 impl Policy {
@@ -224,6 +231,9 @@ impl Policy {
             Policy::AirKick => "air-kick",
             Policy::ForwardSideFlip => "fwd-sideflip",
             Policy::HyperFly => "hyper-fly",
+            Policy::QuickTurn => "quick-turn",
+            Policy::Framewalk => "framewalk",
+            Policy::Vsc => "vsc",
         }
     }
 }
@@ -533,6 +543,9 @@ impl Policy {
             Policy::AirKick => E::AirKick,
             Policy::ForwardSideFlip => E::ForwardSideFlip,
             Policy::HyperFly => E::HyperFly,
+            Policy::QuickTurn => E::QuickTurn,
+            Policy::Framewalk => E::Framewalk,
+            Policy::Vsc => E::Vsc,
             _ => return None,
         })
     }

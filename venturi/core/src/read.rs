@@ -713,6 +713,116 @@ mod read_objects_tests {
     }
 }
 
+/// Offset of `ObjectNode::next` (`struct Object.header.next`) inside `struct Object`.
+/// Verified bit-exact on live US & JP SM64 WASM (`239/240` inactive slots form the exact
+/// `gFreeObjectList` LIFO stack).
+pub const OBJ_HEADER_NEXT: usize = 0x60;
+
+/// Exact `gFreeObjectList` vacant-slot (`VS#`) LIFO stack (Claim #10 — *The Science of Cloning*).
+/// `vs[0]` is `VS1` (the exact next `gObjectPool` index `try_allocate_object()` will allocate).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FreeSlotStack {
+    /// Vacant slot indices in exact LIFO allocation order (`VS1`, `VS2`, ...).
+    pub vs: Vec<u16>,
+    /// Number of currently active slots (`activeFlags != 0`) out of 240.
+    pub active_count: usize,
+}
+
+impl FreeSlotStack {
+    /// Returns `VS1` (the exact next slot that will be allocated), if any slot is free.
+    pub fn vs1(&self) -> Option<u16> {
+        self.vs.first().copied()
+    }
+
+    /// Returns 1-based `VS#` depth of `slot` on `gFreeObjectList` (`1` = `VS1`), or `None` if active.
+    pub fn depth_of(&self, slot: u16) -> Option<usize> {
+        self.vs.iter().position(|&s| s == slot).map(|idx| idx + 1)
+    }
+}
+
+/// Reconstructs SM64's exact `gFreeObjectList` LIFO stack (`VS1..VSk`) directly from
+/// `gObjectPool[0..240]`'s `header.next` (`+0x60`) pointers — ROM-version independent (US, JP, ROM hacks).
+pub fn read_free_object_stack(m: &[u8], version: crate::Version) -> FreeSlotStack {
+    let layout = crate::layout::of(version);
+    let pool = layout.gObjectPool as usize;
+    let cap = OBJECT_POOL_CAPACITY as usize;
+    let pool_end = pool + cap * OBJECT_SIZE;
+    if m.len() < pool_end {
+        return FreeSlotStack { vs: Vec::new(), active_count: 0 };
+    }
+    let mut inactive = [false; 240];
+    let mut next_slot: [Option<u16>; 240] = [None; 240];
+    let mut pointed = [false; 240];
+    let mut active_count = 0usize;
+
+    for i in 0..cap.min(240) {
+        let base = pool + i * OBJECT_SIZE;
+        let af = i16::from_le_bytes([m[base + OBJ_activeFlags], m[base + OBJ_activeFlags + 1]]);
+        if af != 0 {
+            active_count += 1;
+            continue;
+        }
+        inactive[i] = true;
+        let ptr = u32::from_le_bytes([
+            m[base + OBJ_HEADER_NEXT],
+            m[base + OBJ_HEADER_NEXT + 1],
+            m[base + OBJ_HEADER_NEXT + 2],
+            m[base + OBJ_HEADER_NEXT + 3],
+        ]) as usize;
+        if ptr >= pool && ptr < pool_end && (ptr - pool) % OBJECT_SIZE == 0 {
+            let j = (ptr - pool) / OBJECT_SIZE;
+            if j < 240 {
+                next_slot[i] = Some(j as u16);
+                pointed[j] = true;
+            }
+        }
+    }
+
+    let head = (0..cap.min(240)).find(|&i| inactive[i] && !pointed[i]);
+    let mut vs = Vec::with_capacity(240 - active_count);
+    let mut visited = [false; 240];
+    let mut cur = head;
+    while let Some(idx) = cur {
+        if visited[idx] || !inactive[idx] {
+            break;
+        }
+        visited[idx] = true;
+        vs.push(idx as u16);
+        cur = next_slot[idx].map(|s| s as usize);
+    }
+    FreeSlotStack { vs, active_count }
+}
+
+#[test]
+fn free_object_stack_recovers_exact_lifo_vs_order() {
+    for version in crate::Version::ALL {
+        let layout = crate::layout::of(version);
+        let pool = layout.gObjectPool as usize;
+        let mut ram = vec![0u8; pool + OBJECT_POOL_CAPACITY as usize * OBJECT_SIZE];
+        // Mark all slots active except a 4-slot LIFO chain: VS1=125 -> VS2=105 -> VS3=104 -> VS4=103 -> NULL
+        for i in 0..OBJECT_POOL_CAPACITY as usize {
+            ram[pool + i * OBJECT_SIZE + OBJ_activeFlags] = ACTIVE_FLAG_ACTIVE as u8;
+        }
+        let chain = [125usize, 105, 104, 103];
+        for (idx, &slot) in chain.iter().enumerate() {
+            let base = pool + slot * OBJECT_SIZE;
+            ram[base + OBJ_activeFlags] = 0;
+            ram[base + OBJ_activeFlags + 1] = 0;
+            let nxt_ptr = chain
+                .get(idx + 1)
+                .map(|&ns| (pool + ns * OBJECT_SIZE) as u32)
+                .unwrap_or(0);
+            ram[base + OBJ_HEADER_NEXT..base + OBJ_HEADER_NEXT + 4]
+                .copy_from_slice(&nxt_ptr.to_le_bytes());
+        }
+        let stack = read_free_object_stack(&ram, version);
+        assert_eq!(stack.vs, vec![125, 105, 104, 103]);
+        assert_eq!(stack.vs1(), Some(125));
+        assert_eq!(stack.depth_of(104), Some(3));
+        assert_eq!(stack.active_count, 236);
+    }
+}
+
 #[test]
 fn bitfs_pyramid_offsets_both_layouts() {
     for version in crate::Version::ALL {

@@ -22,12 +22,16 @@
 //! turn / a landing with stored vy, which no single reactive rule sets up
 //! from the states the search meets: not offered.
 
-use obrrt_core::buttons::{A_BUTTON, B_BUTTON};
+use obrrt_core::buttons::{A_BUTTON, B_BUTTON, U_CBUTTONS};
 use obrrt_core::{Arrival, GamePad, St};
 
 use super::{Ctx, camera_stick};
 
+const ACT_IDLE: u32 = 0x0C40_0201;
 const ACT_WALKING: u32 = 0x0400_0440;
+const ACT_DECELERATING: u32 = 0x0400_044A;
+const ACT_BRAKING: u32 = 0x0400_0445;
+const ACT_BEGIN_SLIDING: u32 = 0x0000_0050;
 const ACT_JUMP: u32 = 0x0300_0880;
 const ACT_DOUBLE_JUMP: u32 = 0x0300_0881;
 const ACT_FREEFALL: u32 = 0x0100_088C;
@@ -39,12 +43,23 @@ const ACT_STOMACH_SLIDE: u32 = 0x008C_0453;
 const ACT_JUMP_LAND: u32 = 0x0400_0470;
 const ACT_FREEFALL_LAND: u32 = 0x0400_0471;
 const ACT_DOUBLE_JUMP_LAND: u32 = 0x0400_0472;
+const ACT_SIDE_FLIP_LAND: u32 = 0x0400_0473;
+const ACT_TRIPLE_JUMP_LAND: u32 = 0x0400_0478;
+const ACT_JUMP_LAND_STOP: u32 = 0x0C00_0230;
+const ACT_FREEFALL_LAND_STOP: u32 = 0x0C00_0232;
+const ACT_DOUBLE_JUMP_LAND_STOP: u32 = 0x0C00_0231;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tech {
     SpeedKick,
     EdgeDive,
     HighDive,
+    /// Bismuth 120★ Star 1: Quick Turn (`land neutral -> 1f minimal walk -> stop -> instant 360° turn`).
+    QuickTurn,
+    /// ABC Part 2 / Beaten Without A: 0xA uphill slope framewalking (alternate forward & neutral stick).
+    Framewalk,
+    /// ABC Part 4/6: Vertical Speed Conservation (`C_UP` on landing skips `vel[1] = 0` reset).
+    Vsc,
 }
 
 /// The stick at the target scaled to `mag` of full tilt (camera-relative).
@@ -83,6 +98,46 @@ pub fn tech_pad(k: Tech, st: &St, target: [f32; 3], frame: usize) -> Option<Game
             ACT_DIVE_SLIDE | ACT_STOMACH_SLIDE => full(if even { A_BUTTON } else { 0 }),
             _ => None,
         },
+        Tech::QuickTurn => match a {
+            // Land neutral so Mario doesn't commit to a slow 1/32-rev/f turn in WALKING;
+            // on STOP give 1f minimal walk (raw ~18) to enter DECELERATING -> instant snap!
+            ACT_JUMP_LAND | ACT_FREEFALL_LAND | ACT_DOUBLE_JUMP_LAND | ACT_SIDE_FLIP_LAND | ACT_TRIPLE_JUMP_LAND => {
+                Some(GamePad::new(0, 0, 0))
+            }
+            ACT_JUMP_LAND_STOP | ACT_FREEFALL_LAND_STOP | ACT_DOUBLE_JUMP_LAND_STOP => {
+                let (x, y) = stick_scaled(st, target, 0.16);
+                Some(GamePad::new(0, x, y))
+            }
+            ACT_WALKING if st.forward_vel < 6.0 => Some(GamePad::new(0, 0, 0)),
+            ACT_DECELERATING if st.forward_vel <= 2.0 => full(0),
+            ACT_DECELERATING => Some(GamePad::new(0, 0, 0)),
+            ACT_IDLE => full(0),
+            _ => None,
+        },
+        Tech::Framewalk => {
+            if a & 0x800 != 0 {
+                return None;
+            }
+            if matches!(a, ACT_WALKING | ACT_DECELERATING | ACT_BRAKING | ACT_IDLE | ACT_BEGIN_SLIDING)
+                || matches!(a, ACT_JUMP_LAND | ACT_FREEFALL_LAND | ACT_DOUBLE_JUMP_LAND)
+            {
+                if even { full(0) } else { Some(GamePad::new(0, 0, 0)) }
+            } else {
+                None
+            }
+        }
+        Tech::Vsc => match a {
+            // common_landing_cancels: pressing C-Up (INPUT_FIRST_PERSON) on a landing frame
+            // exits to the end action without zeroing vel[1], preserving upward speed for freefall!
+            ACT_JUMP_LAND | ACT_FREEFALL_LAND | ACT_DOUBLE_JUMP_LAND | ACT_SIDE_FLIP_LAND
+                if st.vel[1] > 0.0 =>
+            {
+                Some(GamePad::new(U_CBUTTONS, 0, 0))
+            }
+            ACT_WALKING | ACT_DECELERATING | ACT_IDLE if st.vel[1] > 4.0 => full(0),
+            ACT_FREEFALL if st.vel[1] > 0.0 => full(0),
+            _ => None,
+        },
     }
 }
 
@@ -103,6 +158,32 @@ pub fn tech_plausible(k: Tech, st: &St, target: [f32; 3], arrival: Arrival) -> b
         }
         Tech::HighDive => {
             far && a == ACT_WALKING && st.forward_vel >= 25.0 && ctx.dy < 150.0 && st.ceil_y - st.pos[1] > 400.0
+        }
+        Tech::QuickTurn => {
+            !ctx.air
+                && ctx.yaw_err > 0x4800
+                && st.forward_vel.abs() < 26.0
+                && matches!(
+                    a,
+                    ACT_JUMP_LAND
+                        | ACT_FREEFALL_LAND
+                        | ACT_DOUBLE_JUMP_LAND
+                        | ACT_SIDE_FLIP_LAND
+                        | ACT_TRIPLE_JUMP_LAND
+                        | ACT_JUMP_LAND_STOP
+                        | ACT_FREEFALL_LAND_STOP
+                        | ACT_DOUBLE_JUMP_LAND_STOP
+                        | ACT_DECELERATING
+                )
+        }
+        Tech::Framewalk => {
+            !ctx.air
+                && (st.floor_normal[1] < 0.88 && ctx.dy > 20.0
+                    || ctx.ahead.as_ref().is_some_and(|ah| ah.steepest(ctx.dir, ctx.hd.clamp(60.0, 500.0)) > 0.45))
+        }
+        Tech::Vsc => {
+            st.vel[1] > 2.0
+                && (ctx.dy > 30.0 || matches!(a, ACT_JUMP_LAND | ACT_FREEFALL_LAND | ACT_DOUBLE_JUMP_LAND | ACT_SIDE_FLIP_LAND))
         }
     }
 }

@@ -25,7 +25,7 @@ pub use ram_equiv::{
     CANON_RAM_LEN, CalibrationReport, RamEquivCalibrator, RamEquivMask, RamFingerprint,
     RamSnapshot, SpliceLevel,
 };
-pub use read::{bhv_addr, bhv_name, check_layout, read_state, read_state_for_version};
+pub use read::{FreeSlotStack, bhv_addr, bhv_name, check_layout, read_free_object_stack, read_state, read_state_for_version};
 pub use state_hash::{CourseProfile, StateHashInfo, read_state_hash, state_hash_u64};
 /// "Earliest arrival near a point": the records hook ([`records`]).
 pub use records::earliest_near;

@@ -1015,6 +1015,8 @@ fn is_snap_excluded(kind: &str) -> bool {
             | "Tech::HyperShell"
             | "Tech::SlopeCarryRedirect"
             | "Tech::SquishCancel"
+            | "Tech::StarDanceClip"
+            | "Tech::TurnAroundAirWalk"
             | "Tech::BooOverlap"
             | obrrt_objectives::extra::tech::bitfs_pyramid::KIND
             | obrrt_objectives::extra::tech::bitfs_seesaw::KIND

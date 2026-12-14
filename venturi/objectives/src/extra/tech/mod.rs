@@ -78,6 +78,7 @@ pub mod rng_grind;
 pub mod rng_dust_burn;
 pub mod rr_carpet_blj;
 pub mod ledgeskip;
+pub mod subtitles_tech;
 
 /// Objectives from the technique files in this directory, per object near
 /// `b`. Each technique adds one line here, guarded by `enabled("name")`.
@@ -150,6 +151,8 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     if enabled("rngdustburn") { rng_dust_burn::RngDustBurn::generate_level(b, out); }
     if enabled("rrcarpetblj") { rr_carpet_blj::RrCarpetBlj::generate(b, out); }
     if enabled("ledgeskip") { ledgeskip::generate_level(b, out); }
+    if enabled("stardanceclip") { subtitles_tech::generate_star_dance_clip(b, out); }
+    if enabled("turnairwalk") { subtitles_tech::generate_turn_air_walk(b, out); }
     if travel::aim_on() { travel::generate_aim(b, out); }
     waterwarp::generate(b, out); // OBRRT_WATERWARP=1 only
 }
@@ -506,6 +509,16 @@ pub const TECHNIQUES: &[Technique] = &[Technique {
 }, Technique {
     name: "ledgeskip",
     description: "Tech::LedgeSkip: generalized ledge-grab skip targeting 17f ACT_LEDGE_GRAB/ACT_LEDGE_CLIMB_FAST pockets via dive-rollout, jump-kick, wall-kick, double-jump, or sideflip air-cancel directly onto higher floors within 300u (dy 40..320)",
+    tags: &[Tag::Movement],
+    course: None,
+}, Technique {
+    name: "stardanceclip",
+    description: "Tech::StarDanceClip: rollout into a nearby elevated star so ACT_FALL_AFTER_STAR_GRAB enables +180u ledge-grab snap onto higher ledges with 0 A-presses (ABC Part 4 / WF Tower 0xA)",
+    tags: &[Tag::Movement],
+    course: None,
+}, Technique {
+    name: "turnairwalk",
+    description: "Tech::TurnAroundAirWalk: trigger ACT_TURNING_AROUND at a ledge edge so leaving ground + finishing turn yields 1f midair ACT_WALKING (Unopenable Door exploit)",
     tags: &[Tag::Movement],
     course: None,
 }];

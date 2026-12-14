@@ -1891,6 +1891,174 @@ pub fn scan_kinematic_contacts(
     results
 }
 
+/// Result of a Claim #5 (`1×1u` floor/wall misalignment / "207 Dive Recover") probe.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MisalignedCorner207 {
+    /// Exact float `(x, y, z)` sitting in the `1×1u` misaligned snap-up square.
+    pub pos: Point,
+    /// Height of the snapped-to floor (`<= pos[1] + 78.0`).
+    pub floor_y: f32,
+    /// Snap-up gain `floor_y - pos[1]` (`0.0..=78.0`).
+    pub snap_gain: f32,
+}
+
+/// Claim #5 (ABC Part 4 / Invisible Walls): checks whether `pos` sits on a `1×1u`
+/// `s16`-truncated floor square outside wall collision (`find_walls_live(..., 30, 50).count == 0`)
+/// where `find_floor_live` snaps Mario up (`0 <= floor_y - pos[1] <= 78`) while stepping
+/// `1.0u` further away from origin in X and Z loses that floor.
+pub fn probe_207_misaligned_corner_live(m: &[u8], pos: Point) -> Option<MisalignedCorner207> {
+    let f = find_floor_live(m, pos[0], pos[1] + 78.0, pos[2])?;
+    let gain = f.hit.y - pos[1];
+    if !(0.0..=78.0).contains(&gain) {
+        return None;
+    }
+    let w_low = find_walls_live(m, pos, 30.0, 50.0);
+    if w_low.count != 0 {
+        return None;
+    }
+    let sx = if pos[0] >= 0.0 { 1.0 } else { -1.0 };
+    let sz = if pos[2] >= 0.0 { 1.0 } else { -1.0 };
+    let out_x = find_floor_live(m, pos[0] + sx, pos[1] + 78.0, pos[2]);
+    let out_z = find_floor_live(m, pos[0], pos[1] + 78.0, pos[2] + sz);
+    let drops_x = out_x.is_none_or(|h| h.hit.y < f.hit.y - 20.0);
+    let drops_z = out_z.is_none_or(|h| h.hit.y < f.hit.y - 20.0);
+    if drops_x && drops_z {
+        Some(MisalignedCorner207 { pos, floor_y: f.hit.y, snap_gain: gain })
+    } else {
+        None
+    }
+}
+
+/// Result of a Claim #2 (`y+150` miss + `y+30` dual-wall ~200u push) seam probe.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DoubleWallSeamHit {
+    pub pos: Point,
+    pub pushed_pos: Point,
+    pub push_dist: f32,
+    pub wall_count: u8,
+}
+
+/// Claim #2 (Bismuth 120★ Stars 2-8 / Invisible Walls): SM64 runs upper wall check at
+/// `y + 150` first, then lower wall check at `y + 30`. Entering a coplanar seam from behind
+/// where `y + 150` misses (`count == 0`) while `y + 30` resolves `>= 2` walls gives up to a
+/// ~200u launch (`push_dist >= 90u`).
+pub fn probe_double_wall_200u_seam_live(m: &[u8], pos: Point) -> Option<DoubleWallSeamHit> {
+    let upper = find_walls_live(m, pos, 150.0, 50.0);
+    if upper.count != 0 {
+        return None;
+    }
+    let lower = find_walls_live(m, pos, 30.0, 50.0);
+    if lower.count < 2 {
+        return None;
+    }
+    let push_dist = (lower.pos[0] - pos[0]).hypot(lower.pos[2] - pos[2]);
+    if push_dist >= 90.0 {
+        Some(DoubleWallSeamHit {
+            pos,
+            pushed_pos: lower.pos,
+            push_dist,
+            wall_count: lower.count as u8,
+        })
+    } else {
+        None
+    }
+}
+
+/// Result of Claim #12a & Claim 1.7 (order-aware dual-wall contact analysis).
+#[derive(Clone, Debug, PartialEq)]
+pub struct DualWallOrder {
+    /// Earlier-processed wall NOT retained in `m->wall` (bonkless dive-recover / SL Igloo 0xA).
+    pub unreferenced_normal: [f32; 3],
+    /// Last-processed wall retained in `m->wall` (governs glitchy wall-kick reflection normal).
+    pub effective_normal: [f32; 3],
+    pub wall_count: u8,
+    pub pushed_pos: Point,
+}
+
+/// Claim #12a & Claim 1.7: exposes SM64's exact wall-triangle iteration order at `pos`.
+/// When `>= 2` walls contact on the same frame, `walls[0]` is unreferenced (no dive-recover
+/// bonk) while the last stored wall supplies the reflection normal for glitchy wall kicks.
+pub fn probe_dual_wall_order_live(
+    m: &[u8],
+    pos: Point,
+    offset_y: f32,
+    radius: f32,
+) -> Option<DualWallOrder> {
+    let hits = find_walls_live(m, pos, offset_y, radius);
+    if hits.count < 2 {
+        return None;
+    }
+    let last_idx = hits.count.min(4) - 1;
+    let first = hits.walls[0].as_ref()?;
+    let last = hits.walls[last_idx].as_ref()?;
+    Some(DualWallOrder {
+        unreferenced_normal: first.tri.n,
+        effective_normal: last.tri.n,
+        wall_count: hits.count as u8,
+        pushed_pos: hits.pos,
+    })
+}
+
+/// A 1-unit steep-slope floor gap discovered between misaligned edge vertices (Claim #4:
+/// crossing the 1u gap makes Mario airborne for 1f to reset dive eligibility on steep slopes).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SteepSlopeGap {
+    pub pos: Point,
+    pub ny: f32,
+    pub gap_width: f32,
+}
+
+/// Claim #4 (Invisible Walls S07 — TTM Steep-Slope Seam Dive-Climb): scans steep static floor
+/// triangles (`0.01 < n[1] <= max_ny`) for nearly-coincident edge midpoints where integer-rounded
+/// coordinates leave a tiny `0.5..=6.0u` non-covered seam gap between adjacent triangles.
+pub fn find_steep_slope_floor_gaps(tris: &[Tri], max_ny: f32, limit: usize) -> Vec<SteepSlopeGap> {
+    let steep: Vec<&Tri> = tris
+        .iter()
+        .filter(|t| t.n[1] > 0.01 && t.n[1] <= max_ny && !excluded(t.kind))
+        .collect();
+    let mut out = Vec::new();
+    let mut seen: HashSet<(i32, i32)> = HashSet::new();
+    for (i, a) in steep.iter().enumerate() {
+        for ea in 0..3 {
+            let p0 = a.v[ea];
+            let p1 = a.v[(ea + 1) % 3];
+            let mid_a = [(p0[0] + p1[0]) * 0.5, (p0[1] + p1[1]) * 0.5, (p0[2] + p1[2]) * 0.5];
+            for b in steep.iter().skip(i + 1) {
+                for eb in 0..3 {
+                    let q0 = b.v[eb];
+                    let q1 = b.v[(eb + 1) % 3];
+                    let mid_b = [(q0[0] + q1[0]) * 0.5, (q0[1] + q1[1]) * 0.5, (q0[2] + q1[2]) * 0.5];
+                    let hd = (mid_a[0] - mid_b[0]).hypot(mid_a[2] - mid_b[2]);
+                    let dy = (mid_a[1] - mid_b[1]).abs();
+                    if !(0.5..=6.0).contains(&hd) || dy > 25.0 {
+                        continue;
+                    }
+                    let probe = [
+                        (mid_a[0] + mid_b[0]) * 0.5,
+                        (mid_a[1] + mid_b[1]) * 0.5,
+                        (mid_a[2] + mid_b[2]) * 0.5,
+                    ];
+                    // Confirm the midpoint between the two edges is actually uncovered by both tris!
+                    if !inside(a, probe[0], probe[2]) && !inside(b, probe[0], probe[2]) {
+                        let key = ((probe[0] / 32.0).floor() as i32, (probe[2] / 32.0).floor() as i32);
+                        if seen.insert(key) {
+                            out.push(SteepSlopeGap {
+                                pos: probe,
+                                ny: a.n[1].min(b.n[1]),
+                                gap_width: hd,
+                            });
+                            if out.len() >= limit {
+                                return out;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2253,5 +2421,65 @@ mod live_tests {
         // -0.499 IS steep
         let cny_just_steep = -0.499f32;
         assert!(-cny_just_steep < 0.5, "cny=-0.499 should be steep");
+    }
+
+    #[test]
+    fn subtitle_geo_scanners_detect_double_wall_dual_order_and_steep_gaps() {
+        // 1. Steep-slope 1u floor gap detector (Claim #4): two steep slope tris separated by a 2u seam.
+        let t1 = Tri {
+            v: [[0., 0., 0.], [100., 100., 0.], [0., 0., 100.]],
+            n: [-0.7071, 0.7071, 0.0],
+            kind: 0,
+            room: 0,
+        };
+        let t2 = Tri {
+            v: [[102., 100., 0.], [202., 200., 0.], [102., 100., 100.]],
+            n: [-0.7071, 0.7071, 0.0],
+            kind: 0,
+            room: 0,
+        };
+        // Shift t2's edge right beside t1's x=0..100 diagonal? Use two parallel edges separated by 2u in X:
+        let s1 = Tri {
+            v: [[0., 0., 0.], [0., 0., 100.], [-100., 100., 0.]],
+            n: [0.7071, 0.7071, 0.0],
+            kind: 0,
+            room: 0,
+        };
+        let s2 = Tri {
+            v: [[2., 0., 0.], [102., 100., 0.], [2., 0., 100.]],
+            n: [-0.7071, 0.7071, 0.0],
+            kind: 0,
+            room: 0,
+        };
+        let gaps = find_steep_slope_floor_gaps(&[s1, s2, t1, t2], 0.85, 8);
+        assert!(!gaps.is_empty(), "should detect 2u steep-slope seam gap");
+        assert!((gaps[0].gap_width - 2.0).abs() < 0.05);
+
+        // 2. Double-wall 200u seam (y+150 misses, y+30 hits 2 walls) & Dual-wall order (Claims #2 & #12a).
+        let mut m = vec![0u8; 4096 * 4096];
+        let cell = cell_of(10, 10).unwrap();
+        let head = partition() + cell * 24 + 16;
+        let put = |m: &mut [u8], at: usize, n: u32| m[at..at + 4].copy_from_slice(&n.to_le_bytes());
+        // Two coplanar walls at z=10 with y in [0, 100] (missed by y+150, both hit by y+30!).
+        for i in 0..2 {
+            let s = 256 + i * crate::layout::SURFACE_SIZE;
+            let node = 64 + i * 8;
+            if i == 0 {
+                put(&mut m, node, (node + 8) as u32);
+            }
+            put(&mut m, node + 4, s as u32);
+            for (k, v) in [-5i16, 105, 0, 0, 10, 200, 0, 10, 0, 100, 10].iter().enumerate() {
+                m[s + 6 + k * 2..s + 8 + k * 2].copy_from_slice(&v.to_le_bytes());
+            }
+            put(&mut m, s + 36, 1.0f32.to_bits());
+            put(&mut m, s + 40, (-10.0f32).to_bits());
+        }
+        put(&mut m, head, 64);
+        let seam = probe_double_wall_200u_seam_live(&m, [10.0, 0.0, 10.0]).expect("should detect 200u seam");
+        assert_eq!(seam.wall_count, 2);
+        assert!(seam.push_dist >= 95.0, "expected >=95u push, got {}", seam.push_dist);
+        let order = probe_dual_wall_order_live(&m, [10.0, 0.0, 10.0], 30.0, 50.0).expect("dual wall order");
+        assert_eq!(order.wall_count, 2);
+        assert_eq!(order.effective_normal, [0.0, 0.0, 1.0]);
     }
 }
