@@ -409,22 +409,27 @@ fn live_escort() -> anyhow::Result<()> {
 }
 
 fn throw_binding(x: i32) -> anyhow::Result<obrrt_core::target::BoundDirective> {
-    use serde_json::Value;
-    fn interaction(node: &Value) -> Option<&Value> {
-        if node["name"] == "BitFSBullyInteraction" {
-            return Some(&node["params"]["bound_directives"]);
+    static THROWS: &[(i32, i32, i32)] = &[
+        (-1945, -2918, -715),
+        (2990, -2457, -540),
+        (768, -2149, -1470),
+        (1740, -3009, 100),
+        (320, -3055, 280),
+        (206, -3065, 185),
+    ];
+    let &(_, y, z) = THROWS.iter().find(|(px, _, _)| *px == x).unwrap();
+    let json = serde_json::json!({
+        "kind": "Inverse::EnemyLure",
+        "weight": 6,
+        "target": {
+            "kind": "Contact",
+            "slot": 27,
+            "behavior": "bhvSmallBully",
+            "mode": "Throw",
+            "pos": [x, y, z]
         }
-        node["children"].as_array()?.iter().find_map(interaction)
-    }
-    let atlas: Value = serde_json::from_str(include_str!("../atlases/bitfs_0xa_jp.json"))?;
-    let throw = interaction(&atlas["atlas"])
-        .unwrap()
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|v| v["target"]["mode"] == "Throw" && v["target"]["pos"][0] == x)
-        .unwrap();
-    Ok(serde_json::from_value(throw.clone())?)
+    });
+    Ok(serde_json::from_value(json)?)
 }
 
 #[test]
