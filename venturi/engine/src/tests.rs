@@ -1798,7 +1798,7 @@ fn us_meadow_handoff_keys_the_live_red_approach() {
         for yaw in [-16384, 16384] {
             s.yaw = yaw;
             let key = t.key(&s);
-            assert_eq!(!of(&key, harvest).is_empty(), (30..=69).contains(&c));
+            assert_eq!(!of(&key, harvest).is_empty(), (10..=69).contains(&c));
             let values = of(&key, exit);
             assert_eq!(!values.is_empty(), (70..=93).contains(&c));
             seen.extend(values);

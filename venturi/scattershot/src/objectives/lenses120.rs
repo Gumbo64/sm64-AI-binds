@@ -1840,6 +1840,12 @@ fn default_meadow_reach() -> f32 {
 /// `>= 60c`): value `= harvest_tier * 2 + coin_tier`, at most 8v (7 reachable:
 /// harvest tier 3 implies `>= 70c`).
 ///
+/// `potential_tiers` (community SL 100c meadow brute-forcer,
+/// `sm64_us_gfxtest_260125`): `coins_potential = banked + active
+/// bhvMovingYellowCoin` in the meadow box, bucketed `<60` / `60..139` /
+/// `>=140`. Value `= harvest_tier * 3 + potential_tier` (`<= 12v`).
+/// Retains early intangible-window states (10..29 coins) by potential alone.
+///
 /// ```json
 /// {"kind": "SLMeadowHarvest", "params": {}}
 /// ```
@@ -1880,6 +1886,14 @@ pub struct SLMeadowHarvest {
     /// Replace the coin-count split with three moving-coin spread tiers (4 x 3).
     #[serde(default)]
     pub cloud_tightness: bool,
+    /// Community SL 100c meadow brute-forcer (`sm64_us_gfxtest_260125`)
+    /// `coins_potential = banked_coins + active bhvMovingYellowCoin` in the
+    /// meadow box, bucketed as `<60` / `60..139` / `>=140` (3 tiers).
+    /// Combined with `harvest_tier`: `harvest * 3 + potential_tier` (`<= 12v`).
+    /// Lowers activation to `min_coins: 10` so early intangible-window states
+    /// are retained by potential alone.
+    #[serde(default)]
+    pub potential_tiers: bool,
 }
 
 fn default_true_meadow() -> bool {
@@ -1912,7 +1926,7 @@ impl SLMeadowHarvest {
         if st.objects().iter().filter(|o| Some(o.bhv) == myc).count() < SL_MEADOW_MIN_MOVING_COINS {
             return None;
         }
-        let (mut bags, mut coins) = (0usize, 0usize);
+        let (mut bags, mut coins, mut moving_in_meadow) = (0usize, 0usize, 0usize);
         for o in st.objects() {
             if !self.in_meadow(o.pos) {
                 continue;
@@ -1921,6 +1935,9 @@ impl SLMeadowHarvest {
                 bags += 1;
             } else if coin.contains(&Some(o.bhv)) {
                 coins += 1;
+                if Some(o.bhv) == myc {
+                    moving_in_meadow += 1;
+                }
             }
         }
         let centre = [
@@ -1954,6 +1971,11 @@ impl SLMeadowHarvest {
                 0
             }
         };
+        if self.potential_tiers {
+            let cp = st.coins as usize + moving_in_meadow;
+            let pt = i32::from(cp >= 60) + i32::from(cp >= 140);
+            return Some(harvest * 3 + pt);
+        }
         if self.cloud_tightness {
             // Horizontal spread ignores the vertical bounce phase of the drops.
             let moving = || st.objects().iter().filter(|o| Some(o.bhv) == myc && self.in_meadow(o.pos));
@@ -2725,6 +2747,47 @@ mod sl_meadow_harvest_tests {
         let mut s = sl(meadow, 40, 4, 20);
         s.course_stars[9] |= 1 << 6;
         assert_eq!(key(&t, &s), None, "silent once SL:7 is owned");
+    }
+
+    #[test]
+    fn potential_tiers_12v_and_distinguishes_buckets() {
+        let t = Tree::load(
+            r#"{"kind":"Root","params":{},"children":[
+                {"kind":"SLMeadowHarvest","params":{"pop_tiers":true,"potential_tiers":true,"coin_tier":false,"min_coins":10}}]}"#,
+        )
+        .unwrap();
+        let meadow = [-2400.0, 1177.0, -4200.0];
+        let mut seen = HashSet::new();
+        for coins in [10, 15, 25, 35, 55, 68] {
+            for loose in [4, 20, 55, 90, 140] {
+                if let Some(v) = key(&t, &sl(meadow, coins, 0, loose)) {
+                    seen.insert(v);
+                }
+            }
+        }
+        assert!(seen.len() <= 12, "potential_tiers must stay <= 12v, got {seen:?}");
+        assert!(seen.iter().all(|&v| (0..12).contains(&v)), "out of range: {seen:?}");
+
+        // coins=15, loose=40: potential = 55, tier 0
+        assert_eq!(key(&t, &sl(meadow, 15, 0, 40)).unwrap() % 3, 0);
+        // coins=15, loose=55: potential = 70, tier 1
+        assert_eq!(key(&t, &sl(meadow, 15, 0, 55)).unwrap() % 3, 1);
+        // coins=15, loose=140: potential = 155, tier 2
+        assert_eq!(key(&t, &sl(meadow, 15, 0, 140)).unwrap() % 3, 2);
+
+        // All three tiers reachable before 30 banked coins.
+        let early: HashSet<_> = [
+            key(&t, &sl(meadow, 15, 0, 40)).unwrap() % 3,
+            key(&t, &sl(meadow, 15, 0, 55)).unwrap() % 3,
+            key(&t, &sl(meadow, 15, 0, 140)).unwrap() % 3,
+        ]
+        .into();
+        assert_eq!(early, [0, 1, 2].into_iter().collect::<HashSet<_>>());
+
+        // Silent below min_coins.
+        assert_eq!(key(&t, &sl(meadow, 9, 0, 20)), None);
+        // Active at min_coins.
+        assert!(key(&t, &sl(meadow, 10, 0, 20)).is_some());
     }
 }
 

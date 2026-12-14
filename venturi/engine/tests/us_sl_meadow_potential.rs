@@ -163,6 +163,62 @@ fn live_cloud_phases() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `SLMeadowHarvest` with `potential_tiers` fires before 30 banked coins and
+/// distinguishes all 3 `coins_potential` buckets with total cardinality `<= 12v`.
+/// Credit: community SL 100c meadow brute-forcer (`sm64_us_gfxtest_260125`).
+#[test]
+fn archive_potential_tiers_fire_early_and_bounded() -> anyhow::Result<()> {
+    let Some(mut game) = landing()? else {
+        return Ok(());
+    };
+    let tree = venturi::objective::Tree::load(
+        r#"{"kind":"Root","params":{},"children":[
+            {"kind":"SLMeadowHarvest","name":"SLMeadowHarvest","params":{
+                "pop_tiers":true,"potential_tiers":true,"coin_tier":false,
+                "min_coins":10,"shell_only":true}}]}"#,
+    )?;
+    let harvest_id = tree
+        .insts
+        .iter()
+        .find(|i| i.name.as_deref() == Some("SLMeadowHarvest"))
+        .unwrap()
+        .id as u16;
+    let mut seen_tiers = [false; 3];
+    let mut fired_before_30 = false;
+    let mut all_values = std::collections::HashSet::new();
+    let history = vec![obrrt_core::read_state(&game, LANDING, true)];
+    let policy = sweep(&history[0]).gen0_policies(&history[0]).remove(0).1;
+    let mut played = Vec::new();
+    let mut history = history;
+    for i in 1..=110 {
+        let pad = policy.pad(&history, &played);
+        game.step_game(pad)?;
+        played.push(pad);
+        let s = obrrt_core::read_state(&game, LANDING + i, true);
+        let key = tree.key(&s);
+        if let Some(entry) = key.iter().find(|e| e.0 == harvest_id) {
+            let v = entry.2;
+            all_values.insert(v);
+            let pt = v % 3;
+            if pt < 3 {
+                seen_tiers[pt as usize] = true;
+            }
+            if s.coins < 30 {
+                fired_before_30 = true;
+            }
+        }
+        history.push(s);
+    }
+    assert!(fired_before_30, "SLMeadowHarvest must fire before 30 banked coins");
+    assert_eq!(seen_tiers, [true; 3], "must hit all 3 potential tiers");
+    assert!(
+        all_values.len() <= 12,
+        "cardinality must be <= 12, got {}",
+        all_values.len()
+    );
+    Ok(())
+}
+
 /// Count distinct reference keys, not search archive occupancy.
 #[test]
 fn us_reference_meadow_keys_are_bounded() -> anyhow::Result<()> {
