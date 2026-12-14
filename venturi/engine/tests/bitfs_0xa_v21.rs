@@ -80,33 +80,33 @@ fn v21_uphill_dive_min_tilt_sufficient() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn v21_qstep4_speed_is_2_359_296() {
-    assert!((PU_LIFT_QSTEP4_SPEED - 2_359_296.0).abs() < 1.0);
-    assert_eq!(PU_LIFT_QSTEP4_PUS_PER_QSTEP, 9);
+fn v21_qstep4_speed_is_1_572_864() {
+    assert!((PU_LIFT_QSTEP4_SPEED - 1_572_864.0).abs() < 1.0);
+    assert_eq!(PU_LIFT_QSTEP4_PUS_PER_QSTEP, 6);
     assert_eq!(PU_LIFT_QSTEP4_PUS_PER_QSTEP * 4, PU_LIFT_OPTIMAL_MULTIPLIER,
-        "9 PUs/qstep × 4 qsteps = 36 PUs");
+        "6 PUs/qstep × 4 qsteps = 24 PUs");
 }
 
 #[test]
-fn v21_qstep4_2x_cheaper_than_old_qstep2() {
+fn v21_qstep4_3x_cheaper_than_old_qstep2() {
     let old_qstep2_fv = pu_lift_target_speed_for_pus(18); // 4,718,592
     let ratio = old_qstep2_fv / PU_LIFT_QSTEP4_SPEED;
-    assert!((ratio - 2.0).abs() < 0.01,
-        "Q-step 4 is {ratio:.2}× cheaper than Q-step 2");
+    assert!((ratio - 3.0).abs() < 0.01,
+        "Q-step 4 PU(0,+24) is {ratio:.2}× cheaper than old Q-step 2");
 }
 
 #[test]
 fn v21_corrected_per_pu_lift() {
-    assert!((PU_LIFT_UP_PER_PU - 46.27).abs() < 0.01,
-        "true per-PU lift = {PU_LIFT_UP_PER_PU}, expected 46.27");
-    assert_eq!(PU_LIFT_OPTIMAL_MULTIPLIER, 36,
-        "PU destination = {PU_LIFT_OPTIMAL_MULTIPLIER}, expected 36");
+    assert!((PU_LIFT_UP_PER_PU - 73.56).abs() < 0.01,
+        "corner-tilt per-PU lift = {PU_LIFT_UP_PER_PU}, expected 73.56");
+    assert_eq!(PU_LIFT_OPTIMAL_MULTIPLIER, 24,
+        "PU destination = {PU_LIFT_OPTIMAL_MULTIPLIER}, expected 24");
     let total_dy = PU_LIFT_UP_PER_PU * PU_LIFT_OPTIMAL_MULTIPLIER as f32;
-    assert!((total_dy - 1665.72).abs() < 0.1,
-        "total dy = {total_dy:.1}, expected ~1665.7");
-    let start_y: f32 = -2939.7;
+    assert!((total_dy - 1765.44).abs() < 0.1,
+        "total dy = {total_dy:.2}, expected ~1765.4");
+    let start_y: f32 = -2939.4;
     let final_y = start_y + total_dy;
-    assert!(final_y > UPPER_DECK_Y,
+    assert!(final_y > UPPER_DECK_Y + 100.0,
         "y={start_y} + dy={total_dy:.1} = {final_y:.1} > deck={UPPER_DECK_Y}");
 }
 
@@ -115,8 +115,8 @@ fn v21_qstep4_saves_one_cycle_vs_qstep2() {
     let v0 = 61.65f32;
     let c_q4 = cycles_to_qstep4_pu36(v0);
     let c_q2 = cycles_to_pu36_speed(v0);
-    assert!(c_q4 < c_q2 || c_q4 == c_q2,
-        "Q-step 4 ({c_q4} cycles) should need <= Q-step 2 ({c_q2})");
+    assert!(c_q4 < c_q2,
+        "Q-step 4 ({c_q4} cycles) should need < Q-step 2 ({c_q2})");
     let bully_target = PU_LIFT_QSTEP4_SPEED / bully_to_mario(SMALL_BULLY_RADIUS);
     let final_v = speed_after_rebounces(v0, c_q4);
     assert!(final_v >= bully_target,
