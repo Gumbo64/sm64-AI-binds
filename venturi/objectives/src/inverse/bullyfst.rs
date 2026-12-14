@@ -204,6 +204,34 @@ pub fn knock_back(
 }
 
 
+/// **Steep-ceiling squish cancel speed preservation (v17 physics).**
+///
+/// When a bully hit and `INPUT_SQUISHED` land on the same frame,
+/// `check_common_moving_cancels` intercepts `INPUT_SQUISHED` before the
+/// knockback action's `forwardVel` clamp runs. `act_squished`'s steep-ceiling
+/// exit (`ceil->normal.y > -0.5`) sets `vel = 10 * surfAngle` and calls
+/// `perform_ground_step`. If `GROUND_STEP_LEFT_GROUND`, Mario transitions to
+/// `ACT_IDLE` with `forwardVel` still holding the **raw, unclamped** transfer
+/// value (e.g. 75.2 u/f from a full charge).
+///
+/// Requirements for a live zero-A squish-cancel FST from v16 (`f=6000`):
+/// 1. Mario and bully under a pyramid underside ceiling with `ny > -0.5`
+///    (`|raw nx| ∈ [0.263..0.40]`, `dy ∈ [101..142]`, `dx ∈ [114..139]`)
+/// 2. The bully charges into Mario on the SAME frame the ceiling squishes him
+/// 3. The steep-ceiling push leaves the ground → ACT_IDLE with unclamped speed
+///
+/// The unclamped 75.2 u/f is not enough for a PU jump (needs ~262,144 u/f).
+/// Height is the missing link: the release puts Mario in freefall at y ≈ -2970,
+/// with lava at y = -3071 reachable in ~8 ticks. No tested launch connects
+/// the unclamped speed to the Upper Deck (y = -1279).
+pub const SQUISH_CANCEL_UNCLAMPED_FV: f32 = 75.20;
+
+/// Whether a bully hit's raw transfer would survive the squish-cancel path
+/// (the clamp is bypassed when `ACT_SQUISHED` replaces the knockback).
+pub fn squish_preserves(hit: &Hit) -> bool {
+    hit.raw_fv.abs() > KB_CLAMP
+}
+
 /// Hitbox radius of a live bully (`sSmallBullyHitbox` / `sBigBullyHitbox`).
 pub fn bully_radius(o: &Obj) -> f32 {
     if o.bhv_name() == "bhvSmallBully" { SMALL_BULLY_RADIUS } else { BIG_BULLY_RADIUS }
@@ -892,6 +920,17 @@ mod tests {
         let back = knock_back([0., 0.], 0., 0x4000, [-100., 0.], hit.bully_fv, 0x4000, SMALL_BULLY_RADIUS);
         assert!((back.raw_fv.abs() - 48. * BATTERY_GAIN).abs() < 1e-2, "{back:?}");
         assert!((back.frame_fv(false).abs() - 28.8).abs() < 1e-4);
+    }
+
+    #[test]
+    fn squish_cancel_preserves_full_charge_speed() {
+        let hit = knock_back([200., 0.], 0., -0x4000, [100., 0.], 18.2, 0x4000, SMALL_BULLY_RADIUS);
+        assert!(squish_preserves(&hit));
+        assert!((hit.raw_fv.abs() - SQUISH_CANCEL_UNCLAMPED_FV).abs() < 0.01);
+        assert!(hit.raw_fv.abs() > KB_CLAMP);
+        assert!((hit.frame_fv(false).abs() - KB_CLAMP * KB_FRICTION).abs() < 1e-3);
+        // 75.2 u/f is 2.35x the clamped 32 u/f, but 3,484x short of a QPU.
+        assert!(hit.raw_fv.abs() < 262_144. / 3484.);
     }
 
     #[test]
