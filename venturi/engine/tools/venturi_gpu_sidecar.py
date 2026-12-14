@@ -57,7 +57,10 @@ if _TOOLS_DIR not in sys.path:
 
 from gpu_matrix.gpu_kernels import (  # noqa: E402
     HAS_GPU,
+    OP11_HDR_BYTES,
+    OP11_HDR_FMT,
     gpu_mario_scattershot,
+    gpu_qstep_geo_screen,
     gpu_rng_ttc_screen,
     reconstruct_mario_pads,
     verify_gpu_rng_bit_exact,
@@ -69,6 +72,7 @@ OP_SHUTDOWN = 7
 OP_GPU_RNG_SCREEN = 8
 OP_GPU_MARIO_SCATTERSHOT = 9
 OP_GPU_THOMPSON_BATCH = 10
+OP_GPU_QSTEP_GEO_SCREEN = 11
 
 OP8_HDR_FMT = "<IIII"
 OP8_HDR_BYTES = struct.calcsize(OP8_HDR_FMT)  # 16
@@ -320,6 +324,7 @@ class TritonComputeSidecar:
             "op8_rng_screen": {"calls": 0, "total_timelines": 0, "total_frames": 0, "total_gpu_ms": 0.0},
             "op9_mario_scattershot": {"calls": 0, "total_trajectories": 0, "total_frames": 0, "total_gpu_ms": 0.0},
             "op10_thompson_batch": {"calls": 0, "total_cells_scored": 0, "total_picks": 0, "total_gpu_ms": 0.0},
+            "op11_qstep_geo_screen": {"calls": 0, "total_candidates": 0, "total_hits": 0, "total_gpu_ms": 0.0},
         }
         self._ts_sessions: Dict[int, Dict[str, Any]] = {}
         # v142: CUDA graphs live in shape-keyed pools shared by every session,
@@ -337,6 +342,8 @@ class TritonComputeSidecar:
             # Pre-compile common horizons so first live Rust SeedSource call is sub-millisecond!
             gpu_rng_ttc_screen(np.arange(1024, dtype=np.int32), horizon=310)
             gpu_mario_scattershot((0.0, 0.0, 0.0), (0.0, 0.0, 0.0), (500.0, 0.0, 500.0), n_trajectories=4096, horizon=64)
+            z = np.zeros(1024, dtype=np.float32)
+            gpu_qstep_geo_screen(z, z, z, z, z, z, np.zeros(1024, dtype=np.int32))
             if HAS_GPU:
                 self._warm_op10()
 
@@ -349,13 +356,23 @@ class TritonComputeSidecar:
             "op10_need_full": True,
             "device": self.device_name,
             "rng_bit_exact_65536": self.rng_verified,
-            "ops": [OP_INFO, OP_STATS, OP_SHUTDOWN, OP_GPU_RNG_SCREEN, OP_GPU_MARIO_SCATTERSHOT, OP_GPU_THOMPSON_BATCH],
+            "ops": [
+                OP_INFO,
+                OP_STATS,
+                OP_SHUTDOWN,
+                OP_GPU_RNG_SCREEN,
+                OP_GPU_MARIO_SCATTERSHOT,
+                OP_GPU_THOMPSON_BATCH,
+                OP_GPU_QSTEP_GEO_SCREEN,
+            ],
             "wire_spec": {
                 "op8_req_hdr": OP8_HDR_FMT,
                 "op8_rec_fmt": OP8_REC_FMT,
                 "op8_rec_bytes": OP8_REC_BYTES,
                 "op9_req_fmt": OP9_REQ_FMT,
                 "op9_req_bytes": OP9_REQ_BYTES,
+                "op11_req_hdr": OP11_HDR_FMT,
+                "op11_req_bytes": OP11_HDR_BYTES,
             },
         }
 
@@ -485,6 +502,64 @@ class TritonComputeSidecar:
             st["total_gpu_ms"] += gpu_ms
 
         return bytes(out)
+
+    def handle_op11(self, payload: bytes) -> bytes:
+        """Op 11: Unrolled 4-quarter-step geometry screen (`qstep_geo_screen`).
+
+        Req: `<2I20f` (`n_candidates, check_mask, pu_ix[2], pu_iz[2], floor_y,
+             pocket[4], gap[4], seam[4], cliff[3]`) + SoA `(px, py, pz, vx, vy, vz: f32[N], yaw: i32[N])`.
+        Rep: `<III` `(gpu_us, n_out, n_hits)` + `hit_mask: u32[N]` + `hit_q: i32[N]`.
+        """
+        if len(payload) < OP11_HDR_BYTES:
+            raise ValueError(f"Op 11 payload too short: {len(payload)} < {OP11_HDR_BYTES}")
+        hdr = struct.unpack_from(OP11_HDR_FMT, payload, 0)
+        n_cand = int(hdr[0])
+        check_mask = int(hdr[1])
+        expect_len = OP11_HDR_BYTES + n_cand * 28
+        if len(payload) < expect_len:
+            raise ValueError(f"Op 11 body truncated: {len(payload)} < {expect_len}")
+        if n_cand == 0:
+            return struct.pack("<III", 0, 0, 0)
+
+        off = OP11_HDR_BYTES
+        stride = n_cand * 4
+        px = np.frombuffer(payload, dtype="<f4", count=n_cand, offset=off)
+        py = np.frombuffer(payload, dtype="<f4", count=n_cand, offset=off + stride)
+        pz = np.frombuffer(payload, dtype="<f4", count=n_cand, offset=off + 2 * stride)
+        vx = np.frombuffer(payload, dtype="<f4", count=n_cand, offset=off + 3 * stride)
+        vy = np.frombuffer(payload, dtype="<f4", count=n_cand, offset=off + 4 * stride)
+        vz = np.frombuffer(payload, dtype="<f4", count=n_cand, offset=off + 5 * stride)
+        yaw = np.frombuffer(payload, dtype="<i4", count=n_cand, offset=off + 6 * stride)
+
+        with self.gpu_lock:
+            hit_mask, hit_q, perf = gpu_qstep_geo_screen(
+                px, py, pz, vx, vy, vz, yaw,
+                check_mask=check_mask,
+                pu_ix_bounds=(hdr[2], hdr[3]),
+                pu_iz_bounds=(hdr[4], hdr[5]),
+                floor_y=hdr[6],
+                pocket_bounds=(hdr[7], hdr[8], hdr[9], hdr[10]),
+                gap_target=(hdr[11], hdr[12], hdr[13], hdr[14]),
+                seam_target=(hdr[15], hdr[16], hdr[17], hdr[18]),
+                cliff_plane=(hdr[19], hdr[20], hdr[21]),
+            )
+
+        gpu_ms = perf["elapsed_s"] * 1000.0
+        gpu_us = int(round(gpu_ms * 1000.0))
+        n_hits = int(np.count_nonzero(hit_q >= 0))
+
+        with self.stats_lock:
+            st = self.op_stats["op11_qstep_geo_screen"]
+            st["calls"] += 1
+            st["total_candidates"] += n_cand
+            st["total_hits"] += n_hits
+            st["total_gpu_ms"] += gpu_ms
+
+        return (
+            struct.pack("<III", gpu_us, n_cand, n_hits)
+            + np.ascontiguousarray(hit_mask, dtype="<u4").tobytes()
+            + np.ascontiguousarray(hit_q, dtype="<i4").tobytes()
+        )
 
     def _ensure_ts_session(self, session_id: int, need_cap: int, reset: bool) -> Dict[str, Any]:
         import torch
@@ -768,7 +843,7 @@ def serve(host: str = "127.0.0.1", port: int = 18099, no_warmup: bool = False) -
         eng.pad_pool.submit(os.getpid).result()
     srv.listen(64)
     srv.settimeout(0.5)
-    print(f"[venturi_gpu_sidecar] Listening on {host}:{port} (device={eng.device_name}, ops=[1,6,7,8,9,10])", flush=True)
+    print(f"[venturi_gpu_sidecar] Listening on {host}:{port} (device={eng.device_name}, ops=[1,6,7,8,9,10,11])", flush=True)
 
     def handle_conn(conn: socket.socket) -> None:
         conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -792,6 +867,8 @@ def serve(host: str = "127.0.0.1", port: int = 18099, no_warmup: bool = False) -
                     rep = eng.handle_op9(payload)
                 elif op == OP_GPU_THOMPSON_BATCH:
                     rep = eng.handle_op10(payload)
+                elif op == OP_GPU_QSTEP_GEO_SCREEN:
+                    rep = eng.handle_op11(payload)
                 else:
                     raise ValueError(f"unsupported op {op}")
                 conn.sendall(struct.pack("<I", len(rep)) + rep)
