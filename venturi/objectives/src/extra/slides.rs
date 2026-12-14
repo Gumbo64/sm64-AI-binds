@@ -235,6 +235,64 @@ pub fn ccm() -> &'static SlidePath {
     P.get_or_init(|| SlidePath::new(CCM_PATH))
 }
 
+/// Claim 1.14 (`racing_penguin.inc.c:60-94`, `ccm_seg7_trajectory_penguin_race`):
+/// 52 waypoints (`0..=52` with ID `27` omitted in `trajectory.inc.c`).
+pub const PENGUIN_NUM_WAYPOINTS: usize = CCM_PATH.len();
+/// Cutoff waypoint index (`oPathedPrevWaypointFlags & 0xFF >= 35`): after waypoint 35,
+/// `oRacingPenguinWeightedNewTargetSpeed` approaches `-500.0` regardless of `mario_y`
+/// and minimum target speed drops from `70.0` to `60.0`.
+pub const PENGUIN_CUTOFF_WAYPOINT: u8 = 35;
+pub const PENGUIN_MIN_SPEED_BEFORE_CUTOFF: f32 = 70.0;
+pub const PENGUIN_MIN_SPEED_AFTER_CUTOFF: f32 = 60.0;
+pub const PENGUIN_MAX_SPEED: f32 = 150.0;
+
+/// Exact `racing_penguin_act_race` speed recurrence (`racing_penguin.inc.c:69-86`):
+/// updates `weighted` (`oRacingPenguinWeightedNewTargetSpeed`) and returns the next
+/// penguin `oForwardVel` (`obj_forward_vel_approach(targetSpeed, 0.4f)`).
+pub fn penguin_target_speed_step(
+    penguin_y: f32,
+    mario_y: f32,
+    waypoint_idx: u8,
+    weighted: &mut f32,
+    current_fv: f32,
+) -> f32 {
+    let dy = penguin_y - mario_y;
+    let mut min_speed = PENGUIN_MIN_SPEED_BEFORE_CUTOFF;
+    if dy < 100.0 || waypoint_idx >= PENGUIN_CUTOFF_WAYPOINT {
+        if waypoint_idx >= PENGUIN_CUTOFF_WAYPOINT {
+            min_speed = PENGUIN_MIN_SPEED_AFTER_CUTOFF;
+        }
+        *weighted = super::super::inverse::dyngeo::approach_by_increment(-500.0, *weighted, 100.0);
+    } else {
+        *weighted = super::super::inverse::dyngeo::approach_by_increment(1000.0, *weighted, 30.0);
+    }
+    let target = (0.1 * (*weighted + dy)).clamp(min_speed, PENGUIN_MAX_SPEED);
+    super::super::inverse::dyngeo::approach_by_increment(target, current_fv, 0.4)
+}
+
+/// Opt-in waypoint-aware Penguin-Y ETA shaping helper (Claim 1.14, CCM WR):
+/// before `waypoint_idx == 35`, staying strictly lower than the penguin (`dy >= 100`)
+/// accelerates `weighted` by `+30/f` up to `+1000` (giving `target_speed` up to `150.0`
+/// instead of `70.0`!). Returns an ETA frame bonus `<= 0.0` (lower ETA = better) when
+/// `dy >= 100`, or small penalty when `dy < 100` before waypoint 35; zero after waypoint 35.
+pub fn penguin_y_shaping_bonus(penguin_y: f32, mario_y: f32, waypoint_idx: u8) -> f64 {
+    if waypoint_idx >= PENGUIN_CUTOFF_WAYPOINT {
+        return 0.0;
+    }
+    let dy = penguin_y - mario_y;
+    if dy >= 100.0 {
+        -2.5 - ((dy - 100.0).min(500.0) as f64) * 0.005
+    } else {
+        ((100.0 - dy).min(400.0) as f64) * 0.015
+    }
+}
+
+/// Exact inverse threshold for Claim 1.14: returns the maximum `mario_y` (`penguin_y - 100.0`)
+/// required to keep `weighted` ramping `+30/f` toward `+1000.0`, and `None` once past waypoint 35.
+pub fn penguin_max_mario_y_for_boost(penguin_y: f32, waypoint_idx: u8) -> Option<f32> {
+    (waypoint_idx < PENGUIN_CUTOFF_WAYPOINT).then_some(penguin_y - 100.0)
+}
+
 /// BitDW (`LEVEL_BITDW`): coarse static platform centerline from start to the
 /// Bowser 1 warp pipe (`levels.json` ROM geometry — follows the 180-degree
 /// switchback West past the Goombas/Amps before climbing East to the pipe).
@@ -451,5 +509,31 @@ mod tests {
             let a = path.ahead(path.pts[0], 1000.0);
             assert!(path.progress(a).remaining < path.total() - 900.0);
         }
+    }
+
+    #[test]
+    fn penguin_race_speed_step_and_waypoint_cutoff_match_c() {
+        assert_eq!(PENGUIN_NUM_WAYPOINTS, 52);
+        let mut w_low = 0.0f32;
+        let mut w_high = 0.0f32;
+        let mut fv_low = 20.0f32;
+        let mut fv_high = 20.0f32;
+        // Before waypoint 35: Mario 300u below penguin (+30/f weighted) vs Mario above penguin (-100/f weighted).
+        for _ in 0..200 {
+            fv_low = penguin_target_speed_step(5000.0, 4700.0, 10, &mut w_low, fv_low);
+            fv_high = penguin_target_speed_step(5000.0, 5100.0, 10, &mut w_high, fv_high);
+        }
+        assert!(w_low > 999.0 && w_high == -500.0, "w_low={w_low}, w_high={w_high}");
+        assert!(fv_low > fv_high + 25.0, "fv_low={fv_low}, fv_high={fv_high}");
+        assert!(penguin_y_shaping_bonus(5000.0, 4700.0, 10) < penguin_y_shaping_bonus(5000.0, 5100.0, 10));
+        assert_eq!(penguin_max_mario_y_for_boost(5000.0, 10), Some(4900.0));
+
+        // At/after waypoint 35: weighted drops to -500 regardless of mario_y, and min_speed drops to 60!
+        for _ in 0..20 {
+            fv_low = penguin_target_speed_step(0.0, -500.0, 35, &mut w_low, fv_low);
+        }
+        assert_eq!(w_low, -500.0);
+        assert_eq!(penguin_y_shaping_bonus(0.0, -500.0, 35), 0.0);
+        assert_eq!(penguin_max_mario_y_for_boost(0.0, 35), None);
     }
 }

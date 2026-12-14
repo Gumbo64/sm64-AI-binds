@@ -56,6 +56,35 @@ const FLAT_REV_MIN_POS: f32 = 60.0;
 /// Minimum negative speed for backward `C_UP` uphill deceleration (`ACT_DECELERATING`:
 /// loses only 1 u/f instead of 4 u/f, ignores uphill slope decel, exits cleanly off ledges).
 const UPHILL_DECEL_MIN_FV: f32 = -16.0;
+
+/// Claim 1.3 Closed-Form Inverse (`act_decelerating` -> `update_decelerating_speed`):
+/// given horizontal uphill `dist > 0` and slope `floor_ny` (`0 < floor_ny <= 1`),
+/// solves `D_eff = |fv_0| * T - T * (T + 1) / 2` (since `update_decelerating_speed`
+/// subtracts `1.0` before `perform_ground_step` steps `fv * floor_ny` each frame).
+/// Returns `(frames_T, min_entry_negative_fv)` minimizing `|fv_0|` within `1..=max_frames`.
+pub fn solve_backward_cup_uphill_inverse(
+    dist: f32,
+    floor_ny: f32,
+    max_frames: u32,
+) -> Option<(u32, f32)> {
+    if dist <= 0.0 || floor_ny <= 0.01 || max_frames == 0 {
+        return None;
+    }
+    let d_eff = dist / floor_ny;
+    let mut best: Option<(u32, f32)> = None;
+    for t in 1..=max_frames {
+        let tf = t as f32;
+        let need_abs_fv0 = d_eff / tf + (tf + 1.0) * 0.5;
+        // Must stay non-zero through frame t (`|fv_0| - t >= 0`, last step >= 0).
+        if need_abs_fv0 < tf {
+            continue;
+        }
+        if best.is_none_or(|(_, b_fv)| need_abs_fv0 < b_fv.abs()) {
+            best = Some((t, -need_abs_fv0));
+        }
+    }
+    best
+}
 /// Flat floor threshold (`ny >= 0.9971` cannot build `VerySlippery` braking HSG).
 const FLAT_NY: f32 = 0.9971;
 /// Minimum normal.y for proactive static slope discovery (rejects >69° floor-classified
@@ -1054,5 +1083,18 @@ mod tests {
             assert!(w[1].frames() < w[0].frames(), "BrakingHsg ETA not strictly decreasing: {etas:?}");
         }
         assert_eq!(etas[6], Eta::Done);
+    }
+
+    #[test]
+    fn backward_cup_uphill_inverse_matches_exact_step_sum() {
+        let (t, fv0) = solve_backward_cup_uphill_inverse(100.0, 0.9, 60).unwrap();
+        assert!(fv0 < 0.0);
+        let mut fv = fv0.abs();
+        let mut traveled = 0.0f32;
+        for _ in 0..t {
+            fv = (fv - 1.0).max(0.0);
+            traveled += fv * 0.9;
+        }
+        assert!((traveled - 100.0).abs() < 1e-3, "traveled={traveled} over {t}f from fv0={fv0}");
     }
 }

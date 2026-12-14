@@ -2059,6 +2059,153 @@ pub fn find_steep_slope_floor_gaps(tris: &[Tri], max_ny: f32, limit: usize) -> V
     out
 }
 
+/// Claim 2.12 (Stomp on Thwomp / ABC Part 5): static exposed-ceiling "Pedro Spot"
+/// where `ceil_y - floor_y <= 160` or an exposed lateral ceiling face intercepts
+/// airborne Mario (`nextPos[1] + 160 > ceil_y` while `vel[1] < 0` in
+/// `perform_air_quarter_step`, `mario_step.c:437-473`), cancelling XZ motion while
+/// Mario stays airborne to build unbounded speed until `|vel/4| > span_xz`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ExposedCeilingPedroSpot {
+    /// Entry pocket `[x, ceil_y - 160.0, z]`.
+    pub pos: Point,
+    pub floor_y: f32,
+    pub ceil_y: f32,
+    pub gap: f32,
+    pub ceil_ny: f32,
+    /// Minimum horizontal span (u) to clear in one quarter-step (`clear_speed = 4 * span_xz`).
+    pub span_xz: f32,
+}
+
+fn tri_plane_y(t: &Tri, x: i32, z: i32) -> Option<f32> {
+    if t.n[1].abs() <= 0.01 {
+        return None;
+    }
+    let oo = -(t.n[0] * t.v[0][0] + t.n[1] * t.v[0][1] + t.n[2] * t.v[0][2]);
+    Some(-(t.n[0] * x as f32 + t.n[2] * z as f32 + oo) / t.n[1])
+}
+
+fn tri_xz_contains_i32(t: &Tri, x: i32, z: i32, floor: bool) -> bool {
+    let verts = [
+        [t.v[0][0] as i32, t.v[0][2] as i32],
+        [t.v[1][0] as i32, t.v[1][2] as i32],
+        [t.v[2][0] as i32, t.v[2][2] as i32],
+    ];
+    within_xz(verts, x, z, floor)
+}
+
+/// Claim 2.12: scans static ceiling + floor meshes for exposed-ceiling Pedro Spots
+/// (`0 <= ceil_y - floor_y <= 160`, or a laterally exposed ceiling edge where an
+/// adjacent `4u` offset has no ceiling within `+20u` of `ceil_y`).
+pub fn find_exposed_ceilings_pedro(
+    floors: &[Tri],
+    ceils: &[Tri],
+    limit: usize,
+) -> Vec<ExposedCeilingPedroSpot> {
+    let mut out = Vec::new();
+    let mut seen: HashSet<(i32, i32, i32)> = HashSet::new();
+    for c in ceils {
+        if c.n[1] >= -0.01 || excluded(c.kind) {
+            continue;
+        }
+        let cx = (c.v[0][0] + c.v[1][0] + c.v[2][0]) / 3.0;
+        let cz = (c.v[0][2] + c.v[1][2] + c.v[2][2]) / 3.0;
+        let mut samples = vec![[cx, cz]];
+        for i in 0..3 {
+            let a = c.v[i];
+            let b = c.v[(i + 1) % 3];
+            let mx = 0.5 * (a[0] + b[0]);
+            let mz = 0.5 * (a[2] + b[2]);
+            let dx = cx - mx;
+            let dz = cz - mz;
+            let d = dx.hypot(dz);
+            if d > 2.5 {
+                samples.push([mx + 2.0 * dx / d, mz + 2.0 * dz / d]);
+            }
+        }
+        // Shortest edge length / 2 serves as a conservative crossing span estimate.
+        let min_edge = (0..3)
+            .map(|i| {
+                let a = c.v[i];
+                let b = c.v[(i + 1) % 3];
+                (a[0] - b[0]).hypot(a[2] - b[2])
+            })
+            .fold(f32::INFINITY, f32::min);
+        let span_xz = (min_edge * 0.5).max(1.0);
+
+        for [sx, sz] in samples {
+            let (ix, iz) = (s16_of(sx), s16_of(sz));
+            if !tri_xz_contains_i32(c, ix, iz, false) {
+                continue;
+            }
+            let Some(ceil_y) = tri_plane_y(c, ix, iz) else { continue };
+            let floor_y = floors
+                .iter()
+                .filter(|f| f.n[1] > 0.01 && !excluded(f.kind) && tri_xz_contains_i32(f, ix, iz, true))
+                .filter_map(|f| tri_plane_y(f, ix, iz))
+                .filter(|&fy| fy <= ceil_y + 78.0)
+                .fold(f32::NEG_INFINITY, f32::max);
+            if !floor_y.is_finite() {
+                continue;
+            }
+            let gap = ceil_y - floor_y;
+            let pinched = (0.0..=160.0).contains(&gap);
+            let exposed_edge = !pinched
+                && [(4, 0), (-4, 0), (0, 4), (0, -4)].into_iter().any(|(dx, dz)| {
+                    !ceils.iter().any(|other| {
+                        other.n[1] < -0.01
+                            && !excluded(other.kind)
+                            && tri_xz_contains_i32(other, ix + dx, iz + dz, false)
+                            && tri_plane_y(other, ix + dx, iz + dz)
+                                .is_some_and(|oy| oy <= ceil_y + 20.0 && oy >= ceil_y - 78.0)
+                    })
+                });
+            if !pinched && !exposed_edge {
+                continue;
+            }
+            let key = (ix.div_euclid(200), (ceil_y as i32).div_euclid(200), iz.div_euclid(200));
+            if seen.insert(key) {
+                out.push(ExposedCeilingPedroSpot {
+                    pos: [ix as f32, ceil_y - 160.0, iz as f32],
+                    floor_y,
+                    ceil_y,
+                    gap,
+                    ceil_ny: c.n[1],
+                    span_xz,
+                });
+                if out.len() >= limit {
+                    return out;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Live-memory probe for Claim 2.12 at `pos`: checks `find_floor_live` + `find_ceil_live`
+/// for `0 <= ceil_y - floor_y <= 160` OR an exposed vertical ceiling edge (`±4u` drops ceiling).
+pub fn probe_exposed_ceiling_pedro_live(m: &[u8], pos: Point) -> Option<ExposedCeilingPedroSpot> {
+    let f = find_floor_live(m, pos[0], pos[1] + 78.0, pos[2])?;
+    let c = find_ceil_live(m, pos[0], f.hit.y + 80.0, pos[2])?;
+    let gap = c.hit.y - f.hit.y;
+    let pinched = (0.0..=160.0).contains(&gap);
+    let exposed_edge = !pinched
+        && [(4.0, 0.0), (-4.0, 0.0), (0.0, 4.0), (0.0, -4.0)].into_iter().any(|(dx, dz)| {
+            find_ceil_live(m, pos[0] + dx, c.hit.y - 40.0, pos[2] + dz)
+                .is_none_or(|adj| adj.hit.y > c.hit.y + 20.0)
+        });
+    if !pinched && !exposed_edge {
+        return None;
+    }
+    Some(ExposedCeilingPedroSpot {
+        pos: [pos[0], c.hit.y - 160.0, pos[2]],
+        floor_y: f.hit.y,
+        ceil_y: c.hit.y,
+        gap,
+        ceil_ny: c.hit.normal[1],
+        span_xz: 4.0,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2481,5 +2628,42 @@ mod live_tests {
         let order = probe_dual_wall_order_live(&m, [10.0, 0.0, 10.0], 30.0, 50.0).expect("dual wall order");
         assert_eq!(order.wall_count, 2);
         assert_eq!(order.effective_normal, [0.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn exposed_ceiling_pedro_scanner_finds_pinched_and_exposed_edges() {
+        // Static floor at y=0 over (0..1000, 0..1000), and a ceiling at y=140 over (0..200, 0..200)
+        // (gap = 140 <= 160 -> classic Pedro Spot!) plus a higher exposed ceiling at y=220 over (400..600, 400..600).
+        let floor = Tri {
+            v: [[0.0, 0.0, 0.0], [0.0, 0.0, 1000.0], [1000.0, 0.0, 0.0]],
+            n: [0.0, 1.0, 0.0],
+            kind: 0,
+            room: 0,
+        };
+        // Note: ceiling winding in SM64 has cross(a,b) <= 0 for interior, so vertices ordered clockwise in XZ.
+        let ceil_pinched = Tri {
+            v: [[0.0, 140.0, 0.0], [200.0, 140.0, 0.0], [0.0, 140.0, 200.0]],
+            n: [0.0, -1.0, 0.0],
+            kind: 0,
+            room: 0,
+        };
+        let ceil_exposed = Tri {
+            v: [[400.0, 220.0, 400.0], [600.0, 220.0, 400.0], [400.0, 220.0, 600.0]],
+            n: [0.0, -1.0, 0.0],
+            kind: 0,
+            room: 0,
+        };
+        let spots = find_exposed_ceilings_pedro(&[floor], &[ceil_pinched, ceil_exposed], 10);
+        assert_eq!(spots.len(), 2, "{spots:?}");
+        assert!((spots[0].gap - 140.0).abs() < 1e-3);
+        assert!((spots[1].gap - 220.0).abs() < 1e-3);
+
+        // Live memory partition check using fake_partition (floor y=100, ceiling y=400 over (0,0)-(1000,0)-(0,1000)):
+        // near the ceiling edge (x=50, z=50), 4u outside (z=50? No, at x=2, z=50 -> x-4=-2 is outside!)
+        let m = super::tests::fake_partition();
+        let live_spot = probe_exposed_ceiling_pedro_live(&m, [2.0, 100.0, 50.0])
+            .expect("edge at x=2 should be laterally exposed");
+        assert!((live_spot.ceil_y - 400.0).abs() < 1e-3);
+        assert!(probe_exposed_ceiling_pedro_live(&m, [200.0, 100.0, 200.0]).is_none());
     }
 }

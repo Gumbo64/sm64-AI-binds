@@ -456,6 +456,161 @@ pub fn solve_quarter_step_hit_live(
     })
 }
 
+/// Resolve static/offline wall triangles at `pos + [0, offset_y, 0]` with `radius`,
+/// mirroring SM64's `resolve_and_return_wall_collisions` (`surface_collision.c`).
+pub fn resolve_walls_tri(
+    mut pos: Point,
+    walls: &[geo::Tri],
+    offset_y: f32,
+    radius: f32,
+) -> (Point, usize) {
+    let mut hits = 0usize;
+    for w in walls {
+        let probe = [pos[0], pos[1] + offset_y, pos[2]];
+        if let Some((pushed, _)) = super::clip::wall_push_once(probe, w, radius) {
+            pos[0] = pushed[0];
+            pos[2] = pushed[2];
+            hits += 1;
+        }
+    }
+    (pos, hits)
+}
+
+/// Claim 2.2 ("207 Dive Recover" `1×1u` pocket) quarter-step exact inverse:
+/// solves `(hit_k, yaw, speed)` so quarter-step `k ∈ 1..=4` lands inside the
+/// `1×1u` `s16`-truncated pocket `[cx, cx+1] × [snap_floor_y-78, snap_floor_y] × [cz, cz+1]`
+/// while earlier quarter-steps stay clear of `walls` (`r=50` at `y+30` and `y+150`).
+pub fn solve_207_pocket_qstep(
+    start: Point,
+    pocket_corner_xz: [f32; 2],
+    snap_floor_y: f32,
+    flight: Flight,
+    walls: &[geo::Tri],
+) -> Option<QuarterStepSolution> {
+    let target = Volume::cuboid(
+        [pocket_corner_xz[0] + 0.5, snap_floor_y - 39.0, pocket_corner_xz[1] + 0.5],
+        [0.5, 39.0, 0.5],
+    );
+    solve_quarter_step_hit(start, &target, flight, |_, p| {
+        resolve_walls_tri(p, walls, 150.0, 50.0).1 == 0
+            && resolve_walls_tri(p, walls, 30.0, 50.0).1 == 0
+    })
+}
+
+/// Claim 1.9 (`1u` Steep-Slope Floor-Gap Dive-Climb) quarter-step exact inverse:
+/// aligns `(hit_k, yaw, speed)` so quarter-step `k ∈ 1..=4` lands directly inside
+/// the `1u` floor gap (critical at `fv=32` where each quarter-step jumps `8u`).
+pub fn solve_steep_gap_qstep(
+    start: Point,
+    gap: &geo::SteepSlopeGap,
+    flight: Flight,
+) -> Option<QuarterStepSolution> {
+    let hw = (gap.gap_width * 0.5).max(0.5);
+    let target = Volume::cuboid(gap.pos, [hw, 40.0, hw]);
+    solve_quarter_step_hit(start, &target, flight, |_, _| true)
+}
+
+/// Claim 1.5 (Double-Wall `200u` Seam) quarter-step exact inverse:
+/// finds `(hit_k, yaw, speed)` landing in `seam_pos` where `y+150` misses all walls
+/// while `y+30` contacts `>= 2` walls at the final quarter-step.
+pub fn solve_double_wall_seam_qstep(
+    start: Point,
+    seam_pos: Point,
+    flight: Flight,
+    walls: &[geo::Tri],
+) -> Option<QuarterStepSolution> {
+    let target = Volume::Cylinder { center: seam_pos, r: 8.0, half_y: 25.0 };
+    solve_quarter_step_hit(start, &target, flight, |_, p| {
+        resolve_walls_tri(p, walls, 150.0, 50.0).1 == 0
+    })
+    .filter(|sol| resolve_walls_tri(sol.landing, walls, 30.0, 50.0).1 >= 2)
+}
+
+/// Claim 2.12 (Static Exposed-Ceiling Pedro Spot) quarter-step exact inverse:
+/// solves `(hit_k, yaw, speed)` to enter the exposed-ceiling pocket and returns
+/// `(solution, min_clear_speed = 4 * spot.span_xz)` needed to escape in 1 qstep.
+pub fn solve_pedro_spot_qstep(
+    start: Point,
+    spot: &geo::ExposedCeilingPedroSpot,
+    flight: Flight,
+) -> Option<(QuarterStepSolution, f32)> {
+    let target = Volume::cuboid(spot.pos, [4.0, 12.0, 4.0]);
+    let sol = solve_quarter_step_hit(start, &target, flight, |_, _| true)?;
+    Some((sol, 4.0 * spot.span_xz))
+}
+
+/// Result of Claim 1.8 (`ACT_MOVE_PUNCHING` obtuse-corner wall-avoidance) 4-quarter-step check.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ObtusePunchCheck {
+    /// End position after all 4 `perform_ground_step` quarter-steps (`q=0..4`).
+    pub end_pos: Point,
+    /// `check_kick_or_punch_wall` detector point at `q=3` end (`end_pos + 50 * dir`).
+    pub detector: Point,
+    /// Whether the 5u punch-wall check hits (`TRUE` = bonk to `-48`, `FALSE` = hyperspeed kept!).
+    pub bonks: bool,
+    /// Number of wall hits during `perform_ground_step` (`r=24`/`r=50`).
+    pub step_wall_hits: usize,
+    /// Number of wall hits on the `r=5` punch detector at `y+80`.
+    pub punch_wall_hits: usize,
+}
+
+/// Claim 1.8 (Obtuse-Corner Punch Wall-Avoidance, `mario_actions_moving.c:869`,
+/// `interaction.c:1780-1801`): simulates 4 ground quarter-steps of `ACT_MOVE_PUNCHING`
+/// (`r=24 @ y+30` + `r=50 @ y+60`), then evaluates `check_kick_or_punch_wall`
+/// (`detector = end_pos + 50 * [sin(yaw), 0, cos(yaw)]`, `r=5 @ y+80`).
+/// In an obtuse corner, quarter-step pushes place `detector` `> 5u` clear of Wall 2,
+/// avoiding the `-48` bonk and preserving hyperspeed!
+pub fn solve_obtuse_punch_wall_avoidance(
+    start: Point,
+    fv: f32,
+    yaw: i16,
+    floor_ny: f32,
+    walls: &[geo::Tri],
+) -> ObtusePunchCheck {
+    let dir = direction(yaw);
+    let qstep = [dir[0] * fv * floor_ny * 0.25, 0.0, dir[2] * fv * floor_ny * 0.25];
+    let mut pos = start;
+    let mut step_wall_hits = 0usize;
+    for _ in 0..4 {
+        let intended = add(pos, qstep);
+        let (p1, h1) = resolve_walls_tri(intended, walls, 30.0, 24.0);
+        let (p2, h2) = resolve_walls_tri(p1, walls, 60.0, 50.0);
+        step_wall_hits += h1 + h2;
+        pos = p2;
+    }
+    let detector = [pos[0] + 50.0 * dir[0], pos[1], pos[2] + 50.0 * dir[2]];
+    let (_, punch_wall_hits) = resolve_walls_tri(detector, walls, 80.0, 5.0);
+    ObtusePunchCheck {
+        end_pos: pos,
+        detector,
+        bonks: punch_wall_hits > 0,
+        step_wall_hits,
+        punch_wall_hits,
+    }
+}
+
+/// Finds the nearest punch `yaw` to `target_yaw` (within `±max_delta`) that passes
+/// [`solve_obtuse_punch_wall_avoidance`] without bonking (`bonks == false`).
+pub fn solve_obtuse_punch_safe_yaw(
+    start: Point,
+    fv: f32,
+    target_yaw: i16,
+    max_delta: i16,
+    floor_ny: f32,
+    walls: &[geo::Tri],
+) -> Option<(i16, ObtusePunchCheck)> {
+    let steps = (max_delta as i32).abs() / 128;
+    for k in 0..=2 * steps {
+        let off = if k % 2 == 0 { (k / 2) * 128 } else { -((k + 1) / 2) * 128 };
+        let yaw = target_yaw.wrapping_add(off as i16);
+        let chk = solve_obtuse_punch_wall_avoidance(start, fv, yaw, floor_ny, walls);
+        if !chk.bonks {
+            return Some((yaw, chk));
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -542,6 +697,88 @@ mod tests {
         assert_eq!(plan.forward_vel, -288000.);
         assert_eq!(plan.facing, i16::MIN);
         assert_eq!(solver::adjust_n64_stick(plan.stick.0, plan.stick.1).0, 0.);
+    }
+
+    #[test]
+    fn qstep_solvers_hit_207_pocket_steep_gap_double_wall_pedro_and_obtuse_punch() {
+        // 1. 207 Dive Recover 1x1u pocket at (100..101, z=200..201), snap floor y=150, Mario at y=80 (dy=70 <= 78).
+        let pocket = solve_207_pocket_qstep(
+            [100.5, 80.0, 120.5],
+            [100.0, 200.0],
+            150.0,
+            Flight { speed: Some((80.0, 120.0)), ..Default::default() },
+            &[],
+        )
+        .expect("207 pocket qstep must hit");
+        assert!(pocket.landing[0] >= 100.0 && pocket.landing[0] <= 101.0);
+        assert!(pocket.landing[2] >= 200.0 && pocket.landing[2] <= 201.0);
+
+        // 2. Steep-slope 1u gap at z=20: speed=32 -> 8u/qstep; starting at z=4 lands q=2 at z=20!
+        let gap = geo::SteepSlopeGap { pos: [0.0, 50.0, 20.0], ny: 0.707, gap_width: 1.0 };
+        let gap_hit = solve_steep_gap_qstep(
+            [0.0, 50.0, 4.0],
+            &gap,
+            Flight { speed: Some((32.0, 32.0)), ..Default::default() },
+        )
+        .expect("q=2 at 8u/qstep must hit 1u gap at z=20");
+        assert_eq!(gap_hit.hit_k, 2);
+
+        // 3. Double-wall 200u seam: two coplanar walls y in [0, 100] at z=50 (missed by y+150, hit by y+30).
+        let w_seam = geo::Tri {
+            v: [[-200.0, 0.0, 50.0], [200.0, 0.0, 50.0], [0.0, 100.0, 50.0]],
+            n: [0.0, 0.0, -1.0],
+            kind: 0,
+            room: 0,
+        };
+        let seam_hit = solve_double_wall_seam_qstep(
+            [0.0, 0.0, -30.0],
+            [0.0, 0.0, 30.0],
+            Flight { speed: Some((80.0, 80.0)), ..Default::default() },
+            &[w_seam.clone(), w_seam],
+        )
+        .expect("double-wall seam qstep must hit");
+        assert_eq!(seam_hit.hit_k, 3);
+
+        // 4. Pedro Spot qstep returns clear_speed = 4 * span.
+        let spot = geo::ExposedCeilingPedroSpot {
+            pos: [0.0, 0.0, 40.0],
+            floor_y: 0.0,
+            ceil_y: 160.0,
+            gap: 160.0,
+            ceil_ny: -1.0,
+            span_xz: 25.0,
+        };
+        let (psol, clear_spd) = solve_pedro_spot_qstep(
+            [0.0, 0.0, 0.0],
+            &spot,
+            Flight { speed: Some((40.0, 40.0)), ..Default::default() },
+        )
+        .unwrap();
+        assert_eq!(psol.hit_k, 4);
+        assert_eq!(clear_spd, 100.0);
+
+        // 5. Obtuse-corner punch wall-avoidance (Claim 1.8):
+        // Wall 1 along x = 0 pushing +X pushes Mario >5u away from Wall 2 (an obtuse angled wall)
+        // or safe yaw clears the 5u detector at q=3 end!
+        let wall1 = geo::Tri {
+            v: [[0.0, 0.0, -200.0], [0.0, 0.0, 400.0], [0.0, 200.0, 100.0]],
+            n: [1.0, 0.0, 0.0],
+            kind: 0,
+            room: 0,
+        };
+        let obtuse_wall2 = geo::Tri {
+            // Slanted obtuse wall ahead at z=120..400, normal (-0.707, 0, -0.707)
+            v: [[40.0, 0.0, 120.0], [200.0, 0.0, -40.0], [120.0, 200.0, 40.0]],
+            n: [-0.70710677, 0.0, -0.70710677],
+            kind: 0,
+            room: 0,
+        };
+        // Direct punch toward +Z/+X hits obtuse_wall2; yawing slightly toward +X/-Z avoids the 5u punch check!
+        let bad = solve_obtuse_punch_wall_avoidance([20.0, 0.0, 20.0], 40.0, 8192, 1.0, &[wall1.clone(), obtuse_wall2.clone()]);
+        assert!(bad.bonks, "direct punch into obtuse wall should bonk: {bad:?}");
+        let (safe_yaw, good) = solve_obtuse_punch_safe_yaw([20.0, 0.0, 20.0], 40.0, 8192, 16384, 1.0, &[wall1, obtuse_wall2])
+            .expect("must find non-bonking punch yaw in obtuse corner");
+        assert!(!good.bonks && safe_yaw != 8192);
     }
 }
 
