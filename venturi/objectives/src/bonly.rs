@@ -8,6 +8,7 @@ use obrrt_core::{
 use rand::{Rng, rngs::SmallRng};
 use std::sync::Arc;
 
+const ACT_PANTING: u32 = 0x0C40_0205;
 const ACT_STOMACH_SLIDE: u32 = 0x008C_045C;
 const ACT_DIVE_SLIDE: u32 = 0x0088_0456;
 const ACT_HOLD_IDLE: u32 = 0x0800_0207;
@@ -70,7 +71,7 @@ fn pad(pressed: bool) -> GamePad {
 fn action_allows_b(action: u32, throw_on_hold: bool) -> bool {
     matches!(
         action,
-        ACT_IDLE | ACT_STOMACH_SLIDE | ACT_DIVE_SLIDE | ACT_IN_QUICKSAND | ACT_SLEEPING
+        ACT_IDLE | ACT_PANTING | ACT_STOMACH_SLIDE | ACT_DIVE_SLIDE | ACT_IN_QUICKSAND | ACT_SLEEPING
     ) || (throw_on_hold && action == ACT_HOLD_IDLE)
 }
 
@@ -195,7 +196,7 @@ impl Objective for BOnly {
                             .position(|p| p.button & B_BUTTON != 0)
                             .unwrap_or(usize::MAX);
                         match s.action {
-                            ACT_IDLE | ACT_SLEEPING => since_b >= idle_gap as usize,
+                            ACT_IDLE | ACT_PANTING | ACT_SLEEPING => since_b >= idle_gap as usize,
                             ACT_STOMACH_SLIDE | ACT_DIVE_SLIDE => true,
                             ACT_HOLD_IDLE if throw_on_hold => true,
                             ACT_IN_QUICKSAND => played.len() >= quicksand_wait as usize,
@@ -213,5 +214,38 @@ impl Objective for BOnly {
                 }
             }
         }))
+    }
+}
+
+#[test]
+fn panting_preserves_idle_punch_and_wait_timing() {
+    let punch = BOnly::PunchAdvance {
+        idle_gap: 2,
+        quicksand_wait: 0,
+        cubby_drift: false,
+        throw_on_hold: false,
+        kick_burst: false,
+        horizon: 150,
+    };
+    let wait = BOnly::WaitAndTap { wait: 2, pulse: 1, sleep_rng: false };
+    for action in [ACT_IDLE, ACT_PANTING] {
+        let states = [St {
+            action,
+            health: 0x1b0,
+            dialog: -1,
+            ..St::default()
+        }];
+        assert!(punch.base_criteria(&states[0]) && wait.base_criteria(&states[0]));
+        let policy = punch.gen0_policies(&states[0]).pop().unwrap().1;
+        assert_eq!(policy.pad(&states, &[]).button, B_BUTTON);
+        for (mode, expected) in [(punch, [B_BUTTON, 0, 0, B_BUTTON]), (wait, [0, 0, B_BUTTON, 0])] {
+            let overlay = mode.pad_overlay().unwrap();
+            let mut played = Vec::new();
+            for button in expected {
+                let p = overlay.pad(&states, &played, GamePad::new(0xffff, 90, -90));
+                assert_eq!((p.button, p.stick_x, p.stick_y), (button, 0, 0));
+                played.push(p);
+            }
+        }
     }
 }

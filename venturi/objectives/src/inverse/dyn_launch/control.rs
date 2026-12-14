@@ -321,6 +321,19 @@ impl BoardingArc {
 }
 
 impl ConditionedForecast {
+    /// Zero-horizon observation for a feedback policy with no WASM handle.
+    pub(super) fn contact(s: &St, o: &Obj) -> Self {
+        let mut platform = PlatformForecast { slot: o.slot, samples: Vec::with_capacity(1) };
+        platform.push(o.pos, s.pos, None);
+        Self {
+            platform,
+            lever: phase_lever(o, s.ttc_speed),
+            thwomp_draws: Vec::new(),
+            angles: vec![[o.pitch_roll[0] as i16, o.yaw as i16, o.pitch_roll[1] as i16]],
+            aboard: vec![aboard(s, o)],
+        }
+    }
+
     /// Restrict a departure to ticks with confirmed rider support. A
     /// platform's exposed vertex alone does not imply Mario is there.
     pub fn departure(&self, goal: &Volume, mut opt: Options) -> Option<Launch> {

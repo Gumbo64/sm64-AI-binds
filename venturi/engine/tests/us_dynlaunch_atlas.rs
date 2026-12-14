@@ -115,3 +115,31 @@ fn find_lens<'a>(doc: &'a serde_json::Value, name: &str) -> &'a serde_json::Valu
     }
     walk(doc, name).unwrap_or_else(|| panic!("lens {name} not found in atlas"))
 }
+
+#[test]
+fn jp_launch_bindings_match_us() {
+    let jp = include_str!("../atlases/star120_jp.json");
+    let report = venturi::validate::validate_atlas_str("star120_jp.json", jp);
+    report.print_human();
+    assert_eq!((report.errors, report.warnings), (0, 0));
+    let jp = serde_json::from_str(jp).unwrap();
+    let us = serde_json::from_str(ATLAS).unwrap();
+    for course in ["Course_WF", "Course_TTC", "Course_HMC", "Course_RR"] {
+        let stage = find_lens(&jp, course);
+        let reference = find_lens(&us, course);
+        for lens in reference["children"].as_array().unwrap().iter()
+            .filter(|l| l["kind"] == "DynPlatformRide")
+        {
+            assert_eq!(find_lens(stage, lens["name"].as_str().unwrap()), lens);
+        }
+        for key in ["Inverse::DynLaunch", "RrCarpet::Ride"] {
+            assert_eq!(stage["params"]["directive_weights"][key],
+                       reference["params"]["directive_weights"][key]);
+        }
+        if course == "Course_WF" {
+            assert!(stage["params"]["directive_rules"].as_array().unwrap().iter().any(|rule|
+                rule["min_y"] == 3200 && rule["missing_stars"][0] == "WF:2"
+                && rule["weights"]["Inverse::DynLaunch"] == 35.0));
+        }
+    }
+}

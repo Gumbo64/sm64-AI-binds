@@ -43,6 +43,22 @@ impl PlatformForecast {
         self.samples.get(t as usize).copied()
     }
 
+    /// Strict next-tick boarding for a descending jump onto a translating
+    /// lift. Collision moves before Mario's four probes. Test in the current
+    /// partition, then return the contact in next tick's world coordinates.
+    pub fn coast_board(&self, s: &St, mem: &[u8]) -> Option<Board> {
+        if !matches!(s.action, 0x0300_0880 | 0x0300_0881 | 0x0100_0882) || s.vel[1] >= 0. {
+            return None;
+        }
+        let delta = sub(self.at(1)?.pos, self.at(0)?.pos);
+        let speed = crate::extra::collectibles::shell_kin::air_step(s.forward_vel, 0., 0.);
+        let mut v = scale(quarter_step::direction(s.yaw), speed);
+        v[1] = s.vel[1];
+        let mut board = plan_bare_clip_board(mem, self.slot, sub(s.pos, delta), [v], Approach::Air)?;
+        board.pos = add(board.pos, delta);
+        Some(board)
+    }
+
     fn push(&mut self, pos: Point, edge: Point, rise: Option<u16>) {
         let velocity = self.samples.last().map_or([0.; 3], |p| sub(pos, p.pos));
         self.samples.push(Sample {
@@ -417,6 +433,8 @@ impl Launch {
 pub struct Options {
     /// First legal departure, then shortest flight.
     pub earliest: bool,
+    /// Restrict the envelope to the move the controller has prepared.
+    pub only_move: Option<Move>,
     /// Earliest tick at which boarding has completed.
     pub boarded_at: u16,
     /// Enable a plain held-A jump using measured forward speed.
@@ -482,6 +500,9 @@ pub fn solve_optimal_launch(
             (Backflip, 16., 62., 4.),
             (WallKick1Bounce, 30., 50., 4.),
         ] {
+            if opt.only_move.is_some_and(|m| m != movement) {
+                continue;
+            }
             if movement == Jump && opt.jump_speed.is_none() {
                 continue;
             }
@@ -641,6 +662,7 @@ struct Ride {
     edge_grind: bool,
     horizon: usize,
     plan: Option<Launch>,
+    elevator_chain: bool,
     top_offset: f32,
     departure_origin: Point,
     pickup: Option<(i16, u8)>,
@@ -706,6 +728,7 @@ pub(super) fn bind(
     let opt = Options {
         earliest: !is_whomp(o) && o.bhv_name() != "bhvPlatformOnTrack",
         boarded_at: 0,
+        only_move: None,
         jump_speed: None,
         edge_grind: *allow_edge_grind,
         wallkick: *allow_wallkick,
@@ -743,7 +766,13 @@ pub(super) fn bind(
     let plan = forecast
         .as_ref()
         .and_then(|f| solve_optimal_launch(f, &dest, opt, Some(mem)));
+    // An unoccupied lift forecast cannot predict departure. Require
+    // strict boarding or existing support, then track actual contact.
+    let elevator_chain = o.bhv_name() == "bhvWfElevatorTowerPlatform"
+        && landing
+        && (aboard(s, o) || forecast.as_ref().is_some_and(|f| f.coast_board(s, mem).is_some()));
     Some(Box::new(Ride {
+        elevator_chain,
         zone: s.zone(),
         slot: o.slot,
         bhv: o.bhv,
@@ -916,7 +945,15 @@ impl Objective for Ride {
         {
             return Eta::Done;
         }
-        if self.dest.contains(s.pos) && (!self.cage || expired) {
+        // The lift backflip passes through the target on its way up.
+        // Retain the landing input and reject grabs at the lip.
+        if self.elevator_chain && s.action == 0x0800_034b {
+            return Eta::Lost;
+        }
+        if self.dest.contains(s.pos)
+            && (!self.cage || expired)
+            && (!self.elevator_chain || !s.action_has(ACT_FLAG_AIR))
+        {
             return Eta::Done;
         }
         let goal = self.dest.center();
@@ -981,6 +1018,16 @@ impl Objective for Ride {
                     ride.object(s).map_or(GamePad::new(0, 0, 0), |o| {
                         ride.king_pad(s, o, initial_health)
                     })
+                }),
+            )];
+        }
+        if self.elevator_chain {
+            let ride = self.clone();
+            return vec![(
+                self.horizon,
+                PadPolicy::new(move |states, _| {
+                    let s = states.last().unwrap();
+                    ride.object(s).map_or(GamePad::new(0, 0, 0), |o| ride.elevator_pad(s, o))
                 }),
             )];
         }
@@ -1191,6 +1238,48 @@ pub(crate) fn policies(plan: Launch) -> Vec<(usize, PadPolicy)> {
 }
 
 impl Ride {
+    // Re-check the actual rider each tick. Facing away sets up a backflip
+    // without a running start. Crouching also brakes the short run-up.
+    fn elevator_pad(&self, s: &St, o: &Obj) -> GamePad {
+        const BACKFLIP: u32 = 0x0100_0883;
+        const CROUCHING: u32 = 0x0c00_8220;
+        const JUMP_LAND: u32 = 0x0400_0470;
+        const WALKING: u32 = 0x0400_0440;
+        const CROUCH_SLIDE: u32 = 0x0480_8459;
+        const START_CROUCHING: u32 = 0x0c00_8221;
+        let d = sub(self.dest.center(), s.pos);
+        let yaw = solver::angle(d[0], d[2]);
+        if s.action == BACKFLIP {
+            return stick(s, yaw, A_BUTTON);
+        }
+        if !aboard(s, o) {
+            return GamePad::new(0, 0, 0);
+        }
+        match s.action {
+            // A light input exits the landing animation without a long
+            // crouch slide when boarding with no horizontal momentum.
+            JUMP_LAND if s.forward_vel.abs() < 1. => {
+                let a = yaw.wrapping_sub(s.cam_yaw) as f32 * std::f32::consts::TAU / 65536.;
+                crate::moves::modes::pad(0, -a.sin() * 14., a.cos() * 14.)
+            }
+            ACT_IDLE => stick(s, yaw.wrapping_add(i16::MIN), 0),
+            WALKING | CROUCH_SLIDE | START_CROUCHING => GamePad::new(Z_TRIG, 0, 0),
+            CROUCHING => {
+                let opt = Options {
+                    landing: true,
+                    only_move: Some(Backflip),
+                    ..Default::default()
+                };
+                let contact = ConditionedForecast::contact(s, o);
+                if let Some(plan) = contact.departure(&self.dest, opt) {
+                    return launch_pad(s, plan, 0);
+                }
+                GamePad::new(Z_TRIG, 0, 0)
+            }
+            _ => GamePad::new(0, 0, 0),
+        }
+    }
+
     // Re-evaluate the departure with live rider contact. A plan from the
     // ideal mesh edge can be unreachable while still climbing the back.
     fn king_departure(&self, s: &St, o: &Obj, k: i32) -> Option<Launch> {

@@ -938,6 +938,13 @@
               "weights": {
                 "Rng::Toggle": 5.0
               }
+            },
+            {
+              "min_y": 3200,
+              "missing_stars": ["WF:2"],
+              "weights": {
+                "Inverse::DynLaunch": 35.0
+              }
             }
           ]
         },
@@ -1089,6 +1096,26 @@
               "rng_buckets": 12,
               "gt_mod": 0,
               "target_seeds_file": "basins/jp_wf100c_rel940_180.json"
+            }
+          },
+          {
+            "kind": "DynPlatformRide",
+            "name": "WFTowerLaunch",
+            "params": {
+              "level": 24, "area": 1, "grid_log2": 0,
+              "behavior": "bhvWfSolidTowerPlatform", "slot": 127,
+              "dest": [570, 4715, -226], "dest_radius": 200, "max_dist": 1400,
+              "silent_if_star": ["WF:2"],
+              "bound_directives": [
+                {
+                  "kind": "Inverse::DynLaunch", "weight": 35,
+                  "target": {
+                    "kind": "DynLaunch", "platform_bhv": "bhvWfSolidTowerPlatform", "slot": 127,
+                    "dest": { "kind": "Cylinder", "x": 570, "z": -226, "r": 80, "y_min": 4650, "y_max": 4780 },
+                    "horizon": 120
+                  }
+                }
+              ]
             }
           }
         ]
@@ -2441,7 +2468,8 @@
           "stage_bonus": 40,
           "directive_weights": {
             "Tech::FastExit": 18.0,
-            "Pole::Climb": 2.0
+            "Pole::Climb": 2.0,
+            "Inverse::DynLaunch": 20.0
           },
           "directive_rules": [
             {
@@ -2705,6 +2733,26 @@
               "rng_buckets": 12,
               "gt_mod": 0,
               "target_seeds_file": "basins/jp_hmc100c_rel2205.json"
+            }
+          },
+          {
+            "kind": "DynPlatformRide",
+            "name": "HMCElevatorLaunch",
+            "params": {
+              "level": 7, "area": 1, "grid_log2": 0,
+              "behavior": "bhvHmcElevatorPlatform", "slot": 109,
+              "dest": [-3533, -700, -7040], "dest_radius": 250, "max_dist": 1200,
+              "silent_if_star": ["HMC:7"],
+              "bound_directives": [
+                {
+                  "kind": "Inverse::DynLaunch", "weight": 30,
+                  "target": {
+                    "kind": "DynLaunch", "platform_bhv": "bhvHmcElevatorPlatform", "slot": 109,
+                    "dest": { "kind": "Cylinder", "x": -3533, "z": -7040, "r": 200, "y_min": -850, "y_max": -550 },
+                    "horizon": 120
+                  }
+                }
+              ]
             }
           }
         ]
@@ -5727,7 +5775,8 @@
             "Object::Break": 4.0,
             "Tech::LedgeSkip": 6.0,
             "Tech::RrCarpetBlj": 8.0,
-            "RrCarpet::Ride": 0.5
+            "RrCarpet::Ride": 0.0,
+            "Inverse::DynLaunch": 35.0
           }
         },
         "children": [
@@ -5936,6 +5985,46 @@
               "grid_log2": 0,
               "yaw_sectors": 0
             }
+          },
+          {
+            "kind": "DynPlatformRide",
+            "name": "RRTransferLaunch",
+            "params": {
+              "level": 15, "area": 1, "grid_log2": 0,
+              "behavior": "bhvPlatformOnTrack", "slot": 120,
+              "dest": [1580, 1000, -180], "dest_radius": 120, "max_dist": 850,
+              "silent_if_star": ["RR:1"],
+              "bound_directives": [
+                {
+                  "kind": "Inverse::DynLaunch", "weight": 35,
+                  "target": {
+                    "kind": "DynLaunch", "platform_bhv": "bhvPlatformOnTrack", "slot": 120,
+                    "dest": { "kind": "Box", "min": [1460, 920, -300], "max": [1700, 1080, -60] },
+                    "horizon": 240
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "kind": "DynPlatformRide",
+            "name": "RRHouseLaunch",
+            "params": {
+              "level": 15, "area": 1, "grid_log2": 0,
+              "behavior": "bhvPlatformOnTrack", "slot": 118,
+              "dest": [-997, 1690, -117], "dest_radius": 120, "max_dist": 850,
+              "silent_if_star": ["RR:2"],
+              "bound_directives": [
+                {
+                  "kind": "Inverse::DynLaunch", "weight": 35,
+                  "target": {
+                    "kind": "DynLaunch", "platform_bhv": "bhvPlatformOnTrack", "slot": 118,
+                    "dest": { "kind": "Box", "min": [-1087, 1610, -207], "max": [-907, 1770, -27] },
+                    "horizon": 240
+                  }
+                }
+              ]
+            }
           }
         ]
       },
@@ -5978,7 +6067,8 @@
             "BlueCoinSwitch::Press": 18.0,
             "BlueCoinSwitch::Pound": 18.0,
             "BlueCoinSwitch::Run": 18.0,
-            "RedCoin::Next": 22.0
+            "RedCoin::Next": 22.0,
+            "Inverse::DynLaunch": 20.0
           },
           "progress": {
             "kind": "axis",
@@ -6245,6 +6335,26 @@
                 }
               }
             ]
+          },
+          {
+            "kind": "DynPlatformRide",
+            "name": "TTCElevatorLaunch",
+            "params": {
+              "level": 14, "area": 1, "grid_log2": 0,
+              "behavior": "bhvTTCElevator",
+              "dest": [200, -1400, -600], "dest_radius": 250, "max_dist": 1200,
+              "silent_if_star": ["TTC:7"],
+              "bound_directives": [
+                {
+                  "kind": "Inverse::DynLaunch", "weight": 30,
+                  "target": {
+                    "kind": "DynLaunch", "platform_bhv": "bhvTTCElevator",
+                    "dest": { "kind": "Cylinder", "x": 200, "z": -600, "r": 200, "y_min": -1600, "y_max": -1200 },
+                    "horizon": 120
+                  }
+                }
+              ]
+            }
           }
         ]
       },
