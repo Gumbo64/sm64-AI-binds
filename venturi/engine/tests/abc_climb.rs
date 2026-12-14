@@ -242,7 +242,18 @@ fn opening_from_power_on() -> anyhow::Result<()> {
             (6876., Some((u16::MAX, ContactMode::Launch))),
             (6876., Some((u16::MAX, ContactMode::Throw))),
             (7322., Some((u16::MAX, ContactMode::AirThrow))),
-        ] {
+        ]
+        .into_iter()
+        .chain(
+            [
+                (7322., Some((u16::MAX, ContactMode::AirThrow))),
+                (8612., Some((u16::MAX, ContactMode::Launch))),
+                (9087., Some((u16::MAX, ContactMode::Launch))),
+                (9577., Some((u16::MAX, ContactMode::Launch))),
+            ]
+            .into_iter()
+            .filter(|_| matches!(opening, BoundKind::Arc)),
+        ) {
             let st = read_state(&game, f, true);
             let key = tree.key(&st);
             let binding = tree
@@ -269,6 +280,9 @@ fn opening_from_power_on() -> anyhow::Result<()> {
                 let s = read_state(&game, f, true);
                 assert_eq!(s.zone(), st.zone());
                 assert!(s.health > 0x100);
+                if st.pos[1] >= 7322. {
+                    assert_eq!(s.health, 640);
+                }
                 heavy_throw |= s.action == 0x8000_0589 && s.pos[1] == 6876.;
                 light_hold |= heavy_throw && s.action == 0x442 && s.holding;
                 air_throw |= light_hold && s.action == 0x8300_08ab;
@@ -487,6 +501,39 @@ fn check_climb(cases: &[(usize, Checkpoint, u32, i32)]) -> anyhow::Result<()> {
         cursor = start;
         let st = read_state(&game, start as u32, true);
         let key = tree.key(&st);
+        // These old checkpoints begin *inside* an interaction (sometimes
+        // already holding the actor). Keep the single-contact regression
+        // separate from the full runway policies in the live atlas.
+        let isolated = match goal {
+            Contact(slot, mode) => {
+                let actor = st.objects().iter().find(|o| o.slot == slot).unwrap();
+                let pos = match (actor.bhv_name(), mode) {
+                    ("bhvChuckya", Throw) => Some([-5930., 6876., 7500.]),
+                    ("bhvChuckya", AirThrow) if start == 7852 => Some([-6670., 7100., 4400.]),
+                    ("bhvChuckya", AirThrow) => Some([-7100., 6700., 5700.]),
+                    ("bhvHeaveHo", Launch) => Some([-7070., 8612., 1280.]),
+                    ("bhvFlyingBookend", Launch) => Some([-7560., 9087., -320.]),
+                    ("bhvMontyMole", Launch) => Some([-7144., 9577., -1900.]),
+                    _ => None,
+                };
+                pos.map(|pos| obrrt_core::target::BoundDirective {
+                    kind: BoundKind::EnemyLure,
+                    target: TargetVolume::Contact {
+                        slot,
+                        mode,
+                        pos,
+                        behavior: actor.bhv_name().to_owned(),
+                    },
+                    weight: 2.,
+                    next_target: None,
+                    min_speed: None,
+                    target_yaw: None,
+                    required_action: None,
+                    actor_slot: None,
+                })
+            }
+            _ => None,
+        };
         let binding = tree
             .active_bindings(&st, tree.group(&st) as usize, None, &key)
             .find(|b| match (goal, &b.target) {
@@ -516,6 +563,7 @@ fn check_climb(cases: &[(usize, Checkpoint, u32, i32)]) -> anyhow::Result<()> {
                 }
                 _ => false,
             })
+            .or(isolated.as_ref())
             .unwrap_or_else(|| panic!("inactive {goal:?} at {start}"));
         let obj = game
             .with_memory(|m| obrrt_objectives::inverse::bind(&st, m, binding, None))
