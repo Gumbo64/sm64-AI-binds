@@ -99,15 +99,18 @@ fn existing_climbs() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn play(g: &mut SM64Game, s: &mut St, segments: &[(usize, f32, u16, f32)]) -> anyhow::Result<()> {
+fn play(
+    g: &mut SM64Game,
+    s: &mut St,
+    rec: &mut Vec<GamePad>,
+    segments: &[(usize, f32, u16, f32)],
+) -> anyhow::Result<()> {
     for &(ticks, degrees, button, mag) in segments {
         for _ in 0..ticks {
             let a = degrees.to_radians() - s.cam_yaw as f32 * std::f32::consts::TAU / 65536.;
-            g.step_game(GamePad::new(
-                button,
-                (a.sin() * mag) as i8,
-                (-a.cos() * mag) as i8,
-            ))?;
+            let pad = GamePad::new(button, (a.sin() * mag) as i8, (-a.cos() * mag) as i8);
+            g.step_game(pad)?;
+            rec.push(pad);
             *s = read_state(g, s.frame + 1, true);
             assert_ne!(s.action, GRAB);
         }
@@ -118,7 +121,9 @@ fn play(g: &mut SM64Game, s: &mut St, segments: &[(usize, f32, u16, f32)]) -> an
 #[test]
 fn wf_tower_elevators_dynlaunch() -> anyhow::Result<()> {
     let mut g = game()?;
-    for &p in &movie(WR)?[..17369] {
+    let prefix = movie(WR)?;
+    let mut base_rec = prefix[..17369].to_vec();
+    for &p in &base_rec {
         g.step_game(p)?;
     }
     let mut s = read_state(&g, 17369, true);
@@ -128,6 +133,7 @@ fn wf_tower_elevators_dynlaunch() -> anyhow::Result<()> {
     play(
         &mut g,
         &mut s,
+        &mut base_rec,
         &[
             (23, -140., A, 100.),
             (46, 0., Z, 0.),
@@ -146,11 +152,13 @@ fn wf_tower_elevators_dynlaunch() -> anyhow::Result<()> {
     for rising in [false, true] {
         g.load_state(&checkpoint)?;
         s = read_state(&g, 17566, true);
+        let mut rec = base_rec.clone();
         if rising {
             // Re-board while the lift is already moving at +5 u/tick.
             play(
                 &mut g,
                 &mut s,
+                &mut rec,
                 &[
                     (18, 0., 0, 0.),
                     (1, -36., 0, 100.),
@@ -209,6 +217,7 @@ fn wf_tower_elevators_dynlaunch() -> anyhow::Result<()> {
             }
             let prev = s;
             g.step_game(p)?;
+            rec.push(p);
             let t = i as u16 + 1;
             s = read_state(&g, prev.frame + 1, true);
             let o = s.objects().iter().find(|o| o.slot == 146).unwrap();
@@ -238,6 +247,12 @@ fn wf_tower_elevators_dynlaunch() -> anyhow::Result<()> {
         assert_eq!(s.floor_obj, Some(56));
         assert!(goal.contains(s.pos) && !s.action_has(ACT_FLAG_AIR));
         assert_eq!((s.frame, s.pos[1]), (17641, 5376.));
+        if rising
+            && let Ok(out) = std::env::var("WF_ELEVATOR_OUT")
+            && !out.is_empty()
+        {
+            venturi::speed::write_m64(&out, &rec)?;
+        }
 
         // Same crouch one tick earlier. Check the actual apex in WASM.
         g.load_state(&early.unwrap())?;
