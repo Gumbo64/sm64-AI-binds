@@ -1308,6 +1308,15 @@ pub fn lip_window(
     out
 }
 
+/// Classify the actual support and overhead surfaces, including a moving
+/// support under a static lip. None means there is no floor at the probe.
+pub fn lip_contact_live(mem: &[u8], [x, y, z]: Point) -> Option<Lip> {
+    use obrrt_core::geo::{find_ceil_live, find_floor_live};
+    let bottom = find_floor_live(mem, x, y, z)?.hit.y;
+    let top = find_ceil_live(mem, x, bottom + 80., z);
+    Some(classify(top.map(|c| c.hit.y), bottom))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1900,4 +1909,14 @@ mod tests {
         // Below the lava no correction helps.
         assert_eq!(s([0.32, 0.80, 0.42], 3514), None);
     }
+}
+
+#[test]
+fn live_lip_on_moving_support() {
+    let m = super::quarter_step::moving_fixture();
+    assert_eq!(
+        lip_contact_live(&m, [65536. + 100., 0., 100.]),
+        Some(Lip::Squish(120.))
+    );
+    assert_eq!(lip_contact_live(&m, [800., 0., 800.]), None);
 }

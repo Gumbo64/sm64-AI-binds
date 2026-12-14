@@ -31,6 +31,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use crate::{St, dist};
+use crate::target::{Point, add, dot, scale, sub};
 
 /// Grid spacing of floor samples.
 pub const CELL: f32 = 100.0;
@@ -116,8 +117,8 @@ fn col_index(ix: i32, iz: i32) -> usize {
     ((ix + HALF) * SIDE + (iz + HALF)) as usize
 }
 
-/// A static floor triangle: vertices, normal, type.
-#[derive(Clone)]
+/// A collision triangle with vertices, normal and surface type.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Tri {
     pub v: [[f32; 3]; 3],
     pub n: [f32; 3],
@@ -663,34 +664,21 @@ fn read_partition(m: &[u8], base: usize, list: usize, include: impl Fn(usize) ->
     let mut seen = HashSet::new();
     let mut tris = Vec::new();
     for cell in 0..CELLS * CELLS {
-        let head = base + cell * 24 + list * crate::layout::SURFACE_NODE_SIZE;
-        let mut node = rd_u32(m, head).unwrap_or(0);
-        let mut guard = 0;
-        while node != 0 && guard < 100_000 {
-            guard += 1;
-            let Some(surf) = rd_u32(m, node as usize + 4) else { break };
-            if surf != 0 && seen.insert(surf) && include(surf as usize) {
-                let s = surf as usize;
-                let v = |k: usize| -> Option<[f32; 3]> {
-                    Some([rd_i16(m, s + k)? as f32, rd_i16(m, s + k + 2)? as f32, rd_i16(m, s + k + 4)? as f32])
-                };
-                if let (Some(kind), Some(a), Some(b), Some(c), Some(nx), Some(ny), Some(nz)) =
-                    (rd_i16(m, s), v(0x0A), v(0x10), v(0x16), rd_f32(m, s + 0x1C), rd_f32(m, s + 0x20), rd_f32(m, s + 0x24))
-                {
-                    tris.push(Tri { v: [a, b, c], n: [nx, ny, nz], kind, room: rd_i8(m, s + SURFACE_ROOM).unwrap_or(0) });
+        for surf in surfaces(m, base, cell, list) {
+            if seen.insert(surf) && include(surf as usize) {
+                if let Some(tri) = read_tri(m, surf as usize) {
+                    tris.push(tri);
                 }
             }
-            node = rd_u32(m, node as usize).unwrap_or(0);
         }
     }
     (tris, seen)
 }
 
 // ---------------------------------------------------------------------------
-// Point queries on the static partition (read-only; find_floor / find_ceil,
-// surface_collision.c, without the dynamic (object) partition).
+// Read-only floor and ceiling queries (surface_collision.c).
 
-/// A static surface found by [`floor_at`] or [`ceil_at`].
+/// A surface found by a floor or ceiling query.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SurfHit {
     /// The surface's height at the queried (x, z).
@@ -714,47 +702,69 @@ fn cell_of(x: i32, z: i32) -> Option<usize> {
     Some((cz * NUM_CELLS as i32 + cx) as usize)
 }
 
-/// Walks one static list (`list` = SPATIAL_PARTITION_*) of a cell, returning
-/// the first surface that `accept`s (x, z) and its height, as
-/// find_floor_from_list / find_ceil_from_list do (first match, not the
-/// best one: lists are sorted by height when loaded). `floor` picks the
-/// lateral test's sign.
-fn first_in_list(m: &[u8], cell: usize, list: u32, x: i32, y: i32, z: i32, floor: bool) -> Option<SurfHit> {
+fn within_xz([[x1, z1], [x2, z2], [x3, z3]]: [[i32; 2]; 3], x: i32, z: i32, floor: bool) -> bool {
+    // Wrapping s32 edge tests from surface_collision.c.
+    let inside = |xa: i32, za: i32, xb: i32, zb: i32| {
+        let d = (za - z)
+            .wrapping_mul(xb - xa)
+            .wrapping_sub((xa - x).wrapping_mul(zb - za));
+        if floor { d >= 0 } else { d <= 0 }
+    };
+    inside(x1, z1, x2, z2) && inside(x2, z2, x3, z3) && inside(x3, z3, x1, z1)
+}
+
+/// Return the first accepted surface in loader order. The floor and ceiling
+/// lists use opposite winding for their lateral bounds.
+fn first_in_list(
+    m: &[u8],
+    base: usize,
+    cell: usize,
+    [x, y, z]: [i32; 3],
+    floor: bool,
+    camera: bool,
+) -> Option<SurfHit> {
     use crate::layout::*;
-    let head = partition() + cell * SPATIAL_PARTITION_CELL_SIZE + list as usize * SURFACE_NODE_SIZE;
-    let mut node = rd_u32(m, head)?;
-    let mut guard = 0;
-    while node != 0 && guard < 100_000 {
-        guard += 1;
-        let surf = rd_u32(m, node as usize + 4)?;
-        node = rd_u32(m, node as usize)?;
+    let list = if floor {
+        SPATIAL_PARTITION_FLOORS
+    } else {
+        SPATIAL_PARTITION_CEILS
+    };
+    for surf in surfaces(m, base, cell, list as usize) {
         let s = surf as usize;
         let vx = |k: usize| rd_i16(m, s + 0x0A + 6 * k).map(|v| v as i32);
         let vz = |k: usize| rd_i16(m, s + 0x0A + 6 * k + 4).map(|v| v as i32);
         let (x1, z1, x2, z2, x3, z3) = (vx(0)?, vz(0)?, vx(1)?, vz(1)?, vx(2)?, vz(2)?);
-        // Lateral bounds, in s32 like the game (wrapping as on the target).
-        let side = |za: i32, xa: i32, zb: i32, xb: i32| {
-            (za.wrapping_sub(z)).wrapping_mul(xb.wrapping_sub(xa)).wrapping_sub((xa.wrapping_sub(x)).wrapping_mul(zb.wrapping_sub(za)))
-        };
-        let outside = |v: i32| if floor { v < 0 } else { v > 0 };
-        if outside(side(z1, x1, z2, x2)) || outside(side(z2, x2, z3, x3)) || outside(side(z3, x3, z1, x1)) {
+        if !within_xz([[x1, z1], [x2, z2], [x3, z3]], x, z, floor) {
             continue;
         }
         let kind = rd_i16(m, s + SURFACE_type)?;
-        if kind as u32 == SURFACE_CAMERA_BOUNDARY {
+        if (camera && m[s + 4] & 2 != 0) || (!camera && kind as u32 == SURFACE_CAMERA_BOUNDARY) {
             continue;
         }
-        let n = [rd_f32(m, s + SURFACE_normal)?, rd_f32(m, s + SURFACE_normal_y)?, rd_f32(m, s + SURFACE_normal + 8)?];
+        let n = [
+            rd_f32(m, s + SURFACE_normal)?,
+            rd_f32(m, s + SURFACE_normal_y)?,
+            rd_f32(m, s + SURFACE_normal + 8)?,
+        ];
         let oo = rd_f32(m, s + SURFACE_originOffset)?;
         if n[1] == 0.0 {
             continue;
         }
         let height = -(x as f32 * n[0] + n[2] * z as f32 + oo) / n[1];
-        let reject = if floor { y as f32 - (height + -78.0) < 0.0 } else { y as f32 - (height - -78.0) > 0.0 };
+        let reject = if floor {
+            y as f32 - (height + -78.0) < 0.0
+        } else {
+            y as f32 - (height - -78.0) > 0.0
+        };
         if reject {
             continue;
         }
-        return Some(SurfHit { y: height, kind, normal: n, addr: surf });
+        return Some(SurfHit {
+            y: height,
+            kind,
+            normal: n,
+            addr: surf,
+        });
     }
     None
 }
@@ -770,12 +780,12 @@ fn s16_of(v: f32) -> i32 {
 /// one under it (height - 200) as the game does. `None` where the game
 /// returns -11000.
 pub fn floor_at(m: &[u8], x: f32, y: f32, z: f32) -> Option<SurfHit> {
-    use crate::layout::{SPATIAL_PARTITION_FLOORS, SURFACE_INTANGIBLE};
+    use crate::layout::SURFACE_INTANGIBLE;
     let (x, y, z) = (s16_of(x), s16_of(y), s16_of(z));
     let cell = cell_of(x, z)?;
-    let hit = first_in_list(m, cell, SPATIAL_PARTITION_FLOORS, x, y, z, true)?;
+    let hit = first_in_list(m, partition(), cell, [x, y, z], true, false)?;
     if hit.kind as u32 == SURFACE_INTANGIBLE {
-        return first_in_list(m, cell, SPATIAL_PARTITION_FLOORS, x, (hit.y - 200.0) as i32, z, true);
+        return first_in_list(m, partition(), cell, [x, (hit.y - 200.0) as i32, z], true, false);
     }
     Some(hit)
 }
@@ -786,7 +796,7 @@ pub fn floor_at(m: &[u8], x: f32, y: f32, z: f32) -> Option<SurfHit> {
 /// + 80 (vec3f_find_ceil in perform_ground_step / perform_air_step). `None` where the game returns 20000.
 pub fn ceil_at(m: &[u8], x: f32, y: f32, z: f32) -> Option<SurfHit> {
     let (x, y, z) = (s16_of(x), s16_of(y), s16_of(z));
-    first_in_list(m, cell_of(x, z)?, crate::layout::SPATIAL_PARTITION_CEILS, x, y, z, false)
+    first_in_list(m, partition(), cell_of(x, z)?, [x, y, z], false, false)
 }
 
 fn building() -> &'static Mutex<HashSet<Zone>> {
@@ -1205,6 +1215,682 @@ pub fn air_hit_wall(zone: Zone, pos: [f32; 3], yaw: i16) -> Option<AirWallHit> {
     air_hit_wall_risk(&walls, pos, yaw)
 }
 
+// Live Mario collision queries and offline phase samples.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SurfaceSource {
+    Static,
+    Dynamic { obj_slot: usize },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LiveHit {
+    pub hit: SurfHit,
+    pub source: SurfaceSource,
+}
+
+/// Snapshot of a loaded Surface. addr identifies the original surface only on this frame.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Face {
+    pub tri: Tri,
+    pub source: SurfaceSource,
+    pub addr: u32,
+    pub origin_offset: f32,
+    pub lower_y: i16,
+    pub upper_y: i16,
+    pub min_y: i16,
+    pub max_y: i16,
+}
+
+fn dynamic_partition() -> usize {
+    crate::layout::addrs().gDynamicSurfacePartition as usize
+}
+
+fn source(m: &[u8], s: usize, dynamic: bool) -> Option<SurfaceSource> {
+    use crate::layout::*;
+    if !dynamic {
+        return Some(SurfaceSource::Static);
+    }
+    let offset = rd_u32(m, s + SURFACE_OBJECT)?.checked_sub(addrs().gObjectPool)? as usize;
+    let obj_slot = offset / OBJECT_SIZE;
+    (offset % OBJECT_SIZE == 0 && obj_slot < OBJECT_POOL_CAPACITY as usize)
+        .then_some(SurfaceSource::Dynamic { obj_slot })
+}
+
+// Resolve globals missing from the generated layout once per ROM.
+struct CollisionGlobals {
+    current: usize,
+    mario: usize,
+    camera: usize,
+    intangible: usize,
+}
+
+fn collision_globals() -> &'static CollisionGlobals {
+    use crate::version::{Version, current};
+    use sm64_binds::portable::{Build, Portable};
+    static US: OnceLock<CollisionGlobals> = OnceLock::new();
+    static JP: OnceLock<CollisionGlobals> = OnceLock::new();
+    let (cache, build) = match current() {
+        Version::Us => (&US, Build::Headless),
+        Version::Jp => (&JP, Build::HeadlessJp),
+    };
+    cache.get_or_init(|| {
+        let addr = |name: &str| {
+            let i = (0..Portable::var_count(build))
+                .find(|&i| Portable::var_name_of(i, build).ends_with(name))
+                .expect("collision global in sm64-binds layout");
+            Portable::var_at(i, build).0 as usize
+        };
+        CollisionGlobals {
+            current: addr(":gCurrentObject"),
+            mario: addr(":gMarioObject"),
+            camera: addr(":gCheckingSurfaceCollisionsForCamera"),
+            intangible: addr(":gFindFloorIncludeSurfaceIntangible"),
+        }
+    })
+}
+
+fn live_height(m: &[u8], x: f32, y: f32, z: f32, floor: bool) -> Option<LiveHit> {
+    let (x, y, z) = (s16_of(x), s16_of(y), s16_of(z));
+    let cell = cell_of(x, z)?;
+    let globals = collision_globals();
+    let camera = rd_i16(m, globals.camera).unwrap_or(0) != 0;
+    let query = |base, y| first_in_list(m, base, cell, [x, y, z], floor, camera);
+    let mut fixed = query(partition(), y);
+    let mut height = fixed.map_or(if floor { -11000. } else { 20000. }, |h| h.y);
+    if floor
+        && rd_i16(m, globals.intangible).unwrap_or(0) == 0
+        && fixed.is_some_and(|h| h.kind as u32 == crate::layout::SURFACE_INTANGIBLE)
+    {
+        fixed = query(partition(), (height - 200.) as i32);
+        // The engine retains the intangible height for comparison even on a null retry.
+        if let Some(h) = fixed {
+            height = h.y;
+        }
+    }
+    if let Some(hit) = query(dynamic_partition(), y) {
+        if (floor && hit.y > height) || (!floor && hit.y < height) {
+            return Some(LiveHit {
+                source: source(m, hit.addr as usize, true)?,
+                hit,
+            });
+        }
+    }
+    fixed.map(|hit| LiveHit {
+        hit,
+        source: SurfaceSource::Static,
+    })
+}
+
+/// Live floor check. Static surfaces win ties. Leaves the one-shot intangible flag intact.
+pub fn find_floor_live(m: &[u8], x: f32, y: f32, z: f32) -> Option<LiveHit> {
+    live_height(m, x, y, z, true)
+}
+/// Supply the actual query height (normally floor + 80).
+pub fn find_ceil_live(m: &[u8], x: f32, y: f32, z: f32) -> Option<LiveHit> {
+    live_height(m, x, y, z, false)
+}
+
+fn surfaces(m: &[u8], base: usize, cell: usize, list: usize) -> impl Iterator<Item = u32> + '_ {
+    use crate::layout::*;
+    let mut node = rd_u32(
+        m,
+        base + cell * SPATIAL_PARTITION_CELL_SIZE + list * SURFACE_NODE_SIZE,
+    )
+    .unwrap_or(0);
+    std::iter::from_fn(move || {
+        if node == 0 {
+            return None;
+        }
+        let s = rd_u32(m, node as usize + 4)?;
+        node = rd_u32(m, node as usize)?;
+        (s != 0).then_some(s)
+    })
+    .take(100_000)
+}
+
+fn read_tri(m: &[u8], s: usize) -> Option<Tri> {
+    let v = |k: usize| {
+        Some([
+            rd_i16(m, s + k)? as f32,
+            rd_i16(m, s + k + 2)? as f32,
+            rd_i16(m, s + k + 4)? as f32,
+        ])
+    };
+    Some(Tri {
+        v: [v(10)?, v(16)?, v(22)?],
+        n: [rd_f32(m, s + 28)?, rd_f32(m, s + 32)?, rd_f32(m, s + 36)?],
+        kind: rd_i16(m, s)?,
+        room: rd_i8(m, s + SURFACE_ROOM)?,
+    })
+}
+
+fn read_face(m: &[u8], addr: u32, source: SurfaceSource) -> Option<Face> {
+    let s = addr as usize;
+    let tri = read_tri(m, s)?;
+    let ys = tri.v.map(|v| v[1] as i16);
+    Some(Face {
+        addr,
+        source,
+        tri,
+        origin_offset: rd_f32(m, s + 40)?,
+        lower_y: rd_i16(m, s + 6)?,
+        upper_y: rd_i16(m, s + 8)?,
+        min_y: *ys.iter().min()?,
+        max_y: *ys.iter().max()?,
+    })
+}
+
+/// First four references, plus the total count and the position after *all* pushes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WallContacts {
+    pub pos: Point,
+    pub count: usize,
+    pub walls: [Option<Face>; 4],
+}
+
+fn wall_offset(face: &Face, p: Point, r: f32, x_proj: bool) -> Option<f32> {
+    let t = &face.tri;
+    let y = p[1];
+    if y < face.lower_y as f32 || y > face.upper_y as f32 {
+        return None;
+    }
+    let d = dot(t.n, p) + face.origin_offset;
+    if d.abs() > r {
+        return None;
+    }
+    let w = |v: Point| if x_proj { -v[2] } else { v[0] };
+    let positive = t.n[if x_proj { 0 } else { 2 }] > 0.;
+    for i in 0..3 {
+        let (a, b) = (t.v[i], t.v[(i + 1) % 3]);
+        let side = (a[1] - y) * (w(b) - w(a)) - (w(a) - w(p)) * (b[1] - a[1]);
+        if (positive && side > 0.) || (!positive && side < 0.) {
+            return None;
+        }
+    }
+    Some(d)
+}
+
+/// Current object and camera context. Only the cell indices wrap for walls.
+pub fn find_walls_live(m: &[u8], pos: Point, offset_y: f32, radius: f32) -> WallContacts {
+    use crate::layout::*;
+    let globals = collision_globals();
+    let object = rd_u32(m, globals.current).unwrap_or(0);
+    let camera = rd_i16(m, globals.camera).unwrap_or(0) != 0;
+    let through = object != 0
+        && (rd_i16(m, object as usize + OBJ_activeFlags).unwrap_or(0) & 0x40 != 0
+            || (Some(object) == rd_u32(m, globals.mario) && mario_vanished(m)));
+    wall_query(m, pos, offset_y, radius, camera, through)
+}
+
+fn mario_vanished(m: &[u8]) -> bool {
+    use crate::layout::*;
+    rd_u32(m, addrs().gMarioStates as usize + MARIO_flags).unwrap_or(0) & 2 != 0
+}
+
+/// Probe as Mario even between updates, when gCurrentObject may be another actor.
+pub fn mario_walls_live(m: &[u8], pos: Point, offset_y: f32, radius: f32) -> WallContacts {
+    wall_query(m, pos, offset_y, radius, false, mario_vanished(m))
+}
+
+fn wall_query(
+    m: &[u8],
+    pos: Point,
+    offset_y: f32,
+    radius: f32,
+    camera: bool,
+    through: bool,
+) -> WallContacts {
+    let mut out = WallContacts {
+        pos,
+        count: 0,
+        walls: [const { None }; 4],
+    };
+    let Some(cell) = cell_of(s16_of(pos[0]), s16_of(pos[2])) else {
+        return out;
+    };
+    let r = radius.min(200.);
+    for (base, dynamic) in [(dynamic_partition(), true), (partition(), false)] {
+        // The local position stays fixed within one list.
+        let mut p = out.pos;
+        p[1] += offset_y;
+        for addr in surfaces(m, base, cell, 2) {
+            let s = addr as usize;
+            if rd_i16(m, s + 6).is_none_or(|v| p[1] < v as f32)
+                || rd_i16(m, s + 8).is_none_or(|v| p[1] > v as f32)
+            {
+                continue;
+            }
+            let Some(face) = source(m, s, dynamic).and_then(|src| read_face(m, addr, src)) else {
+                continue;
+            };
+            let skip = if camera {
+                m[s + 4] & 2 != 0
+            } else {
+                face.tri.kind as u32 == crate::layout::SURFACE_CAMERA_BOUNDARY
+                    || (through && face.tri.kind == 0x7b)
+            };
+            if skip {
+                continue;
+            }
+            let Some(d) = wall_offset(&face, p, r, m[s + 4] & 8 != 0) else {
+                continue;
+            };
+            for i in [0, 2] {
+                out.pos[i] += face.tri.n[i] * (r - d);
+            }
+            if out.count < 4 {
+                out.walls[out.count] = Some(face)
+            }
+            out.count += 1;
+        }
+    }
+    out
+}
+
+fn collect_faces(m: &[u8], slot: Option<usize>, lo: Point, hi: Point) -> Vec<Face> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    // Project the requested interval onto the central PU. A span wider than the
+    // playable region can cover two partial copies, so test overlap per cell.
+    let overlaps = |i: usize, a: f32, b: f32| {
+        let k = ((lo[i] - b) / 65536.).ceil();
+        a + k * 65536. <= hi[i]
+    };
+    let cells = |i| {
+        std::array::from_fn::<_, CELLS, _>(|c| {
+            let a = c as f32 * 1024. - 8192.;
+            overlaps(i, a.max(-8191.), a + 1023.)
+        })
+    };
+    let (xs, zs) = (cells(0), cells(2));
+    for (base, dynamic) in [(dynamic_partition(), true), (partition(), false)] {
+        if !dynamic && slot.is_some() {
+            break;
+        }
+        for (z, &ok) in zs.iter().enumerate() {
+            if !ok {
+                continue;
+            }
+            for (x, &ok) in xs.iter().enumerate() {
+                if !ok {
+                    continue;
+                }
+                for list in 0..3 {
+                    for addr in surfaces(m, base, z * CELLS + x, list) {
+                        let Some(src) = source(m, addr as usize, dynamic) else {
+                            continue;
+                        };
+                        if slot.is_some_and(|obj_slot| src != SurfaceSource::Dynamic { obj_slot })
+                            || !seen.insert(addr)
+                        {
+                            continue;
+                        }
+                        let Some(face) = read_face(m, addr, src) else {
+                            continue;
+                        };
+                        if (0..3).all(|i| {
+                            let v = face.tri.v.map(|p| p[i]);
+                            overlaps(
+                                i,
+                                v.into_iter().fold(f32::INFINITY, f32::min),
+                                v.into_iter().fold(f32::NEG_INFINITY, f32::max),
+                            )
+                        }) {
+                            out.push(face)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Deduplicated triangle bounds overlapping the inclusive s16 query box.
+/// Returned vertices remain in the original partition coordinate system.
+pub fn live_faces_in_aabb(m: &[u8], lo: Point, hi: Point) -> Vec<Face> {
+    if (0..3).any(|i| lo[i] > hi[i] || !lo[i].is_finite() || !hi[i].is_finite()) {
+        return Vec::new();
+    }
+    collect_faces(m, None, lo.map(f32::trunc), hi.map(f32::trunc))
+}
+
+/// Loaded floors, ceilings and walls belonging to a frame-local pool slot.
+pub fn live_surfaces_for_object(m: &[u8], obj_slot: usize) -> Vec<Face> {
+    collect_faces(m, Some(obj_slot), [-32768.; 3], [32767.; 3])
+}
+
+/// World origin and orthonormal world-space local axes (columns).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RigidPose {
+    pub pos: Point,
+    pub axes: [Point; 3],
+}
+
+impl RigidPose {
+    pub const IDENTITY: Self = Self {
+        pos: [0.; 3],
+        axes: [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+    };
+    pub fn translated(pos: Point) -> Self {
+        Self {
+            pos,
+            ..Self::IDENTITY
+        }
+    }
+    fn local(self, p: Point) -> Point {
+        self.axes.map(|a| dot(a, sub(p, self.pos)))
+    }
+    fn world(self, [x, y, z]: Point) -> Point {
+        add(
+            add(
+                add(scale(self.axes[0], x), scale(self.axes[1], y)),
+                scale(self.axes[2], z),
+            ),
+            self.pos,
+        )
+    }
+}
+fn cross(a: Point, b: Point) -> Point {
+    std::array::from_fn(|i| {
+        let (j, k) = ((i + 1) % 3, (i + 2) % 3);
+        a[j] * b[k] - a[k] * b[j]
+    })
+}
+fn normalized(v: Point) -> Option<Point> {
+    let len = dot(v, v).sqrt();
+    (len > 0. && len.is_finite()).then(|| scale(v, 1. / len))
+}
+
+/// Offsets are world units. Angles (including max_tilt from upright) are radians.
+/// For rotation/tilt supply faces relative to a reference pose centered at pivot.
+#[derive(Clone, Debug)]
+pub enum DynKinematicModel {
+    Linear1D {
+        axis: Point,
+        min_offset: f32,
+        max_offset: f32,
+    },
+    Rotate1D {
+        pivot: Point,
+        axis: Point,
+        angle_range: (f32, f32),
+    },
+    Tilt2D {
+        pivot: Point,
+        max_tilt: f32,
+    },
+    DiscreteCycle {
+        poses: Vec<RigidPose>,
+    },
+    FreeRigid {
+        min_pos: Point,
+        max_pos: Point,
+    },
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Phase {
+    Offset(f32),
+    Angle(f32),
+    NormalXZ(f32, f32),
+    Index(usize),
+    Rigid(RigidPose),
+}
+
+impl DynKinematicModel {
+    /// Absolute pose at a caller-sampled phase. Reject incompatible or out-of-range samples.
+    pub fn pose(&self, phase: Phase) -> Option<RigidPose> {
+        use DynKinematicModel::*;
+        match (self, phase) {
+            (
+                Linear1D {
+                    axis,
+                    min_offset,
+                    max_offset,
+                },
+                Phase::Offset(t),
+            ) if (*min_offset..=*max_offset).contains(&t) => {
+                Some(RigidPose::translated(scale(normalized(*axis)?, t)))
+            }
+            (
+                Rotate1D {
+                    pivot,
+                    axis,
+                    angle_range: (lo, hi),
+                },
+                Phase::Angle(t),
+            ) if (*lo..=*hi).contains(&t) => {
+                let u = normalized(*axis)?;
+                // Preserve exact cardinal table values before truncating to s16.
+                let quarter = std::f32::consts::FRAC_PI_2;
+                let turns = (t / quarter).round();
+                let (s, c) = if t == turns * quarter {
+                    [(0., 1.), (1., 0.), (0., -1.), (-1., 0.)][(turns as i32 & 3) as usize]
+                } else {
+                    t.sin_cos()
+                };
+                let axes = RigidPose::IDENTITY.axes.map(|e| {
+                    add(
+                        add(scale(e, c), scale(cross(u, e), s)),
+                        scale(u, dot(u, e) * (1. - c)),
+                    )
+                });
+                Some(RigidPose { pos: *pivot, axes })
+            }
+            (Tilt2D { pivot, max_tilt }, Phase::NormalXZ(x, z)) => {
+                let y = (1. - x * x - z * z).sqrt();
+                if !y.is_finite() || y.acos() > *max_tilt {
+                    return None;
+                }
+                let up = normalized([x, y, z])?;
+                // mtxf_align_terrain_normal with yaw zero.
+                let left = normalized(cross(up, [0., 0., 1.]))?;
+                Some(RigidPose {
+                    pos: *pivot,
+                    axes: [left, up, normalized(cross(left, up))?],
+                })
+            }
+            (DiscreteCycle { poses }, Phase::Index(i)) => poses.get(i).copied(),
+            (FreeRigid { min_pos, max_pos }, Phase::Rigid(p))
+                if (0..3).all(|i| (min_pos[i]..=max_pos[i]).contains(&p.pos[i])) =>
+            {
+                Some(p)
+            }
+            _ => None,
+        }
+    }
+}
+
+impl Face {
+    /// surface_load.c truncates vertices before the integer cross product.
+    /// Degenerate triangles do not enter the partition.
+    pub fn from_vertices(
+        vertices: [Point; 3],
+        kind: i16,
+        room: i8,
+        source: SurfaceSource,
+    ) -> Option<Self> {
+        let v = vertices.map(|p| p.map(|x| s16_of(x) as f32));
+        let [a, b, c] = v;
+        let u = sub(b, a).map(|x| x as i32);
+        let w = sub(c, b).map(|x| x as i32);
+        let n = normalized(std::array::from_fn(|i| {
+            let (j, k) = ((i + 1) % 3, (i + 2) % 3);
+            u[j].wrapping_mul(w[k])
+                .wrapping_sub(u[k].wrapping_mul(w[j])) as f32
+        }))?;
+        let ys = v.map(|p| p[1] as i16);
+        let min_y = *ys.iter().min()?;
+        let max_y = *ys.iter().max()?;
+        Some(Self {
+            tri: Tri { v, n, kind, room },
+            source,
+            addr: 0,
+            origin_offset: -dot(n, a),
+            min_y,
+            max_y,
+            lower_y: min_y.wrapping_sub(5),
+            upper_y: max_y.wrapping_add(5),
+        })
+    }
+}
+
+/// Reproject the original snapshot for every sample to avoid cumulative s16 loss.
+/// For exact non-integral rotations prefer local collision vertices over a rounded snapshot.
+pub fn transform_faces(faces: &[Face], from_pose: RigidPose, to_pose: RigidPose) -> Vec<Face> {
+    faces
+        .iter()
+        .filter_map(|f| {
+            let v = if from_pose == to_pose {
+                f.tri.v
+            } else {
+                f.tri.v.map(|p| to_pose.world(from_pose.local(p)))
+            };
+            let mut face = Face::from_vertices(v, f.tri.kind, f.tri.room, f.source)?;
+            face.addr = f.addr;
+            Some(face)
+        })
+        .collect()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContactKind {
+    Pinch,
+    StepOrBridge,
+    WallSkip,
+    SteepCeiling,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct KinematicContact {
+    pub phase: Phase,
+    pub probe: usize,
+    pub kind: ContactKind,
+    pub source: SurfaceSource,
+    pub other: Option<SurfaceSource>,
+    /// Vertical gap, step rise, or normal distance crossed for a wall skip.
+    pub distance: f32,
+}
+
+/// A single proposed quarter-step. Set both points equal for a vertical probe.
+#[derive(Debug, Clone, Copy)]
+pub struct ContactProbe {
+    pub start: Point,
+    pub end: Point,
+    pub wall_offset: f32,
+    pub radius: f32,
+}
+
+fn plane_height(f: &Face, p: Point) -> Option<f32> {
+    let [x, _, z] = p.map(s16_of);
+    cell_of(x, z)?;
+    let [nx, ny, nz] = f.tri.n;
+    let vertices = f.tri.v.map(|v| [v[0] as i32, v[2] as i32]);
+    if ny.abs() <= 0.01 || !within_xz(vertices, x, z, ny > 0.) {
+        return None;
+    }
+    Some(-(nx * x as f32 + nz * z as f32 + f.origin_offset) / ny)
+}
+
+/// Offline geometric candidates, independent of behavior timing and list priority.
+/// Supply surrounding surfaces without the original moving object. A step must
+/// connect two supports. A skip must cross a projected wall between clear probes.
+pub fn scan_kinematic_contacts(
+    model: &DynKinematicModel,
+    from: RigidPose,
+    moving: &[Face],
+    surroundings: &[Face],
+    phases: &[Phase],
+    probes: &[ContactProbe],
+) -> Vec<KinematicContact> {
+    let mut results = Vec::new();
+    for &phase in phases {
+        let Some(to) = model.pose(phase) else {
+            continue;
+        };
+        let mesh = transform_faces(moving, from, to);
+        for (probe, p) in probes.iter().enumerate() {
+            for f in &mesh {
+                if f.tri.kind as u32 == crate::layout::SURFACE_CAMERA_BOUNDARY {
+                    continue;
+                }
+                let mut emit = |kind, other, distance| {
+                    results.push(KinematicContact {
+                        phase,
+                        probe,
+                        kind,
+                        source: f.source,
+                        other,
+                        distance,
+                    })
+                };
+                if f.tri.n[1].abs() <= 0.01 {
+                    let a = add(p.start, [0., p.wall_offset, 0.]);
+                    let b = add(p.end, [0., p.wall_offset, 0.]);
+                    let da = dot(a, f.tri.n) + f.origin_offset;
+                    let db = dot(b, f.tri.n) + f.origin_offset;
+                    let proj = f.tri.n[0].abs() > 0.707;
+                    let r = p.radius.min(200.);
+                    if da * db < 0.
+                        && wall_offset(f, a, r, proj).is_none()
+                        && wall_offset(f, b, r, proj).is_none()
+                    {
+                        let at = add(a, scale(sub(b, a), da / (da - db)));
+                        if wall_offset(f, at, 0.01, proj).is_some() {
+                            emit(ContactKind::WallSkip, None, (da - db).abs());
+                        }
+                    }
+                    continue;
+                }
+                for g in surroundings {
+                    if g.tri.kind as u32 == crate::layout::SURFACE_CAMERA_BOUNDARY
+                        || g.tri.n[1].abs() <= 0.01
+                    {
+                        continue;
+                    }
+                    let other = Some(g.source);
+                    if f.tri.n[1] > 0. && g.tri.n[1] > 0. {
+                        for (a, b) in [(g, f), (f, g)] {
+                            if let (Some(y0), Some(y1)) =
+                                (plane_height(a, p.start), plane_height(b, p.end))
+                            {
+                                if (y0 - p.start[1]).abs() <= 78.
+                                    && (0. ..=78.).contains(&(y1 - y0))
+                                    && y1 <= p.end[1] + 78.
+                                {
+                                    emit(ContactKind::StepOrBridge, other, y1 - y0);
+                                    break;
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    let (floor, ceil) = if f.tri.n[1] > 0. { (f, g) } else { (g, f) };
+                    if floor.tri.n[1] < 0. {
+                        continue;
+                    }
+                    let (Some(bottom), Some(top)) =
+                        (plane_height(floor, p.end), plane_height(ceil, p.end))
+                    else {
+                        continue;
+                    };
+                    let gap = top - bottom;
+                    if !(0. ..160.).contains(&gap) || (bottom - p.end[1]).abs() > 78. {
+                        continue;
+                    }
+                    let steep = -ceil.tri.n[1] < 0.5;
+                    if steep || floor.tri.n[1] < 0.5 || ceil.source != SurfaceSource::Static {
+                        emit(ContactKind::Pinch, other, gap)
+                    }
+                    if steep {
+                        emit(ContactKind::SteepCeiling, other, gap)
+                    }
+                }
+            }
+        }
+    }
+    results
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1226,7 +1912,7 @@ mod tests {
     /// Fake memory holding one static floor (y 100, flat) and one ceiling
     /// (y 400, facing down) over the triangle (0,0)-(1000,0)-(0,1000)
     /// (cell (8, 8)), in the layout of surface_load.c.
-    fn fake_partition() -> Vec<u8> {
+    pub(super) fn fake_partition() -> Vec<u8> {
         use crate::layout::*;
         let mut m = vec![0u8; partition() + 16 * 16 * SPATIAL_PARTITION_CELL_SIZE + 0x1000];
         let base = partition() + 16 * 16 * SPATIAL_PARTITION_CELL_SIZE + 0x100;
@@ -1385,5 +2071,163 @@ mod tests {
         // On JP, steering yaw >= -8192 (e.g. -7000) stays <= 135 deg against the x-wall -> safe!
         let jp_safe = air_hit_wall_risk(&[z_wall, x_wall], pos, -7000).unwrap();
         assert!(!jp_safe.hits_wall, "yaw -7000 must clear the 135 deg bonk threshold (angle={})", jp_safe.angle_deg);
+    }
+}
+
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+    const MOVING: SurfaceSource = SurfaceSource::Dynamic { obj_slot: 7 };
+    const ID: RigidPose = RigidPose::IDENTITY;
+    fn face(v: [Point; 3]) -> Face {
+        Face::from_vertices(v, 0, 1, MOVING).unwrap()
+    }
+    fn floor() -> Face {
+        let mut f = face([[0.; 3], [0., 0., 300.], [300., 0., 0.]]);
+        f.source = SurfaceSource::Static;
+        f
+    }
+    #[test]
+    fn combined_order_pu_and_dedup() {
+        use crate::layout::*;
+        let mut m = super::tests::fake_partition();
+        let cell = 8 * 16 + 8;
+        let head = dynamic_partition() + cell * 24;
+        let mut put =
+            |offset: usize, n: u32| m[offset..offset + 4].copy_from_slice(&n.to_le_bytes());
+        put(head, 64);
+        put(head + 24, 64);
+        put(68, 128);
+        put(
+            128 + SURFACE_OBJECT,
+            addrs().gObjectPool + 7 * OBJECT_SIZE as u32,
+        );
+        let fixed = floor_at(&m, 100., 150., 100.).unwrap().addr as usize;
+        m.copy_within(fixed..fixed + SURFACE_OBJECT, 128);
+        assert_eq!(
+            find_floor_live(&m, 100., 150., 100.).unwrap().source,
+            SurfaceSource::Static
+        );
+        m[168..172].copy_from_slice(&(-110f32).to_le_bytes());
+        for k in 0..3 {
+            m[140 + k * 6..142 + k * 6].copy_from_slice(&110i16.to_le_bytes());
+        }
+        let hit = find_floor_live(&m, 65636.9, 150., 100.).unwrap();
+        assert_eq!((hit.source, hit.hit.y), (MOVING, 110.));
+        assert_eq!(live_surfaces_for_object(&m, 7).len(), 1);
+        assert!(live_surfaces_for_object(&m, 8).is_empty());
+        assert_eq!(
+            live_faces_in_aabb(&m, [65636., 100., 100.], [65636., 110., 100.]).len(),
+            2
+        );
+        assert_eq!(cell_of(-8192, 0), None);
+        assert_eq!(cell_of(8192, 0), None);
+    }
+    #[test]
+    fn wall_lists_share_pushes_only_between_partitions() {
+        use crate::layout::*;
+        let mut m = super::tests::fake_partition();
+        let cell = cell_of(10, 10).unwrap();
+        let head = |base: usize| base + cell * 24 + 16;
+        let put = |m: &mut [u8], at: usize, n: u32| m[at..at+4].copy_from_slice(&n.to_le_bytes());
+        // Five overlapping dynamic walls all use the original z. The static
+        // wall at z=250 only becomes reachable after those pushes.
+        for i in 0..6 {
+            let s = 256 + i * SURFACE_SIZE;
+            let node = 64 + i * 8;
+            let z: i16 = if i == 5 { 250 } else { 10 };
+            if i < 4 { put(&mut m, node, (node+8) as u32); }
+            put(&mut m, node+4, s as u32);
+            put(&mut m, s+SURFACE_OBJECT, addrs().gObjectPool);
+            for (k, v) in [-5, 205, 0, 0, z, 200, 0, z, 0, 200, z].iter().enumerate() {
+                m[s+6+k*2..s+8+k*2].copy_from_slice(&v.to_le_bytes());
+            }
+            put(&mut m, s+36, 1f32.to_bits());
+            put(&mut m, s+40, (-(z as f32)).to_bits());
+        }
+        put(&mut m, head(dynamic_partition()), 64);
+        put(&mut m, head(partition()), 104);
+        let hits = find_walls_live(&m, [10., 0., 10.], 30., 50.);
+        assert_eq!((hits.count, hits.pos[2]), (6, 300.));
+        assert_eq!(hits.walls.map(|w| w.unwrap().addr), [256, 304, 352, 400]);
+        assert_eq!(find_walls_live(&m, [10., 0., 65546.], 30., 50.).count, 0);
+    }
+
+    #[test]
+    fn rotation_tilt_and_rigid_bounds() {
+        let pivot = [10., 0., 0.];
+        let rotation = DynKinematicModel::Rotate1D {
+            pivot,
+            axis: [0., 2., 0.],
+            angle_range: (0., 2.),
+        };
+        let to = rotation
+            .pose(Phase::Angle(std::f32::consts::FRAC_PI_2))
+            .unwrap();
+        let f = face([[20., 0., 0.], [20., 0., 10.], [30., 0., 0.]]);
+        let moved = transform_faces(&[f], RigidPose::translated(pivot), to);
+        assert_eq!(
+            moved[0].tri.v,
+            [[10., 0., -10.], [20., 0., -10.], [10., 0., -20.]]
+        );
+        assert_eq!((moved[0].lower_y, moved[0].upper_y), (-5, 5));
+        assert_eq!(moved[0].source, MOVING);
+        let tilt = DynKinematicModel::Tilt2D {
+            pivot,
+            max_tilt: 1.,
+        };
+        assert!(tilt.pose(Phase::NormalXZ(1., 1.)).is_none());
+        let tilted = tilt.pose(Phase::NormalXZ(0.6, 0.)).unwrap();
+        assert_eq!(tilted.axes[1], [0.6, 0.8, 0.]);
+        let cycle = DynKinematicModel::DiscreteCycle {
+            poses: vec![to, tilted],
+        };
+        assert_eq!(cycle.pose(Phase::Index(1)), Some(tilted));
+        assert!(cycle.pose(Phase::Index(2)).is_none());
+        let free = DynKinematicModel::FreeRigid {
+            min_pos: pivot,
+            max_pos: pivot,
+        };
+        assert_eq!(free.pose(Phase::Rigid(to)), Some(to));
+        assert!(free.pose(Phase::Rigid(ID)).is_none());
+        assert!(Face::from_vertices([[0.; 3]; 3], 0, 0, MOVING).is_none());
+    }
+    #[test]
+    fn scan_distinguishes_pinches_bridges_and_skips() {
+        let model = DynKinematicModel::Linear1D {
+            axis: [0., 1., 0.],
+            min_offset: 0.,
+            max_offset: 300.,
+        };
+        let probe = ContactProbe {
+            start: [10., 0., 10.],
+            end: [10., 0., 150.],
+            wall_offset: 60.,
+            radius: 50.,
+        };
+        let scan = |f| {
+            scan_kinematic_contacts(
+                &model,
+                ID,
+                &[f],
+                &[floor()],
+                &[Phase::Offset(0.), Phase::Offset(200.)],
+                &[probe],
+            )
+        };
+        let slope = face([[0., 60., 0.], [100., 360., 0.], [0., 60., 300.]]);
+        let hits = scan(slope);
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].kind, ContactKind::Pinch);
+        assert_eq!(hits[1].kind, ContactKind::SteepCeiling);
+        assert!((hits[0].distance - 90.).abs() < 0.001);
+        let platform = face([[0., 70., 100.], [0., 70., 300.], [200., 70., 100.]]);
+        let hits = scan(platform);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].kind, ContactKind::StepOrBridge);
+        let wall = face([[0., 0., 80.], [300., 0., 80.], [0., 200., 80.]]);
+        let hits = scan(wall);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].kind, ContactKind::WallSkip);
     }
 }

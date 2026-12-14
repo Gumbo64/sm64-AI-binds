@@ -1,6 +1,7 @@
 //! Invert a frame of constant velocity between contacts. Positions accumulate
 //! as f32, while only the floor lookup truncates and wraps to signed shorts.
 use super::solver;
+use obrrt_core::geo;
 use obrrt_core::target::{Point, Volume, add, dot, scale, sub};
 
 const PU: f32 = 65536.;
@@ -410,6 +411,51 @@ pub(super) fn stick(yaw: i16, cam: i16) -> (i8, i8, i16) {
     (x, y, cam.wrapping_add(a))
 }
 
+/// One unimpeded quarter-step sample. A collision invalidates the straight
+/// trajectory, so callers modeling redirects should inspect both pushes.
+pub struct LiveQuarter {
+    pub first: geo::WallContacts,
+    pub second: geo::WallContacts,
+    pub floor: Option<geo::LiveHit>,
+    pub ceil: Option<geo::LiveHit>,
+}
+
+pub fn probe_live(mem: &[u8], p: Point, air: bool) -> LiveQuarter {
+    let [(h1, r1), (h2, r2)] = if air {
+        [(150., 50.), (30., 50.)]
+    } else {
+        [(30., 24.), (60., 50.)]
+    };
+    let first = geo::mario_walls_live(mem, p, h1, r1);
+    let second = geo::mario_walls_live(mem, first.pos, h2, r2);
+    let [x, y, z] = second.pos;
+    let floor = geo::find_floor_live(mem, x, y, z);
+    let ceil = floor.and_then(|f| geo::find_ceil_live(mem, x, f.hit.y + 80., z));
+    LiveQuarter {
+        first,
+        second,
+        floor,
+        ceil,
+    }
+}
+
+/// Invert a straight, standing-height flight with no wall pushes or missing floor cells.
+pub fn solve_quarter_step_hit_live(
+    mem: &[u8],
+    start: Point,
+    target: &Volume,
+    flight: Flight,
+    air: bool,
+) -> Option<QuarterStepSolution> {
+    solve_quarter_step_hit(start, target, flight, |_, p| {
+        let q = probe_live(mem, p, air);
+        q.first.count == 0
+            && q.second.count == 0
+            && q.floor
+                .is_some_and(|f| q.ceil.is_none_or(|c| c.hit.y > p[1].max(f.hit.y) + 160.))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -497,4 +543,77 @@ mod tests {
         assert_eq!(plan.facing, i16::MIN);
         assert_eq!(solver::adjust_n64_stick(plan.stick.0, plan.stick.1).0, 0.);
     }
+}
+
+#[cfg(test)]
+pub(super) fn moving_fixture() -> Vec<u8> {
+    use obrrt_core::layout::*;
+    let head = addrs().gDynamicSurfacePartition as usize + (8 * 16 + 8) * 24;
+    let mut m = vec![0; head + 1024];
+    for (i, v) in [
+        [[0, 0, 0], [0, 0, 900], [900, 0, 0]],
+        [[0, 120, 0], [900, 120, 0], [0, 120, 900]],
+        [[0, 0, 200], [900, 0, 200], [0, 400, 200]],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let node = 64 + i * 8;
+        let s = 128 + i * 48;
+        m[head + i * 8..head + i * 8 + 4].copy_from_slice(&(node as u32).to_le_bytes());
+        m[node + 4..node + 8].copy_from_slice(&(s as u32).to_le_bytes());
+        let f = geo::Face::from_vertices(
+            v.map(|p| p.map(|x| x as f32)),
+            0,
+            0,
+            geo::SurfaceSource::Dynamic { obj_slot: 1 },
+        )
+        .unwrap();
+        for (j, x) in [f.lower_y, f.upper_y]
+            .into_iter()
+            .chain(v.into_iter().flatten())
+            .enumerate()
+        {
+            m[s + 6 + j * 2..s + 8 + j * 2].copy_from_slice(&x.to_le_bytes());
+        }
+        for (j, x) in f.tri.n.into_iter().chain([f.origin_offset]).enumerate() {
+            m[s + 28 + j * 4..s + 32 + j * 4].copy_from_slice(&x.to_le_bytes());
+        }
+        m[s + 44..s + 48]
+            .copy_from_slice(&(addrs().gObjectPool + OBJECT_SIZE as u32).to_le_bytes());
+    }
+    m
+}
+#[test]
+fn live_quarter_tracks_both_pushes_and_headroom() {
+    let m = moving_fixture();
+    let q = probe_live(&m, [100., 0., 200.], false);
+    assert_eq!(q.first.pos[2], 224.);
+    assert_eq!(q.second.pos[2], 250.);
+    assert_eq!(q.floor.unwrap().hit.y, 0.);
+    assert_eq!(q.ceil.unwrap().hit.y, 120.);
+    assert_eq!(
+        q.second.walls[0].as_ref().unwrap().source,
+        geo::SurfaceSource::Dynamic { obj_slot: 1 }
+    );
+}
+#[test]
+fn live_solver_rejects_low_headroom_and_accepts_clear_support() {
+    use obrrt_core::layout::addrs;
+    let mut m = moving_fixture();
+    let start = [100., 0., 30.];
+    let target = Volume::cuboid([100., 0., 60.], [1.; 3]);
+    let flight = Flight {
+        speed: Some((120., 120.)),
+        ..Default::default()
+    };
+    assert!(solve_quarter_step_hit_live(&m, start, &target, flight, false).is_none());
+    let ceil = addrs().gDynamicSurfacePartition as usize + (8 * 16 + 8) * 24 + 8;
+    m[ceil..ceil + 4].fill(0);
+    assert_eq!(
+        solve_quarter_step_hit_live(&m, start, &target, flight, false)
+            .unwrap()
+            .hit_k,
+        1
+    );
 }

@@ -951,10 +951,7 @@ pub(super) fn bind(st: &St, mem: &[u8], binding: &BoundDirective) -> Option<Box<
         pusher: None,
         next_target: binding.next_target.as_ref().and_then(TargetVolume::explicit),
     };
-    let on_floor = |p: Point| {
-        let [x, y, z] = p.map(|c| (c as i32 as i16) as f32);
-        geo::floor_below(&collision.floors, x, z, y + 78.).is_some()
-    };
+    let on_floor = |[x, y, z]: Point| geo::find_floor_live(mem, x, y, z).is_some();
     if matches!(binding.kind, BoundKind::Wallclip) {
         clip.plans = solve_wallclip(&binding.target, &collision.walls, st);
         clip.plans.retain(|plan| {
@@ -962,7 +959,13 @@ pub(super) fn bind(st: &St, mem: &[u8], binding: &BoundDirective) -> Option<Box<
             // A corner boost changes velocity at contact. Only the straight
             // slab skip has a known continuation through quarter four.
             let last = if plan.clearance == 0. { plan.quarter } else { 4 };
-            path[1..=last as usize].iter().copied().all(on_floor)
+            path[1..=last as usize].iter().copied().all(|p| {
+                if plan.clearance == 0. {
+                    on_floor(p)
+                } else {
+                    clear_live_sample(mem, p, st.action_has(ACT_FLAG_AIR))
+                }
+            })
         });
         if clip.plans.is_empty() {
             return None;
@@ -1013,6 +1016,12 @@ pub(super) fn bind(st: &St, mem: &[u8], binding: &BoundDirective) -> Option<Box<
         );
     }
     Some(Box::new(clip))
+}
+
+// Check the proposed straight skip against the actual per-cell wall order.
+fn clear_live_sample(mem: &[u8], p: Point, air: bool) -> bool {
+    let q = super::quarter_step::probe_live(mem, p, air);
+    q.floor.is_some() && q.first.count == 0 && q.second.count == 0
 }
 
 #[cfg(test)]
@@ -1359,4 +1368,11 @@ mod tests {
         let parallel = [w1.clone(), w1];
         assert!(solve_convex_corner_boost(&parallel, &start, 60., None).is_empty());
     }
+}
+
+#[test]
+fn moving_wall_blocks_a_straight_skip() {
+    let m = super::quarter_step::moving_fixture();
+    assert!(clear_live_sample(&m, [100., 0., 100.], true));
+    assert!(!clear_live_sample(&m, [100., 0., 160.], true));
 }
