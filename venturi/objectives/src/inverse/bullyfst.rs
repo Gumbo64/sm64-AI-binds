@@ -359,6 +359,19 @@ pub(super) fn escort(s: &St, b: &BoundDirective, slot: u16, toward: Point, uphil
         return None;
     }
     let target = BullyTarget { kind: b.kind.name(), slot, id: o.id, toward, weight: b.weight };
+    if toward == PYR1 {
+        if s.zone() != (19, 1) || slot != 27 || o.pos[0] > 0. || s.cam_yaw != -0x4000 {
+            return None;
+        }
+        let t = track(s)?;
+        let shelf = s.hdist([-230., -2866., 333.]) < 50. && o.pos[0] >= -306. && o.pos[1] == -2866.;
+        let handoff = s.floor_obj == Some(85) && t.pos[0] < t.home[0]
+            && ((t.pos[0] + 737.).abs() < 5. || (t.pos[0] + 1407.).abs() < 5.);
+        if !shelf && !handoff {
+            return None;
+        }
+        return Some(Box::new(Escort(target, Route::Pyramid)));
+    }
     if uphill {
         let route = match toward {
             [x, -2457., z] if (2662. ..=3072.).contains(&x) && (-921. ..=-306.).contains(&z) => {
@@ -397,6 +410,7 @@ pub(super) fn escort(s: &St, b: &BoundDirective, slot: u16, toward: Point, uphil
 
 #[derive(Clone, Copy)]
 enum Route {
+    Pyramid,
     Home,
     Ridges(ObjId),
     Bridge,
@@ -405,6 +419,55 @@ enum Route {
 
 #[derive(Clone, Copy)]
 struct Escort(BullyTarget, Route);
+
+// BitFS slot 84 (called PYRAMID2_PIVOT in the older lip model).
+const PYR1: Point = [-1945., -2918., -715.];
+
+fn track(s: &St) -> Option<&Obj> {
+    s.objects().iter().find(|o| o.slot == 85 && o.bhv_name() == "bhvPlatformOnTrack")
+}
+
+/// Re-synchronize at the eastbound staging pass, Mario's rollout landing
+/// and the last level section before the descent. No movie frame, RNG or
+/// global timer is involved. Calibrated for the JP shelf camera (-0x4000).
+fn pyramid_pad(traj: &[St]) -> GamePad {
+    use super::contact::contact_pad;
+    use obrrt_core::buttons::{B_BUTTON as B, Z_TRIG as Z};
+    for (tick, q) in traj.iter().rev().take(240).enumerate() {
+        let Some(t) = track(q) else { continue };
+        let x = t.pos[0];
+        if q.floor_obj == Some(85) && x < t.home[0] {
+            if (x + 1407.).abs() < 5. {
+                // A diagonal punch lands the bully on the SE corner before
+                // the track sinks. Pass to its west, then brake the bounce.
+                return contact_pad(tick, &[
+                    (4, 0, -127, 0), (4, 0, -85, -94), (1, B, -85, -94), (24, 0, -115, -54),
+                    (1, 0, -82, -97), (1, Z, -82, -97), (1, B, -82, -97), (10, 0, -93, -87),
+                    (14, 0, 43, 119), (25, 0, 125, 22),
+                ]);
+            }
+            if (x + 737.).abs() < 5. {
+                // The kick hits once in the air and again during the slide.
+                return contact_pad(tick, &[
+                    (3, 0, 63, -110), (5, 0, -78, -100), (1, Z, 0, -127), (1, B, 0, -127),
+                    (20, 0, -67, -108), (37, 0, -90, -90),
+                ]);
+            }
+        }
+        if (-2718. ..-2710.).contains(&x) && x > t.home[0] && q.hdist([-230., -2866., 333.]) < 10. {
+            // Three body contacts turn the patrol west. Loop on the ramp,
+            // graze the bully with a dive and B-roll onto the moving floor.
+            return contact_pad(tick, &[
+                (22, 0, -127, 0), (7, 0, 0, 0), (13, 0, -9, 53), (44, 0, 0, 0),
+                (6, 0, 0, 127), (41, 0, 0, 0), (4, 0, 0, 32), (23, 0, 0, 0),
+                (7, 0, 127, 0), (6, 0, 35, -14), (11, 0, 118, -48), (8, 0, 50, 117),
+                (8, 0, -114, 56), (8, 0, -65, -109), (3, 0, 0, -127), (1, B, 0, -127),
+                (10, 0, 0, -127), (1, B, 20, -125), (16, 0, 20, -125),
+            ]);
+        }
+    }
+    GamePad::default()
+}
 
 impl Escort {
     const SLIDE: u32 = 0x0480_8459;
@@ -644,6 +707,16 @@ impl Escort {
 }
 
 impl Objective for Escort {
+    fn fixed(&self) -> Option<obrrt_core::Budget> {
+        if !matches!(self.1, Route::Pyramid) {
+            return None;
+        }
+        Some(obrrt_core::Budget::Policy {
+            limit: 1300,
+            policy: PadPolicy::new(|traj, _| pyramid_pad(traj)),
+        })
+    }
+
     fn kind(&self) -> &'static str {
         self.0.kind
     }
@@ -678,6 +751,34 @@ impl Objective for Escort {
         let d = (t[0] - o.pos[0]).hypot(t[2] - o.pos[2]);
         // Don't accept a flyover. Recovery requires 18 slow, grounded ticks.
         let (radius, height) = match self.1 {
+            Route::Pyramid => {
+                let Some(track) = track(s) else { return Eta::Lost };
+                let [x, y, z] = o.pos;
+                if y <= Self::LAVA || x > 0. || s.health < 0x100 {
+                    return Eta::Lost;
+                }
+                if s.floor_obj == Some(84) && s.pos[1] == s.floor_y && s.forward_vel == 0.
+                    && o.action == 0 && matches!(s.action, 0x0c40_0205 | 0x0c40_0201)
+                {
+                    let Some(p) = s.objects().iter().find(|p| p.slot == 84
+                        && p.bhv_name() == "bhvBitfsTiltingInvertedPyramid") else { return Eta::Lost };
+                    // An XZ box around a level pyramid misses the tilted edge.
+                    let surfaces = super::lipsquish::Ceilings::new(p.pyramid_normal, p.pos);
+                    if surfaces.floor(x, y, z).is_some_and(|h| (h - y).abs() < 2.) {
+                        return Eta::Done;
+                    }
+                }
+                let remaining = if x >= -306. && z >= -306. {
+                    200. + (-track.pos[0] - 609.).max(0.) / 10.
+                } else if z <= -408. {
+                    frames_for(s.hdist(t)) as f32 + s.forward_vel.abs() / 3.
+                } else if x > -1400. {
+                    80. + (x + 1400.) / 10.
+                } else {
+                    d / 20.
+                };
+                return Eta::Frames(1. + f64::from(remaining));
+            }
             Route::Ridges(id) => {
                 let Some(r) = s.objects().iter().find(|r| r.id == id) else {
                     return Eta::Lost;
@@ -694,7 +795,7 @@ impl Objective for Escort {
     }
     fn gen0_policies_with_buttons(&self, _: &St, buttons: ButtonConstraints) -> Vec<(usize, PadPolicy)> {
         use obrrt_core::buttons::{A_BUTTON, B_BUTTON, Z_TRIG};
-        if buttons.hold & A_BUTTON != 0 {
+        if matches!(self.1, Route::Pyramid) || buttons.hold & A_BUTTON != 0 {
             return vec![];
         }
         let me = *self;

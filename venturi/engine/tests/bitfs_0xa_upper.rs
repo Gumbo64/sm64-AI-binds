@@ -641,6 +641,8 @@ fn diagnostic_pu_lift() -> anyhow::Result<()> {
         (0, -1, [0.7, 0.1, -0.7]),
         (1, 1, [0.7, 0.1, 0.7]),
         (-1, 1, [-0.7, 0.1, 0.7]),
+        (0, 2, [0.7, 0.1, 0.7]),
+        (0, 3, [0.7, 0.1, 0.7]),
         (0, 4, [0.7, 0.1, 0.7]),
     ] {
         // Preserve the real pointer and latch from f3400. Inject the pose,
@@ -782,6 +784,204 @@ fn live_dry_ramp() -> anyhow::Result<()> {
         let path = PathBuf::from(dir).join("v14_bully_dry_ramp_jp.m64");
         venturi::archive::write_m64_pads(path.to_str().unwrap(), &live.pads)?;
         assert_eq!(venturi::util::load_m64(path.to_str().unwrap())?, live.pads);
+    }
+    Ok(())
+}
+
+/// Rebuild the entire extension from the v15 shelf, without reading a
+/// v16 input. The reference is optional so a fresh checkout can replay it.
+#[test]
+fn v16_track_to_pyramid() -> anyhow::Result<()> {
+    let Some(mut live) = load("../ds_swarm/shared_notes/v15_bitfs_0xa_bully_and_mario_on_shelf_jp.m64")? else {
+        return Ok(());
+    };
+    assert_eq!(live.pads.len(), 4726);
+    let mut traj = replay(&mut live, 4726, 4726)?;
+    let binding = throw_binding(-1945)?;
+    let obj = obrrt_objectives::inverse::bind(&traj[0], &[], &binding, None).expect("shelf binds");
+    let Some(obrrt_core::Budget::Policy { limit, policy }) = obj.fixed() else {
+        panic!("expected a fixed zero-A policy");
+    };
+    assert!(limit >= 6000 - 4726);
+    let mut done = None;
+    for f in 4727..=6000 {
+        let pad = policy.pad(&traj, &live.pads[4726..]);
+        live.game.step_game(pad)?;
+        live.pads.push(pad);
+        let s = read_state(&live.game, f, true);
+        let b = bully(&s).expect("live bully");
+        assert_eq!(b.slot, 27);
+        assert!((0..=3).contains(&b.action) && s.health >= 0x100, "f{f}");
+        if f == 5832 || f == 5916 {
+            assert_eq!(s.floor_obj, Some(85), "f{f} Mario {:?} bully {:?}", s.pos, b.pos);
+            let t = s.objects().iter().find(|o| o.slot == 85).unwrap();
+            assert!(obrrt_objectives::inverse::lipsquish::track_supports(t.pos, b.pos[0], b.pos[2]));
+            assert_eq!(b.pos[1], -2867.);
+        }
+        if f == 5926 {
+            assert!((b.pos[0] + 1645.545).abs() < 0.01 && (b.pos[2] + 410.049).abs() < 0.01);
+            assert_eq!(b.pos[1], -2918.);
+        }
+        if f == 5948 || f == 6000 {
+            assert_eq!(s.floor_obj, Some(84));
+            assert_eq!(s.health, 0x280);
+        }
+        match obj.eta(&s, &traj[0], &mut Mem::default()) {
+            Eta::Done => { done.get_or_insert(f); }
+            Eta::Lost => panic!("lost f{f}, Mario {:?}, bully {:?}", s.pos, b.pos),
+            _ => {}
+        }
+        traj.push(s);
+    }
+    assert_eq!(a_presses(&live.pads), 0);
+    assert_eq!(done, Some(5996));
+    if let Some(dir) = runs_dir() {
+        let file = dir.join("../ds_swarm/shared_notes/v16_bitfs_0xa_bully_and_mario_on_pyr1_jp.m64");
+        if file.is_file() {
+            let reference = venturi::util::load_m64(file.to_str().unwrap())?;
+            assert_eq!(live.pads.len(), reference.len());
+            assert_eq!(live.pads.iter().zip(&reference).position(|(a, b)| a != b), None);
+        }
+    }
+    Ok(())
+}
+
+/// Backward diagnostic only. Start each experiment from the full f6000
+/// game. Place the pair under the east face and let the engine compute
+/// the collision, floor, ceiling, input bits and action transitions.
+#[test]
+fn v16_diagnostic_steep_hit() -> anyhow::Result<()> {
+    use obrrt_core::layout::*;
+    let Some(mut live) = load("../ds_swarm/shared_notes/v16_bitfs_0xa_bully_and_mario_on_pyr1_jp.m64")? else {
+        return Ok(());
+    };
+    let start = replay(&mut live, 6000, 6000)?.pop().unwrap();
+    assert_eq!(start.floor_obj, Some(84));
+    assert_eq!(bully(&start).unwrap().action, 0);
+    let m = addrs().gMarioStates as usize;
+    let pool = addrs().gObjectPool as usize;
+    let b = pool + 27 * OBJECT_SIZE;
+    let mo = live.game.with_memory(|ram| {
+        let i = m + MARIO_marioObj;
+        u32::from_le_bytes(ram[i..i + 4].try_into().unwrap()) as usize
+    });
+    let ro = live.game.read_only_memory();
+    let pristine = live.game.save_state();
+    for (slot, pivot) in [(84, -1945f32), (83, -2866.)] {
+        let p = pool + slot * OBJECT_SIZE;
+        let mut shot = |dx: i32, dy: i32, gap: i32, tilt: f32, pu: i32| -> anyhow::Result<bool> {
+            let mut bytes = pristine.as_bytes().to_vec();
+            let mut put = |addr: usize, word: u32| {
+                assert!(addr >= ro.end);
+                let off = 44 + addr - ro.len();
+                bytes[off..off + 4].copy_from_slice(&word.to_le_bytes());
+            };
+            // Rotate to the south face for the artificial PU-speed control.
+            let axis = if pu == 0 { 0 } else { 2 };
+            let speed = if pu == 0 { 18.2f32 } else {
+                ((65536. * pu as f64 + 2.35) * 53. / 219.) as f32
+            };
+            let mut pos = [pivot, -3071. + dy as f32, -715.];
+            pos[axis] += dx as f32;
+            let mut normal = [0., 0.93, 0.];
+            normal[axis] = -tilt;
+            for (i, v) in pos.into_iter().enumerate() {
+                for base in [m + MARIO_pos, mo + OBJ_oPosX, mo + 0x20] {
+                    put(base + 4 * i, v.to_bits());
+                }
+                put(b + OBJ_oPosX + 4 * i, (v - if i == axis { gap as f32 } else { 0. }).to_bits());
+                put(b + OBJ_oVelX + 4 * i, (if i == axis { speed } else { 0. }).to_bits());
+                put(p + 0xf4 + 4 * i, normal[i].to_bits());
+            }
+            put(mo + 0x214, 0);
+            put(m + MARIO_action, 0x0400_0440);
+            put(m + MARIO_forwardVel, 0);
+            put(b + OBJ_oForwardVel, speed.to_bits());
+            put(b + OBJ_oMoveAngleYaw, if pu == 0 { 0x4000 } else { 0 });
+            live.game.load_state(&sm64_binds::SaveState::from_bytes(bytes)?)?;
+            live.game.step_game(GamePad::default())?;
+            let s = read_state(&live.game, 6001, true);
+            let (input, prev) = live.game.with_memory(|ram| {
+                let i = m + MARIO_prevAction;
+                (ram[m + 2], u32::from_le_bytes(ram[i..i + 4].try_into().unwrap()))
+            });
+            if dx == 160 && tilt < 0.27 {
+                assert_ne!(input & 0x40, 0);
+                assert_eq!(s.ceil_normal[1] > -0.5, tilt == 0.263);
+            }
+            let released = input & 0x40 != 0 && prev == 0x20339 && s.action == ACT_IDLE
+                && s.forward_vel.abs() > 32.;
+            if released {
+                assert_eq!(s.ceil_obj, Some(slot as u16));
+                assert!(s.ceil_normal[axis] > 0.4 && s.ceil_normal[1] > -0.5);
+                assert_eq!(s.vel[1], 0.);
+                if pu == 0 {
+                    assert!((s.forward_vel.abs() - bullyfst::full_charge_fst()).abs() < 0.01);
+                } else {
+                    assert!((s.forward_vel + 65536. * pu as f32 + 2.35).abs() < 0.1);
+                }
+                live.game.step_game(GamePad::default())?;
+                let next = read_state(&live.game, 6002, true);
+                assert_eq!(next.action, 0x0100_088c);
+                assert!(next.floor_obj.is_none() && next.pos[1] <= s.pos[1]);
+                if pu > 0 {
+                    let z = if pu == 4 { 261621.53 } else { -522.5 };
+                    assert!((next.pos[2] - z).abs() < 0.1);
+                }
+            }
+            Ok(released)
+        };
+        for pu in 1..=4 {
+            assert!(shot(125, 101, 50, 0.36, pu)?);
+        }
+        // Both set INPUT_SQUISHED. Only the steeper face releases.
+        assert!(!shot(160, 101, 50, 0.262, 0)?);
+        assert!(shot(160, 101, 50, 0.263, 0)?);
+        // Independent one-unit slices, not a Cartesian product.
+        for dx in 70..=164 {
+            assert_eq!(shot(dx, 101, 50, 0.36, 0)?, (114..=139).contains(&dx), "dx {dx}");
+        }
+        for dy in 95..=145 {
+            assert_eq!(shot(125, dy, 50, 0.36, 0)?, (101..=142).contains(&dy), "dy {dy}");
+        }
+        for gap in 1..=110 {
+            assert_eq!(shot(125, 101, gap, 0.36, 0)?, (1..=61).contains(&gap), "gap {gap}");
+        }
+        for tilt in 20..=54 {
+            assert_eq!(shot(125, 101, 50, tilt as f32 / 100., 0)?, (33..=40).contains(&tilt), "tilt {tilt}");
+        }
+    }
+    // Separate lever control. Keep the genuine f6000 pointer and latch.
+    // Displace the rider and object, leaving the graphics position alone.
+    let p = pool + 84 * OBJECT_SIZE;
+    for (k, expected) in [-2473.144, -2006.471, -1539.798, -1073.124].into_iter().enumerate() {
+        for normal in [None, Some([-0.35, 0.94, 0.]), Some([0.7, 0.1, 0.7])] {
+            let mut bytes = pristine.as_bytes().to_vec();
+            let mut put = |addr: usize, v: f32| {
+                assert!(addr >= ro.end);
+                let off = 44 + addr - ro.len();
+                bytes[off..off + 4].copy_from_slice(&v.to_le_bytes());
+            };
+            if let Some(n) = normal {
+                let matrix = obrrt_objectives::inverse::dyngeo::align_terrain_normal(n);
+                for i in 0..3 {
+                    put(p + 0xf4 + 4 * i, n[i]);
+                    for j in 0..3 {
+                        put(p + 0x21c + 16 * i + 4 * j, matrix[i][j]);
+                    }
+                }
+            }
+            for base in [m + MARIO_pos, mo + OBJ_oPosX] {
+                put(base + 8, start.pos[2] + 65536. * (k + 1) as f32);
+            }
+            live.game.load_state(&sm64_binds::SaveState::from_bytes(bytes)?)?;
+            live.game.step_game(GamePad::default())?;
+            let s = read_state(&live.game, 6001, true);
+            let y = if normal == Some([0.7, 0.1, 0.7]) { expected } else { start.pos[1] };
+            assert!((s.pos[1] - y).abs() < 0.02, "PU {} {normal:?} {:?}", k + 1, s.pos);
+            assert_eq!(s.action, 0x0100_088c);
+            assert!(s.floor_obj.is_none());
+        }
     }
     Ok(())
 }

@@ -1,7 +1,7 @@
 {
   "version": "jp",
   "name": "Bitfs0xAJpAtlas",
-  "doc": "Bowser in the Fire Sea (BitFS) 0xA (A-Button Challenge) Atlas for JP. Combines the ABC Trials Pause stack (Pause::DiveRecover, Pause::GtPhase + zero-grid PauseGtLens) and A-free Inverse stack (GoTo, Arc, DynGeo, SpeedBuild, PusherClip, EnemyLure) with pyramid tilting, track-platform boarding, squish cancels, seesaw crest, pole climbs, and Bowser 2 pipe entry to L33A1 under --forbid-buttons A.",
+  "doc": "Bowser in the Fire Sea (BitFS) 0xA (A-Button Challenge) Atlas for JP. The v16 lower route focuses on the shelf, Track 85 and slot 84. Retains the tilt, squish and platform directives. Use --forbid-buttons A in BitFS.",
   "atlas": {
     "kind": "Root",
     "name": "Bitfs0xAJpAtlas",
@@ -23,18 +23,8 @@
     },
     "children": [
       {
-        "kind": "Busy",
-        "name": "Busy",
-        "params": {}
-      },
-      {
         "kind": "DialogOption",
         "name": "Dialog",
-        "params": {}
-      },
-      {
-        "kind": "SaveMenuOption",
-        "name": "SaveMenu",
         "params": {}
       },
       {
@@ -45,7 +35,22 @@
           "area": 1,
           "grid_log2": 9,
           "stage_bonus": 2
-        }
+        },
+        "children": [
+          {
+            "kind": "Lens",
+            "name": "CastleGroundsEntry",
+            "doc": "Separate doors and dialog from ordinary movement during the short castle visits.",
+            "params": {
+              "center": [0, 0, 0],
+              "radius": 12000,
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "actions": ["door", "dialog"]
+            }
+          }
+        ]
       },
       {
         "kind": "Stage",
@@ -65,7 +70,10 @@
           "area": 3,
           "grid_log2": 9,
           "stage_bonus": 8
-        }
+        },
+        "children": [
+          { "kind": "Busy", "name": "CastleBasementBusy", "params": {} }
+        ]
       },
       {
         "kind": "Stage",
@@ -75,12 +83,15 @@
           "area": 1,
           "grid_log2": 9,
           "stage_bonus": 6
-        }
+        },
+        "children": [
+          { "kind": "Busy", "name": "VCutM_MoatBusy", "params": {} }
+        ]
       },
       {
         "kind": "Stage",
         "name": "Course_BitFS",
-        "doc": "BitFS 0xA main course stage (L19A1): tilting pyramids, track platform, small bullies, squish-cancel recovery, poles, and Bowser 2 warp pipe.",
+        "doc": "L19A1 lower course, through the joint landing on the eastern inverted pyramid.",
         "params": {
           "level": 19,
           "area": 1,
@@ -328,36 +339,7 @@
           "key_vy_sign": true
         },
         "children": [
-          {
-            "kind": "SquishState",
-            "name": "BitFSSquishState",
-            "doc": "Emits only ACT_SQUISHED / instant squish-cancel frames, and only above the lava on the Track lip under Pyramid 2's west corner: sphere centre (-2150, -2470, -300) radius 600.5 bottoms out at y = -3070.5, so every burning-sheet squish (y = -3071, e.g. v12's 107 hits at (-1666.9, -3071.0, -974.2)) stays silent while Track-carry squishes (Track top y >= -3070 from f3515, x -2198..-2062 at y -3064) are kept.",
-            "params": {
-              "level": 19,
-              "area": 1,
-              "center": [
-                -2150.0,
-                -2470.0,
-                -300.0
-              ],
-              "radius": 600.5
-            }
-          },
-          {
-            "kind": "SquishState",
-            "name": "BitFSSquishStateReturn",
-            "doc": "Return-pass twin of BitFSSquishState (lipsquish::TrackPass::Return): the descending Track carries Mario (-8, -6) under Pyramid 2's raised EAST corner on f3786..f3796 (squish x -1790..-1719, Track top y -3003..-3063, release by f3798 at y -3069). Sphere centre (-1740, -2470, -300) radius 600.5 again bottoms out at y = -3070.5: every burning-sheet squish (y = -3071) stays silent.",
-            "params": {
-              "level": 19,
-              "area": 1,
-              "center": [
-                -1740.0,
-                -2470.0,
-                -300.0
-              ],
-              "radius": 600.5
-            }
-          },
+          { "kind": "Busy", "name": "Course_BitFSBusy", "params": {} },
           {
             "kind": "BitFSPyramidTilt",
             "name": "BitFSPyramid2Tilt",
@@ -523,12 +505,6 @@
             }
           },
           {
-            "kind": "BitFSTrackTransfer",
-            "name": "BitFSTrackPlatformPhase",
-            "doc": "Moving track only. Distinguish lip approach, clearance, squish, release and ride.",
-            "params": {}
-          },
-          {
             "kind": "PauseGtLens",
             "name": "BitFSPyramidTrackPauseGt",
             "doc": "Zero-grid GT modulo 16 phase lens on the Pyramid 2 -> Track lip transfer threshold; enables Pause::GtPhase with zero dwell-wrap loops.",
@@ -556,10 +532,34 @@
             "children": [
               {
                 "kind": "Lens",
+                "name": "BullyTrackEscort",
+                "doc": "Near a small bully on the shelf, track and first pyramid. Separate dive, rollout, kick, walking and recovery without a spatial grid.",
+                "params": {
+                  "min": [-2300, -3070, -1050],
+                  "max": [0, -2600, 922],
+                  "grid_log2": 0,
+                  "yaw_sectors": 0,
+                  "speed_step": 0,
+                  "actions": ["dive", "freefall", "slide_kick", "walking"]
+                }
+              },
+              {
+                "kind": "Lens",
                 "name": "BitFSBullyInteraction",
-                "doc": "Signed speed within 900u of a Small Bully. Uphill Throw chains hits to the dry deck and then to the upper west rim. Downhill Throw drives bully 27 toward the first sinking ridge or across both valleys to the west ridge, then to its outer edge. The Launch contact is the bully speed-transfer receiver (inverse::bullyfst): wait on the bridge side of bully 27's home and take a full 20 u/f charge.",
+                "doc": "Signed speed within 900u of a Small Bully. The slot 84 Throw synchronizes the shelf approach, westbound escort and diagonal crossing. Uphill Throw chains hits to the dry deck and then to the upper west rim. Downhill Throw drives bully 27 toward the first sinking ridge or across both valleys to the west ridge, then to its outer edge. The Launch contact is the bully speed-transfer receiver (inverse::bullyfst): wait on the bridge side of bully 27's home and take a full 20 u/f charge.",
                 "params": {
                   "bound_directives": [
+                    {
+                      "kind": "Inverse::EnemyLure",
+                      "weight": 6,
+                      "target": {
+                        "kind": "Contact",
+                        "slot": 27,
+                        "behavior": "bhvSmallBully",
+                        "mode": "Throw",
+                        "pos": [-1945, -2918, -715]
+                      }
+                    },
                     {
                       "kind": "Inverse::EnemyLure",
                       "weight": 6,
@@ -692,70 +692,12 @@
             "params": {
               "center": [
                 1200.0,
-                -1800.0,
+                -2600.0,
                 0.0
               ],
-              "radius": 1000.0,
+              "radius": 850.0,
               "phase_step": 30,
               "phase_bins": 8
-            }
-          },
-          {
-            "kind": "Near",
-            "name": "BitFSPoleNear",
-            "params": {
-              "bhv": [
-                "bhvPoleGrabbing"
-              ],
-              "radius": 800.0
-            },
-            "children": [
-              {
-                "kind": "PoleClimb",
-                "name": "BitFSPoles",
-                "params": {
-                  "step": 350
-                }
-              }
-            ]
-          },
-          {
-            "kind": "BitFSSeesaw",
-            "name": "BitFSSeesawLoad",
-            "doc": "Grounded seesaw pitch and loaded half, 12 values.",
-            "params": {}
-          },
-          {
-            "kind": "PhaseLens",
-            "name": "BitFSMidPolesPlats",
-            "params": {
-              "center": [
-                3500.0,
-                -1100.0,
-                200.0
-              ],
-              "radius": 1500.0,
-              "phase_step": 20,
-              "phase_bins": 8
-            }
-          },
-          {
-            "kind": "Lens",
-            "name": "BitFSPipe",
-            "params": {
-              "center": [
-                6735.0,
-                3681.0,
-                99.0
-              ],
-              "radius": 600.0,
-              "grid_log2": 0,
-              "speed_step": 0,
-              "yaw_sectors": 0,
-              "actions": [],
-              "y_tiers": [
-                3681.0
-              ]
             }
           }
         ]
