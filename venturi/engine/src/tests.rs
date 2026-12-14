@@ -3381,13 +3381,18 @@ fn v109_sl_course_anti_hijack_rules_and_last_coin_lens() {
             assert_ne!(t.directive_weight(&mid, k), Some(0.0), "{rom} 40c {k} must stay eligible");
         }
 
-        // The red-coin-aware lens is silent below 85c and splits 5/8 vs 8/8 reds.
+        // The red-coin-aware lens is silent below min_coins and splits 5/8 vs 8/8 reds.
+        // US v148: min_coins raised 85->91 to fix 93% lens_bloat; JP stays at 85.
         let lid = id("SLMeadowLastCoin");
         let mut low = sl(79, false);
         low.red_coins = 8;
         assert!(!t.key(&low).iter().any(|e| e.0 == lid), "{rom} SLMeadowLastCoin must be silent at 79c");
         low.coins = 84;
         assert!(!t.key(&low).iter().any(|e| e.0 == lid), "{rom} SLMeadowLastCoin must be silent at 84c (v116)");
+        if rom == "us" {
+            low.coins = 90;
+            assert!(!t.key(&low).iter().any(|e| e.0 == lid), "us SLMeadowLastCoin must be silent at 90c (v148)");
+        }
         let mut seen = std::collections::BTreeSet::new();
         for coins in 80..=99i16 {
             for reds in 0..=8i16 {
@@ -3401,9 +3406,10 @@ fn v109_sl_course_anti_hijack_rules_and_last_coin_lens() {
         // US v127 separates 97/98/99 with three red buckets. JP retains v116.
         let expected = if rom == "us" { 5 * 3 } else { 4 * 2 };
         assert_eq!(seen.len(), expected, "{rom} SLMeadowLastCoin: {seen:?}");
-        let mut five = sl(85, false);
+        // Use 91c so the lens is active on both ROMs (US min_coins=91, JP min_coins=85).
+        let mut five = sl(91, false);
         five.red_coins = 5;
-        let mut eight = sl(85, false);
+        let mut eight = sl(91, false);
         eight.red_coins = 8;
         assert_ne!(t.key(&five), t.key(&eight), "{rom} 5/8 vs 8/8 reds must not share a bucket");
     }
@@ -3785,9 +3791,16 @@ fn v113_wdw_debloat_purple_switch_sl_shell_handoff_and_ssl_pokey_coin() {
             m.pos = [-1100.0, 1177.0, -4200.0];
             assert!(vals(&m, sh).is_empty(), "{rom}: SLShell silent in the meadow at {c}c");
         }
-        for c in [85, 90, 99] {
+        // US v148: min_coins raised 85->91; JP stays at 85. Test liveness per ROM.
+        let lc_live: &[i16] = if rom == "us" { &[91, 95, 99] } else { &[85, 90, 99] };
+        for &c in lc_live {
             assert!(vals(&ride(c), sh).is_empty(), "{rom}: SLShell silent at {c}c");
             assert!(!vals(&ride(c), lc).is_empty(), "{rom}: SLMeadowLastCoin live at {c}c");
+        }
+        if rom == "us" {
+            for c in [85, 90] {
+                assert!(vals(&ride(c), lc).is_empty(), "{rom}: SLMeadowLastCoin silent at {c}c (v148)");
+            }
         }
 
         // 4. SSLPokeyBlueCoinImmune: <= 2v, silent outside scope and for aged
