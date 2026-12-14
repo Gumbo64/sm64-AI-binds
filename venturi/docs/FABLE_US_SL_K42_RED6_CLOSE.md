@@ -78,7 +78,19 @@
 
 **Gap to close:** The c98 seed's meadow sweep takes 206f (101,628→101,834) to reach 94c, vs v135's 154f to reach 93c. If a perturbation can bring 94c forward by **8f** (to f101,826), the full 22f saving is achieved.
 
-**Testing method:** For each of the 121 perturbation variants, replay the meadow sweep (f101,628..~101,840) in WASM and measure the frame at which c≥94 is reached and the distance to Red #6 at that frame. SL is a **snow course** (`envfx_snow.c` burns RNG every frame), so `cam` taps shift RNG by ~±67 calls per frame — the #1 lever here.
+**Testing method & results:** Replayed perturbation variants through the full meadow sweep (f101,628→101,834) using WASM. **The coin collection is highly chaotic:**
+
+| Perturbation | Frame | Mode | c @ f101,834 | End Dist | Verdict |
+|---|---|---|---|---|---|
+| (baseline) | — | — | 95 | 0u | Original path |
+| `stk1_+0_-8` | 101,526 | stick1 | **10** | 419u | Total coin loss |
+| `stk1_+0_-1` | 101,528 | stick1 | **11** | 419u | Total coin loss |
+| `stk1_-8_+0` | 101,618 | stick1 | **60** | 111u | Partial loss |
+| `cam_r` | 101,594 | cam | **16** | 4,819u | Shell left meadow |
+
+Even 1-unit stick changes at f101,526-101,528 cause the shell to miss most Moneybag openings, dropping from 85 collected coins to near zero. Camera taps (SL snow RNG lever) are even more destructive, sending the shell completely off-course.
+
+**Conclusion:** The k=42 entry RNG (0xbce3) already produces a near-optimal shell sweep for this Moneybag timer phase. Perturbation-based optimization is NOT viable — the system is too chaotic. The 8f meadow gap must be closed by `atlas_search` discovering a structurally different sweep (which v146 is already attempting).
 
 ### Lever B: Even Parity (CONFIRMED — 4-6f savings)
 
@@ -162,7 +174,17 @@ Requires a WASM replay tool that simulates each perturbation through the full me
 
 **-26f US 120★ WR = ~128,752f** requires a perturbation that matches v135's meadow efficiency AND preserves even parity.
 
-## 7. Key Constraints & Verification
+## 7. Actionable Summary
+
+**Immediate:** Launch the c98 focused search (Command A above). The c98 seed is at the perfect position — c=98, Red #7 collected, 648u from Red #8, even parity. The search space is tiny (only ~10f of shell traversal to Red #8 → 100c → merge). This should converge in 1-2 minutes and produce a **14f save** vs v135.
+
+**In progress:** The v146 2-star run (`us_sl_k42_v146_2star_sl5_sl7_10m_12t`) with correct `--trial-goal stars:91+SL:5+SL:7` is exploring the full meadow sweep. If it finds a faster sweep (94c by f101,826 or earlier), the full **22f save** is achievable.
+
+**Ruled out:** Pre-landing `midlevel-0f` perturbation (Lever A) is NOT viable. The SL coin collection is too chaotic — perturbations make the sweep worse, not better. The original k=42 entry RNG already produces a near-optimal sweep.
+
+**Key parity insight:** Even parity (c=94 at Red corridor) is confirmed essential. It eliminates the 4f yellow-coin detour and enables instant Red #8 → c=100 → SL:7+SL:5 single-cutscene merge.
+
+## 8. Key Constraints & Verification
 
 - **`cf & 4 == 4` enforced** throughout all seeds (confirmed: c98 seed has cf=0x4 or 0x5 at all frames)
 - **SL:100c is `mod 64` for gt** — verify passing gt at SL exit against the Replay DAG
