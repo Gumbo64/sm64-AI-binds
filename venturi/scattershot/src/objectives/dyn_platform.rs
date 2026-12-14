@@ -67,7 +67,7 @@ impl DynPlatformRide {
             .filter(|o| self.slot.is_none_or(|n| n == o.slot) && o.bhv_name() == self.behavior)
             .min_by(|a, b| dist(s.pos, a.pos).total_cmp(&dist(s.pos, b.pos)))?;
         if matches!(o.bhv_name(), "bhvWhompKingBoss" | "bhvSmallWhomp") && o.action >= 8
-            || o.bhv_name() == "bhvPlatformOnTrack" && matches!(o.action, 0 | 4)
+            || o.bhv_name() == "bhvPlatformOnTrack" && matches!(o.action, 0 | 1 | 4)
         {
             return None;
         }
