@@ -122,11 +122,11 @@
             "Platform::ApexJump": 0
           },
           "directive_rules": [
-            {"min_y": 6300, "max_y": 8611, "weights": {"Inverse::Arc": 0, "Inverse::GoTo": 0, "Pause::DiveRecover": 0}},
+            {"min_y": 6300, "max_y": 9576, "weights": {"Inverse::Arc": 0, "Inverse::GoTo": 0, "Pause::DiveRecover": 0}},
             {"min_y": 980, "max_y": 1186, "weights": {"Pause::DiveRecover": 14, "Pause::GtPhase": 6}},
             {"min_y": 26700, "max_y": 27491, "weights": {"Pause::HolpFreeze": 16}},
             {"min_y": -500, "max_y": 981, "weights": {"Inverse::Arc": 28, "Inverse::GoTo": 24, "Inverse::SpeedBuild": 18, "Tech::DiveRollout": 7}},
-            {"min_y": 2450, "max_y": 8612, "weights": {"Enemy::*": 8, "Inverse::EnemyLure": 18, "Inverse::PusherClip": 18}},
+            {"min_y": 2450, "max_y": 9576, "weights": {"Enemy::*": 8, "Inverse::EnemyLure": 18, "Inverse::PusherClip": 18}},
             {"min_y": 9300, "max_y": 14100, "weights": {"Platform::Board": 10, "Platform::Ride": 10, "Seesaw::*": 12, "Inverse::DynGeo": 18}},
             {"min_y": 14100, "max_y": 16120, "weights": {"Pole::*": 10, "Object::*": 9}},
             {"min_y": 18900, "max_y": 23460, "weights": {"Platform::Board": 9, "Platform::Ride": 9, "Object::*": 10}},
@@ -405,10 +405,7 @@
               "grid_log2": 0,
               "yaw_sectors": 0,
               "speed_step": 0,
-              "actions": [],
-              "bound_directives": [
-                {"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvChuckya", "slot": 130, "mode": "Throw", "pos": [-5930, 6876, 7500]}, "weight": 2}
-              ]
+              "actions": []
             }
           },
           {
@@ -421,10 +418,7 @@
               "grid_log2": 0,
               "yaw_sectors": 0,
               "speed_step": 0,
-              "actions": [],
-              "bound_directives": [
-                {"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvChuckya", "slot": 130, "mode": "AirThrow", "pos": [-6670, 7100, 4400]}, "weight": 2}
-              ]
+              "actions": []
             }
           },
           {
@@ -437,10 +431,7 @@
               "grid_log2": 0,
               "yaw_sectors": 0,
               "speed_step": 0,
-              "actions": [],
-              "bound_directives": [
-                {"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvHeaveHo", "slot": 129, "mode": "Launch", "pos": [-7070, 8612, 1280]}, "weight": 2}
-              ]
+              "actions": []
             }
           },
           {
@@ -686,8 +677,12 @@
               ]
             }
           },
-          {"kind": "Lens", "name": "Ascent20", "params": {"min": [-7544, 7322, 4691], "max": [-6744, 7323, 6001], "grid_log2": 0, "yaw_sectors": 0, "speed_step": 0, "actions": [], "y_tiers": [7322], "bound_directives": [{"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvChuckya", "slot": 65535, "mode": "AirThrow", "pos": [-6738, 7322, 4691]}, "weight": 24}, {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-7165, 8600, 1206], "max": [-6973, 8732, 1398]}, "weight": 2}]}},
-          {"kind": "Lens", "name": "ArenaRunway", "params": {"min": [-7944, 7322, 1301], "max": [-6344, 7323, 4501], "grid_log2": 0, "yaw_sectors": 0, "speed_step": 0, "actions": [], "y_tiers": [7322], "bound_directives": [{"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvHeaveHo", "slot": 65535, "mode": "Launch", "pos": [-7144, 8612, 1301]}, "weight": 24}]}},
+          {"kind": "Lens", "name": "Ascent20", "params": {"min": [-7544, 7322, 4691], "max": [-6744, 7323, 6001], "grid_log2": 0, "yaw_sectors": 0, "speed_step": 0, "actions": [], "y_tiers": [7322], "bound_directives": [{"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvChuckya", "slot": 65535, "mode": "AirThrow", "pos": [-6744, 7322, 4691]}, "weight": 24}, {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-7165, 8600, 1206], "max": [-6973, 8732, 1398]}, "weight": 2}]}},
+          {"kind": "AscentLens", "name": "ChuckyaWallBypass20C", "params": {"mechanic": "Chuckya", "east_x": -6820, "wall_z": 4691, "min": [-7600, 7250, 4300], "max": [-6500, 7500, 6050], "max_dist": 600, "grid_log2": 0, "yaw_sectors": 0}},
+          {"kind": "AscentLens", "name": "HeaveHoLeash21", "params": {"mechanic": "HeaveHo", "z_tiers": [2200, 3000], "y_tiers": [7420, 8000], "min": [-7944, 7280, 1280], "max": [-6344, 8620, 4520], "max_dist": 2500, "grid_log2": 0, "yaw_sectors": 0}},
+          {"kind": "AscentLens", "name": "BookendChain22", "params": {"mechanic": "Bookend", "y_tiers": [8760, 8960], "min": [-7944, 8580, -320], "max": [-6344, 9120, 1300], "max_dist": 1800, "grid_log2": 0, "yaw_sectors": 0}},
+          {"kind": "AscentLens", "name": "MontyMoleLadder23", "params": {"mechanic": "Mole", "y_tiers": [9220, 9350, 9480], "min": [-7944, 9060, -1800], "max": [-6344, 9600, -1500], "max_dist": 850, "grid_log2": 0, "yaw_sectors": 0}},
+          {"kind": "Lens", "name": "Ascent20C", "params": {"min": [-7944, 7322, 1301], "max": [-6344, 7323, 4501], "grid_log2": 0, "yaw_sectors": 0, "speed_step": 0, "actions": [], "y_tiers": [7322], "bound_directives": [{"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvHeaveHo", "slot": 65535, "mode": "Launch", "pos": [-7144, 8612, 1301]}, "weight": 24}]}},
           {
             "kind": "Lens",
             "name": "Traverse20",
@@ -700,13 +695,12 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
-                {"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvChuckya", "slot": 130, "mode": "AirThrow", "pos": [-7100, 6700, 5700]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-7165, 8600, 1206], "max": [-6973, 8732, 1398]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-7165, 8600, 1206], "max": [-6973, 8732, 1398]}, "weight": 2}
               ]
             }
           },
-          {"kind": "Lens", "name": "Ascent21", "params": {"min": [-7944, 8612, -299], "max": [-6344, 8613, 1301], "actions": [], "y_tiers": [8612], "grid_log2": 0, "yaw_sectors": 0, "speed_step": 0, "bound_directives": [{"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-7210, 8602, 700], "max": [-7070, 8642, 840]}, "weight": 2}]}},
+          {"kind": "Lens", "name": "Ascent21", "params": {"min": [-7944, 8612, -215], "max": [-6344, 8613, 1301], "actions": [], "y_tiers": [8612], "grid_log2": 0, "yaw_sectors": 0, "speed_step": 0, "bound_directives": [{"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvFlyingBookend", "slot": 65535, "mode": "Launch", "pos": [-7144, 9087, -299]}, "weight": 24}, {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-7210, 8602, 700], "max": [-7070, 8642, 840]}, "weight": 2}]}},
           {
             "kind": "Lens",
             "name": "Traverse21",
@@ -725,7 +719,7 @@
               ]
             }
           },
-          {"kind": "Lens", "name": "Ascent22", "params": {"min": [-7944, 9087, -1899], "max": [-6344, 9088, -299], "actions": [], "y_tiers": [9087], "grid_log2": 0, "yaw_sectors": 0, "speed_step": 0, "bound_directives": [{"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-7240, 9565, -1997], "max": [-7048, 9697, -1805]}, "weight": 2}]}},
+          {"kind": "Lens", "name": "Ascent22", "params": {"min": [-7944, 9087, -1899], "max": [-6344, 9088, -299], "actions": [], "y_tiers": [9087], "grid_log2": 0, "yaw_sectors": 0, "speed_step": 0, "bound_directives": [{"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvMontyMole", "slot": 65535, "mode": "Launch", "pos": [-7144, 9577, -1899]}, "weight": 24}, {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-7240, 9565, -1997], "max": [-7048, 9697, -1805]}, "weight": 2}]}},
           {
             "kind": "Lens",
             "name": "Traverse22",
@@ -736,7 +730,6 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
-                {"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvFlyingBookend", "slot": 118, "mode": "Launch", "pos": [-7560, 9087, -320]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-7240, 9565, -1997], "max": [-7048, 9697, -1805]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-7240, 9565, -1997], "max": [-7048, 9697, -1805]}, "weight": 2},
                 {"kind": "Inverse::RngSteer", "target": {"kind": "RuntimeRng"}, "weight": 2}
@@ -745,7 +738,7 @@
               "radius": 850
             }
           },
-          {"kind": "Lens", "name": "Ascent23", "params": {"min": [-7168, 9577, -1925], "max": [-7120, 9578, -1877], "actions": [], "y_tiers": [9577], "grid_log2": 0, "yaw_sectors": 0, "speed_step": 0, "bound_directives": [{"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-3639, 10165, -6679], "max": [-3447, 10297, -6487]}, "weight": 2}]}},
+          {"kind": "Lens", "name": "Ascent23", "params": {"min": [-7944, 9577, -3499], "max": [-6344, 9578, -1899], "actions": [], "y_tiers": [9577], "grid_log2": 0, "yaw_sectors": 0, "speed_step": 0, "bound_directives": [{"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-3639, 10165, -6679], "max": [-3447, 10297, -6487]}, "weight": 2}]}},
           {
             "kind": "Lens",
             "name": "Traverse23",
@@ -756,7 +749,6 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
-                {"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvMontyMole", "slot": 117, "mode": "Launch", "pos": [-7144, 9577, -1900]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-3639, 10165, -6679], "max": [-3447, 10297, -6487]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-3639, 10165, -6679], "max": [-3447, 10297, -6487]}, "weight": 2},
                 {"kind": "Inverse::RngSteer", "target": {"kind": "RuntimeRng"}, "weight": 2}

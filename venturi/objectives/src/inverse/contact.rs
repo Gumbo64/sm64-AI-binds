@@ -1102,6 +1102,8 @@ impl Objective for Contact {
 // A Contact with the wildcard slot opts into a behavior-selected transfer.
 // Resolve once, then retain the actual slot and behavior across pickup (which
 // can change oHome) and reject a coin/respawner reusing the same slot.
+mod ascent;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Transfer {
     Skim,
@@ -1109,7 +1111,10 @@ enum Transfer {
     Wake,
     Heavy,
     Clip,
+    Wall,
     Fling,
+    Books,
+    Ladder,
 }
 
 #[derive(Clone, Copy)]
@@ -1118,6 +1123,9 @@ struct TransferGoal {
     actor: u16,
     behavior: &'static str,
     bomb: Option<u16>,
+    partner: Option<u16>,
+    center: Point,
+    jitter: usize,
     target: Point,
     weight: f64,
 }
@@ -1181,11 +1189,37 @@ impl TransferGoal {
             ("bhvGoomba", Launch) => Bulldoze,
             ("bhvChuckya", Launch) => Wake,
             ("bhvChuckya", Throw) => Heavy,
+            ("bhvChuckya", AirThrow) if target[1] == s.pos[1] => Wall,
             ("bhvChuckya", AirThrow) => Clip,
+            ("bhvFlyingBookend", Launch) => Books,
+            ("bhvMontyMole", Launch) => Ladder,
             ("bhvHeaveHo", Launch) => Fling,
             _ => return None,
         };
-        let o = nearest(s, behavior, 4000.)?;
+        let mut o = nearest(s, behavior, 4000.)?;
+        let mut partner = None;
+        let mut center = target;
+        if maneuver == Books {
+            let mut other = s
+                .objects()
+                .iter()
+                .filter(|a| {
+                    a.bhv_name() == behavior && a.slot != o.slot && dist(a.pos, s.pos) <= 4000.
+                })
+                .min_by(|a, b| dist(a.pos, s.pos).total_cmp(&dist(b.pos, s.pos)))?;
+            if other.pos[2] > o.pos[2] {
+                std::mem::swap(&mut o, &mut other);
+            }
+            // A fresh pair is required to schedule the delayed wake.
+            if o.action != 0 || other.action != 0 {
+                return None;
+            }
+            partner = Some(other.slot);
+            center = o.pos;
+        }
+        if maneuver == Ladder {
+            center = ascent::hole_center(s, target)?;
+        }
         let bomb = if maneuver == Bulldoze {
             Some(nearest(s, "bhvBobomb", 2200.)?.slot)
         } else {
@@ -1194,6 +1228,9 @@ impl TransferGoal {
         let goal = Self {
             maneuver,
             actor: o.slot,
+            partner,
+            center,
+            jitter: 0,
             behavior: o.bhv_name(),
             bomb,
             target,
@@ -1212,9 +1249,15 @@ impl TransferGoal {
                 Transfer::Skim => self.skim(states, s),
                 Transfer::Bulldoze => self.bulldoze(states, s),
                 Transfer::Wake => self.wake(states, s),
+                Transfer::Wall => self.wall(states, s),
+                Transfer::Fling => self.leash(states, s),
+                Transfer::Books => self.books(states, s),
+                Transfer::Ladder => self.ladder(states, s),
                 _ => self.lift(states, s),
             };
-            buttons.apply(pad)
+            let mut pad = buttons.apply(pad);
+            pad.button &= !obrrt_core::buttons::A_BUTTON;
+            pad
         })
     }
 
@@ -1628,13 +1671,12 @@ impl TransferGoal {
         };
         // Ten stick pulses prime an escape. The last pulse selects the
         // release direction while the actor spins in 1/32-turn steps.
-        if s.action == GRABBED && o.action == 1 && self.maneuver != Transfer::Fling {
-            let (start, release) =
-                if self.maneuver == Transfer::Heavy || states[0].pos[1] == self.target[1] {
-                    (49152, 34816)
-                } else {
-                    (32768, 18432)
-                };
+        if s.action == GRABBED && o.action == 1 {
+            let (start, release) = if self.maneuver == Transfer::Heavy {
+                (49152, 34816)
+            } else {
+                (32768, 18432)
+            };
             let spin = states
                 .iter()
                 .rev()
@@ -1651,9 +1693,6 @@ impl TransferGoal {
             .any(|p| matches!(p.action, GRABBED | 0x010208bd | 0x010208be))
         {
             return GamePad::default();
-        }
-        if self.maneuver == Transfer::Fling {
-            return self.fling(states, s, o);
         }
         let dx = o.pos[0] - s.pos[0];
         let [tx, _, tz] = sub(self.target, s.pos);
@@ -1680,16 +1719,6 @@ impl TransferGoal {
                     },
                     false,
                 );
-            }
-            // For a same-height wall bypass, leave the side of the
-            // bridge just before the wall instead of crossing the south lip.
-            if states[0].pos[1] == self.target[1] {
-                let side = if tz < -95. {
-                    ((tx - 8.) / (-tz - 70.)).clamp(-1., 1.)
-                } else {
-                    0.24
-                };
-                return toward(side, -1., s.action == HOLD_FREEFALL);
             }
             return toward(
                 if tz > -115. {
@@ -1766,24 +1795,6 @@ impl TransferGoal {
                 },
             );
         }
-        if states[0].pos[1] == self.target[1] {
-            // The actor is already by the rear edge on the bridge.
-            // Approach its west side and punch east, across the edge.
-            let west = base[0] - 185. - x;
-            if west < -35. {
-                return walk(west, base[2] - 125. - z);
-            }
-            if dz < -65. || dz > -43. {
-                return walk(west, dz + 53.);
-            }
-            if s.forward_vel.abs() > 0.5 {
-                return GamePad::default();
-            }
-            if turn_error(s, 12600) > 850 {
-                return drive(s, 1., 0.45, 24., 0);
-            }
-            return drive(s, 0., 0., 0., B_BUTTON | obrrt_core::buttons::START_BUTTON);
-        }
         if o.action == 3 && o.timer < 99 {
             return walk(base[0] - 548. - x, base[2] - 213. - z);
         }
@@ -1823,45 +1834,6 @@ impl TransferGoal {
         }
         GamePad::default()
     }
-    // Draw the Heave-Ho past the landing lip, circle behind it, then
-    // accelerate into its scoop. Avoid punching below the dive threshold.
-    fn fling(self, states: &[St], s: &St, o: &Obj) -> GamePad {
-        let [tx, _, tz] = sub(self.target, s.pos);
-        let [dx, _, dz] = sub(o.pos, s.pos);
-        let lured = |p: &St| {
-            self.live(p)
-                .is_some_and(|a| a.pos[2] <= self.target[2] + 710.)
-        };
-        if !states.iter().any(lured) {
-            return drive(s, tx - 100., tz + 350., 127., 0);
-        }
-        if !states
-            .iter()
-            .skip_while(|p| !lured(p))
-            .any(|p| p.pos[2] >= self.target[2] + 2180.)
-        {
-            return drive(
-                s,
-                tx + if dz.abs() < 300. { 360. } else { 0. },
-                tz + 2300.,
-                127.,
-                0,
-            );
-        }
-        let attack = s.action == solver::DIVE_SLIDE
-            || (s.action == solver::WALKING && s.forward_vel >= 29.1 && dz < 0. && dz >= -1100.);
-        drive(
-            s,
-            dx,
-            dz,
-            127.,
-            if attack && s.prev_button & B_BUTTON == 0 {
-                B_BUTTON
-            } else {
-                0
-            },
-        )
-    }
 }
 
 impl Objective for TransferGoal {
@@ -1892,6 +1864,16 @@ impl Objective for TransferGoal {
     }
     fn eta(&self, s: &St, start: &St, m: &mut Mem) -> Eta {
         use Transfer::*;
+        if matches!(self.maneuver, Wall | Fling | Books | Ladder)
+            && (s.health < start.health
+                || s.objects().iter().any(|o| {
+                    o.bhv_name() == "bhv1Up"
+                        && (o.pos[1] - s.pos[1]).abs() < 120.
+                        && s.hdist(o.pos) < 75.
+                }))
+        {
+            return Eta::Lost;
+        }
         let expected = self.bomb.unwrap_or(self.actor);
         if s.holding && s.held_slot != Some(expected) {
             return Eta::Lost;
@@ -1907,7 +1889,10 @@ impl Objective for TransferGoal {
             Bulldoze => s.action == solver::ROLLOUT,
             Wake => s.action == 0x010208bd,
             Heavy => s.action == HEAVY_THROW,
-            Clip => s.action == AIR_THROW,
+            Clip | Wall => s.action == AIR_THROW,
+            Books | Ladder => {
+                s.action == solver::ROLLOUT && s.vel[1] >= 25. && y > start.pos[1] + 140.
+            }
             Fling => s.action == 0x010208be,
         };
         if event {
@@ -1920,9 +1905,10 @@ impl Objective for TransferGoal {
                 Skim => x < tx && z >= tz + 139. && !s.holding && self.live(s).is_none(),
                 Bulldoze | Wake => x < tx && s.action == 0x0c400201,
                 Heavy => x < tx - 100. && s.action == 0x0c400201,
-                Clip if start.pos[1] == ty => z < tz - 190.,
+                Wall => z < tz - 190.,
                 Clip => z <= tz && (x - tx).abs() <= 400.,
-                Fling => z <= tz && (x - tx).abs() <= 800.,
+                Fling => z <= tz && (x - tx).abs() <= 725.,
+                Books | Ladder => z <= tz - 80. && (x - tx).abs() <= 725. && s.action == 0xc400201,
             }
         {
             return Eta::Done;
@@ -1947,6 +1933,12 @@ impl Objective for TransferGoal {
         _: &St,
         buttons: ButtonConstraints,
     ) -> Vec<(usize, PadPolicy)> {
+        if self.maneuver == Transfer::Ladder {
+            return [0, 10, 20, 30]
+                .into_iter()
+                .map(|jitter| (OUTWARD_LIMIT, Self { jitter, ..*self }.policy(buttons)))
+                .collect();
+        }
         vec![(OUTWARD_LIMIT, self.policy(buttons))]
     }
 }
