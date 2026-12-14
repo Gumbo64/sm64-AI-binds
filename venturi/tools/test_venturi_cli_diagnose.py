@@ -12,6 +12,50 @@ import venturi_cli
 
 
 class DiagnoseDirectiveTests(unittest.TestCase):
+    def test_eligibility_and_handoffs(self):
+        for log_only in (True, False):
+            with self.subTest(log_only=log_only), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                log = "directives (kind:tried/met/+cells): A:25/5/+4\n"
+                if log_only:
+                    log += (
+                        "directives_elig (kind:elig/tried/met): Inverse::Arc:102/0/0\n"
+                        "directives_elig (kind:elig/tried/met): A:100/25/5 Inverse::Arc:120/6/0 "
+                        "Inverse::DynGeo:0/0/0 B:100/4/0 C:99/0/0 D:24/23/0\n"
+                        "handoffs (kind:done->eligible): A:5->Inverse::Arc=3,B=1 E:2->\n"
+                        "inverse_rejects (kind:reason=count): Inverse::DynGeo:Dist=6,PhaseOrRng=2\n"
+                    )
+                else:
+                    (root / "run").mkdir()
+                    (root / "run/stats.json").write_text(json.dumps({"ga": {
+                        "kinds": {k: dict(elig=e, tried=t, met=m) for k, e, t, m in [
+                            ("A", 100, 25, 5), ("Inverse::Arc", 120, 6, 0), ("Inverse::DynGeo", 0, 0, 0),
+                            ("B", 100, 4, 0), ("C", 99, 0, 0), ("D", 24, 23, 0)]},
+                        "handoff_done": {"A": 5, "E": 2}, "handoff_to": {"A": {"Inverse::Arc": 3, "B": 1}},
+                        "inverse_rejects": {"Inverse::DynGeo": {"Dist": 6, "PhaseOrRng": 2}},
+                    }}))
+                (root / "search.log").write_text(log + "done: 1 iterations\n")
+                rows = venturi_cli.diagnose_run(tmp, replay=False)
+                messages = {r["code"]: r["msg"] for r in rows}
+                self.assertIn("Inverse::Arc=3/5", messages["handoffs"])
+                self.assertIn("E:Done(2)->none", messages["handoffs"])
+                self.assertIn("Dist=6", messages["inverse_rejects"])
+                self.assertIn("Inverse::DynGeo never eligible, 8 rejected", messages["precondition_starved"])
+                self.assertIn("D(23)", messages["broken_directives"])
+                self.assertEqual([r["msg"] for r in rows if r["code"] == "weight_starved"],
+                                 ["B tried 4 of 100 eligible expansions"])
+                self.assertTrue(all(r["level"] == "WARN" for r in rows if r["code"].endswith("_starved")))
+
+    def test_legacy_and_partial_lines(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "search.log").write_text(
+                "directives (kind:tried/met/+cells): A:20/3/+2\n"
+                "directives_elig (kind:elig/tried/met): Inverse::Arc:12/\n"
+                "inverse_rejects (kind:reason=count): Inverse::Arc:Other=4\ndone: ok\n")
+            rows = venturi_cli.diagnose_run(tmp, replay=False)
+            self.assertFalse(any(r["code"].endswith("_starved") for r in rows))
+            self.assertTrue(any(r["code"] == "directives_top" for r in rows))
+
     def test_verified_loaded_trial_keeps_only_actionable_warnings(self):
         for loaded, hit, group_frame, directive_level, stage_level, exit_code in [
             (True, 90, None, "INFO", "INFO", 0),

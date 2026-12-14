@@ -3212,6 +3212,64 @@ def _rom_tag(path):
     return "jp" if "jp" in os.path.basename(path).lower() else "us"
 
 
+def _directive_telemetry(ga, last, add):
+    """Read cumulative snapshots. Missing legacy eligibility is unknown."""
+    def entries(prefix):
+        return last.get(prefix + " (", "").partition("): ")[2].split()
+
+    def counts(row):
+        return {key: int(n) for item in row.split(",")
+                for key, _, n in [item.rpartition("=")] if key and n.isdecimal()}
+
+    kinds = dict(ga.get("kinds", {}))
+    for item in entries("directives_elig"):
+        name, _, raw = item.rpartition(":")
+        values = raw.split("/")
+        if name and len(values) == 3 and all(x.isdecimal() for x in values):
+            e, t, m = map(int, values)
+            old = kinds.get(name, {})
+            if "elig" not in old or (e, t, m) >= (old["elig"], old.get("tried", 0), old.get("met", 0)):
+                kinds[name] = dict(old, elig=e, tried=t, met=m)
+
+    rejects = dict(ga.get("inverse_rejects", {}))
+    for item in entries("inverse_rejects"):
+        name, _, raw = item.rpartition(":")
+        row = counts(raw)
+        if name and sum(row.values()) > sum(rejects.get(name, {}).values()):
+            rejects[name] = row
+
+    done = dict(ga.get("handoff_done", {}))
+    targets = dict(ga.get("handoff_to", {}))
+    for item in entries("handoffs"):
+        source, arrow, raw = item.partition("->")
+        name, _, n = source.rpartition(":")
+        if arrow and name and n.isdecimal() and int(n) > done.get(name, 0):
+            done[name], targets[name] = int(n), counts(raw)
+
+    eligible = {k: v["elig"] for k, v in kinds.items() if "elig" in v}
+    if eligible:
+        add("INFO", "directives_elig", " ".join(
+            f"{k}:{e}/{kinds[k].get('tried', 0)}/{kinds[k].get('met', 0)}" for k, e in eligible.items()))
+    if rejects:
+        add("INFO", "inverse_rejects", " ".join(
+            f"{k}:" + ",".join(f"{r}={n}" for r, n in row.items()) for k, row in rejects.items()))
+    if done:
+        # Sparse rows keep zero-successor sources visible without printing K² zeros.
+        add("INFO", "handoffs", " ".join(
+            f"{a}:Done({n})->" + (",".join(f"{b}={v}/{n}" for b, v in targets.get(a, {}).items()) or "none")
+            for a, n in done.items()) + " (unlisted targets had zero eligible endpoints)")
+    for k, e in eligible.items():
+        tried = kinds[k].get("tried", 0)
+        rejected = sum(rejects.get(k, {}).values())
+        if e == 0 and rejected:
+            add("WARN", "precondition_starved", f"{k} never eligible, {rejected} rejected",
+                "check inverse_rejects and the upstream handoff row")
+        elif e >= 100 and tried * 20 < e:
+            add("WARN", "weight_starved", f"{k} tried {tried} of {e} eligible expansions",
+                "check directive_weights, competing kinds and bandit cooling")
+    return kinds
+
+
 def diagnose_run(run_dir, replay=True):
     """Findings for an `venturi_cli.py run` directory: list of (level, code, message, next_cmd)."""
     out = []
@@ -3257,7 +3315,7 @@ def diagnose_run(run_dir, replay=True):
             elif s.startswith("done:"):
                 done = s
             else:
-                for key in ("groups (", "speed (milestone", "trial (", "human_path_adherence", "guide-m64 (", "exported ", "directives (", "lenses (", "thompson:", "calibration"):
+                for key in ("groups (", "speed (milestone", "trial (", "human_path_adherence", "guide-m64 (", "exported ", "directives (", "directives_elig (", "handoffs (", "inverse_rejects (", "lenses (", "thompson:", "calibration"):
                     if s.startswith(key):
                         last[key] = s
     if alive:
@@ -3402,7 +3460,8 @@ def diagnose_run(run_dir, replay=True):
             add("INFO", "directives_top", summary)
     elif last.get("directives ("):
         add("INFO", "directives_top", last["directives ("].split(":", 1)[-1].strip())
-    broken = sorted(((n, v["tried"]) for n, v in kinds.items() if v.get("tried", 0) >= 20 and v.get("met", 0) == 0),
+    observed = _directive_telemetry(stats.get("ga", {}), last, add)
+    broken = sorted(((n, v["tried"]) for n, v in observed.items() if v.get("tried", 0) >= 20 and v.get("met", 0) == 0),
                     key=lambda x: -x[1])
     loaded_improvement = load_m64 is not None and improved
     if broken:
