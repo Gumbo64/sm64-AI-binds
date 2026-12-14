@@ -603,7 +603,9 @@ pub(super) fn bind(s: &St, mem: &[u8], b: &BoundDirective) -> Option<Box<dyn Obj
                 && s.hdist(PEDRO) < 24.
                 && matches!(s.action, LONG_JUMP | LONG_JUMP_LAND) =>
         {
-            let o = actor(slot, "bhvTTCPendulum")?;
+            // Direct lookup — the pendulum controls launch *timing*, not
+            // geometry, so its physical distance from PEDRO is irrelevant.
+            let o = s.objects().iter().find(|o| o.slot == slot && o.bhv_name() == "bhvTTCPendulum")?;
             if !(64..=160).contains(&o.timer) {
                 return None;
             }

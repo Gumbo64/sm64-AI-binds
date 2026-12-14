@@ -231,9 +231,7 @@ fn reason(s: &St, b: &BoundDirective) -> RejectReason {
             let Some(bob) = s.objects().iter().find(|o| o.slot == *slot && o.bhv_name() == "bhvTTCPendulum") else {
                 return Other;
             };
-            if dist(s.pos, bob.pos) >= 1500. {
-                Dist
-            } else if !(64..=160).contains(&bob.timer) {
+            if !(64..=160).contains(&bob.timer) {
                 PhaseOrRng
             } else if (s.pos[1] - dynamic::PEDRO[1]).abs() >= 1. {
                 Dist
@@ -268,6 +266,16 @@ fn reason(s: &St, b: &BoundDirective) -> RejectReason {
         BoundKind::RngSteer => PhaseOrRng,
         BoundKind::Cannon if s.action != ACT_IN_CANNON || s.action_state != 2 => VelOrAction,
         BoundKind::Wallkick if !s.action_has(ACT_FLAG_AIR) => VelOrAction,
+        BoundKind::Wallkick => {
+            let kick_ready = s.action == 0x0000_08a7
+                && s.action_timer < 2
+                && s.prev_action & ACT_FLAG_AIR != 0;
+            if !kick_ready && s.forward_vel.abs() <= 16. {
+                VelOrAction
+            } else {
+                NoSolution
+            }
+        }
         BoundKind::Arc if matches!(s.action, ACT_IN_CANNON | ACT_FLYING) => VelOrAction,
         BoundKind::EnemyLure if !s.controllable() => VelOrAction,
         BoundKind::InverseGoTo => Other,
@@ -320,7 +328,17 @@ fn resolve(
         BoundKind::EnemyLure => return enemy::bind(st, mem, binding),
         BoundKind::SpeedBuild => return speedbuild::bind(st, mem, binding, guide, coin_star_only),
         BoundKind::Cannon if st.action != ACT_IN_CANNON || st.action_state != 2 => return None,
-        BoundKind::Wallkick if !st.action_has(ACT_FLAG_AIR) => return None,
+        BoundKind::Wallkick => {
+            if !st.action_has(ACT_FLAG_AIR) {
+                return None;
+            }
+            let kick_ready = st.action == 0x0000_08a7
+                && st.action_timer < 2
+                && st.prev_action & ACT_FLAG_AIR != 0;
+            if !kick_ready && st.forward_vel.abs() <= 16. {
+                return None;
+            }
+        }
         BoundKind::Arc if matches!(st.action, ACT_IN_CANNON | ACT_FLYING) => return None,
         _ => (),
     }
@@ -407,6 +425,29 @@ fn resolve(
     };
     if shapes.is_empty() {
         return None;
+    }
+    // Feasibility gate: reject Wallkick / Arc when the target is unreachable.
+    if matches!(binding.kind, BoundKind::Wallkick | BoundKind::Arc) {
+        if let Some(shape) = shapes.first() {
+            let center = shape.center();
+            let dy = center[1] - st.pos[1];
+            let hdist = st.hdist(center);
+            match binding.kind {
+                BoundKind::Wallkick => {
+                    // vy=62 → peak ≈ 480u; horizontal ≈ speed × 16 frames.
+                    if dy > 500. || hdist > st.forward_vel.abs() * 16. + 200. {
+                        return None;
+                    }
+                }
+                BoundKind::Arc => {
+                    // Max arc peak ≈ 800u; horizontal ≈ 48 × 35 + approach.
+                    if dy > 800. || hdist > 3000. {
+                        return None;
+                    }
+                }
+                _ => {}
+            }
+        }
     }
     if matches!(binding.kind, BoundKind::WallKickClimb) {
         let vol = shapes.into_iter().next()?;
