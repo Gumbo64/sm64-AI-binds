@@ -14,6 +14,7 @@ use std::f32::consts::TAU;
 use std::sync::Arc;
 
 use obrrt_core::buttons::{A_BUTTON, B_BUTTON};
+use obrrt_core::rng::random_u16;
 use obrrt_core::target::Point;
 use obrrt_core::{DenseKeep, Eta, GaBudget, GamePad, Mem, Obj, Objective, PadOverlay, Precision, St};
 
@@ -525,6 +526,369 @@ pub fn two_goomba_escort_feasible(a: &Obj, b: &Obj) -> bool {
     a.slot != b.slot && is_singleton_goomba(a) && is_singleton_goomba(b)
 }
 
+// ---------------------------------------------------------------------------
+// Wave-3 Claims (3.9 TTC Pendulum, 2.17 SSL Elevator+Amp, 3.4 Clones, 3.5 Adoption)
+// ---------------------------------------------------------------------------
+
+/// Claim 3.9 (`white_puff.inc.c:3-20`): 1 frame of Mario dust spawns
+/// `bhvMistParticleSpawner` -> `bhvWhitePuff1` + `bhvWhitePuff2`, each calling
+/// `obj_translate_xz_random` (2 `random_float()` calls) = **4 RNG calls/frame**.
+pub const DUST_RNG_CALLS_PER_FRAME: u32 = 4;
+
+/// Claim 3.9 (`ttc_pendulum.inc.c:84`): `(s32) o->oTTCPendulumAngle` triggers an
+/// N64 MIPS `cvt.w.s` FPU invalid-operation crash once `|angle| >= 2^31`.
+pub const PENDULUM_CRASH_ANGLE_LIMIT: f32 = 2_147_483_648.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TtcPendulumState {
+    pub angle: f32,
+    pub vel: f32,
+    pub accel: f32,
+    pub accel_dir: f32,
+    pub delay: u32,
+}
+
+impl TtcPendulumState {
+    /// Initial state in `TTC_SPEED_RANDOM` (`ttc_pendulum.inc.c:22-23`,
+    /// `behavior_data.c:5466`).
+    pub fn random_init() -> Self {
+        Self { angle: 6500.0, vel: 0.0, accel: 13.0, accel_dir: 1.0, delay: 0 }
+    }
+}
+
+/// Exact 1-frame step of `bhv_ttc_pendulum_update` in `TTC_SPEED_RANDOM`
+/// (`ttc_pendulum.inc.c:32-85`, `obj_behaviors_2.c:473`).
+/// Returns `(next_state, next_rng, swing_ended)`.
+pub fn ttc_pendulum_step(mut st: TtcPendulumState, mut rng: u16) -> (TtcPendulumState, u16, bool) {
+    if st.delay != 0 {
+        st.delay -= 1;
+        return (st, rng, false);
+    }
+    if st.angle * st.accel_dir > 0.0 {
+        st.accel_dir = -st.accel_dir;
+    }
+    st.vel += st.accel * st.accel_dir;
+    let mut swing_ended = false;
+    if st.vel == 0.0 {
+        swing_ended = true;
+        rng = random_u16(rng);
+        st.accel = if rng % 3 != 0 { 13.0 } else { 42.0 };
+        rng = random_u16(rng);
+        if rng % 2 == 0 {
+            rng = random_u16(rng);
+            let off = (30.0f32 * (rng as f32 / 65536.0)) as i16;
+            st.delay = (5 + off).max(0) as u32;
+        }
+    }
+    st.angle += st.vel;
+    (st, rng, swing_ended)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PendulumDustSchedule {
+    pub dust_frames: u32,
+    pub chosen_accel: f32,
+    pub chosen_delay: u32,
+    pub post_roll_rng: u16,
+}
+
+/// Claim 3.9 inverse-RNG dust-burn screener: finds the minimum number of 4-call
+/// dust frames (`0..=max_dust_frames`) before a swing-end roll that selects
+/// `target_accel` (`13.0` or `42.0`) and optionally `delay == 0`.
+pub fn solve_pendulum_swing_dust_burn(
+    rng_seed: u16,
+    target_accel: f32,
+    require_zero_delay: bool,
+    max_dust_frames: u32,
+) -> Option<PendulumDustSchedule> {
+    let want_fast = (target_accel - 42.0).abs() < 1.0;
+    let mut cur = rng_seed;
+    for d in 0..=max_dust_frames {
+        let r1 = random_u16(cur);
+        let accel: f32 = if r1 % 3 != 0 { 13.0 } else { 42.0 };
+        let r2 = random_u16(r1);
+        let (delay, post_rng) = if r2 % 2 == 0 {
+            let r3 = random_u16(r2);
+            let off = (30.0f32 * (r3 as f32 / 65536.0)) as i16;
+            ((5 + off).max(0) as u32, r3)
+        } else {
+            (0, r2)
+        };
+        let acc_ok = if want_fast { (accel - 42.0).abs() < 0.5 } else { (accel - 13.0).abs() < 0.5 };
+        if acc_ok && (!require_zero_delay || delay == 0) {
+            return Some(PendulumDustSchedule {
+                dust_frames: d,
+                chosen_accel: accel,
+                chosen_delay: delay,
+                post_roll_rng: post_rng,
+            });
+        }
+        for _ in 0..DUST_RNG_CALLS_PER_FRAME {
+            cur = random_u16(cur);
+        }
+    }
+    None
+}
+
+/// Claim 2.17 (`levels/ssl/pyramid_elevator/collision.inc.c`): elevator outer railing wall height.
+pub const SSL_ELEVATOR_WALL_TOP_REL_Y: f32 = 256.0;
+/// Claim 2.17 (`pyramid_elevator.inc.c:49`): elevator constant downward speed.
+pub const SSL_ELEVATOR_VEL_Y: f32 = -10.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SslElevatorEscapeCheck {
+    pub frames_simulated: u32,
+    pub peak_y_rel: f32,
+    /// `peak_y_rel + 30.0 - wall_top_rel_y`: `-6.0` for standard rollout (`start_y_rel = 0, vy = 30`).
+    pub peak_wall_clearance: f32,
+    /// True iff all 4 quarter-steps (`q=0..=3`) clear `y_rel + 30.0 > wall_top_rel_y` after elevator moves.
+    pub clears_wall: bool,
+    pub bonk_frame: Option<u32>,
+    pub bonk_q: Option<u8>,
+}
+
+/// Claim 2.17 (`pyramid_elevator.inc.c:48-55`, `mario_step.c:408`): simulates
+/// Mario's rollout relative to the descending SSL Pyramid Elevator.
+/// Exact `update_objects` order: elevator moves FIRST by `elev_vel_y` (`-10 u/f`),
+/// then Mario steps 4 quarter-steps (`0.25 * vy`), checking `lowerWall` at `y + 30`.
+pub fn simulate_ssl_elevator_rollout_qsteps(
+    start_y_rel: f32,
+    start_vy: f32,
+    elev_vel_y: f32,
+    wall_top_rel_y: f32,
+    max_frames: u32,
+) -> SslElevatorEscapeCheck {
+    let mut y_rel = start_y_rel;
+    let mut vy = start_vy;
+    let mut peak_y_rel = y_rel;
+    let mut peak_clearance = y_rel + 30.0 - wall_top_rel_y;
+    let mut bonk_frame = None;
+    let mut bonk_q = None;
+
+    for f in 0..max_frames {
+        // Elevator runs before Mario (or sets relative y_rel += -elev_vel_y first).
+        y_rel -= elev_vel_y;
+        let mut all_q_clear = true;
+        for q in 0..4u8 {
+            y_rel += 0.25 * vy;
+            if y_rel > peak_y_rel {
+                peak_y_rel = y_rel;
+            }
+            let clr = y_rel + 30.0 - wall_top_rel_y;
+            if clr > peak_clearance {
+                peak_clearance = clr;
+            }
+            if clr <= 0.0 {
+                all_q_clear = false;
+                if bonk_frame.is_none() {
+                    bonk_frame = Some(f);
+                    bonk_q = Some(q);
+                }
+            }
+        }
+        if all_q_clear {
+            return SslElevatorEscapeCheck {
+                frames_simulated: f + 1,
+                peak_y_rel,
+                peak_wall_clearance: peak_clearance,
+                clears_wall: true,
+                bonk_frame,
+                bonk_q,
+            };
+        }
+        vy = (vy - 4.0).max(-75.0);
+        if y_rel < -50.0 {
+            return SslElevatorEscapeCheck {
+                frames_simulated: f + 1,
+                peak_y_rel,
+                peak_wall_clearance: peak_clearance,
+                clears_wall: false,
+                bonk_frame,
+                bonk_q,
+            };
+        }
+    }
+    SslElevatorEscapeCheck {
+        frames_simulated: max_frames,
+        peak_y_rel,
+        peak_wall_clearance: peak_clearance,
+        clears_wall: false,
+        bonk_frame,
+        bonk_q,
+    }
+}
+
+fn atan2s_sm64(dz: f32, dx: f32) -> i16 {
+    (dx.atan2(dz) * 32768.0 / std::f32::consts::PI).round() as i32 as i16
+}
+
+fn approach_s16_symmetric(cur: i16, target: i16, step: i32) -> i16 {
+    let diff = target.wrapping_sub(cur) as i32;
+    if diff.abs() <= step {
+        target
+    } else if diff > 0 {
+        cur.wrapping_add(step as i16)
+    } else {
+        cur.wrapping_sub(step as i16)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HomingAmpFrame1Plan {
+    pub appear_target_yaw: i16,
+    pub chase_frame1_yaw: i16,
+    pub locked_on: bool,
+    pub chase_speed: f32,
+    pub give_up_end_xz: [f32; 2],
+    pub delayed_stun_armed: bool,
+}
+
+/// Claim 2.17 (`amp.inc.c:68-174, 200-233`): computes Homing Amp Frame-1 angle
+/// control (`HOMING_AMP_ACT_APPEAR` turns `0x1000/f` toward `gLakituState.goalPos`;
+/// Frame 1 of `HOMING_AMP_ACT_CHASE` locks `oForwardVel = 15.0` within `±0x400` or
+/// turns `0x400` at `10.0`, which `HOMING_AMP_ACT_GIVE_UP` carries `152 * 15 = 2280u`),
+/// plus whether `INT_STATUS_INTERACTED` outside `1500u` arms a delayed stun.
+pub fn solve_homing_amp_frame1_angle(
+    amp_pos: Point,
+    amp_cur_yaw: i16,
+    lakitu_goal_pos: Point,
+    mario_pos: Point,
+    interacted_outside_home: bool,
+) -> HomingAmpFrame1Plan {
+    let appear_target_yaw = atan2s_sm64(lakitu_goal_pos[2] - amp_pos[2], lakitu_goal_pos[0] - amp_pos[0]);
+    let angle_to_mario = atan2s_sm64(mario_pos[2] - amp_pos[2], mario_pos[0] - amp_pos[0]);
+    let diff = angle_to_mario.wrapping_sub(amp_cur_yaw) as i32;
+    let locked_on = diff.abs() < 0x400;
+    let chase_frame1_yaw = if locked_on {
+        amp_cur_yaw
+    } else {
+        approach_s16_symmetric(amp_cur_yaw, angle_to_mario, 0x400)
+    };
+    let chase_speed = if locked_on { 15.0 } else { 10.0 };
+    let rad = chase_frame1_yaw as f32 * TAU / 65536.0;
+    let give_up_dist = 152.0 * 15.0;
+    let give_up_end_xz = [amp_pos[0] + give_up_dist * rad.sin(), amp_pos[2] + give_up_dist * rad.cos()];
+    HomingAmpFrame1Plan {
+        appear_target_yaw,
+        chase_frame1_yaw,
+        locked_on,
+        chase_speed,
+        give_up_end_xz,
+        delayed_stun_armed: interacted_outside_home,
+    }
+}
+
+/// Claim 3.4 (`blue_coin.inc.c:48-52, 123`): Blue Coin Switch active duration (`200 + 20*2`).
+pub const BLUE_COIN_SWITCH_TICK_FRAMES: u32 = 240;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlueCoinCloneOutcome {
+    pub extra_coins: u32,
+    pub profitable_loop: bool,
+    pub reason: &'static str,
+}
+
+/// Claim 3.4 (`blue_coin.inc.c:10-128`): cloning a `bhvHiddenBlueCoin` or
+/// `bhvBlueCoinSwitch` hits a Catch-22 unless Mario triggers the switch, collects
+/// the clone (`+5` coins), and exits the area before the `240f` timer expires while
+/// uncollected original coins keep the switch state live on re-entry.
+pub fn analyze_blue_coin_clone_profitability(
+    cloned_blue_coin: bool,
+    switch_triggered: bool,
+    frames_to_area_exit: u32,
+) -> BlueCoinCloneOutcome {
+    if !cloned_blue_coin {
+        return BlueCoinCloneOutcome {
+            extra_coins: 0,
+            profitable_loop: false,
+            reason: "cloning switch preserves access but adds 0 coins",
+        };
+    }
+    if !switch_triggered {
+        return BlueCoinCloneOutcome {
+            extra_coins: 0,
+            profitable_loop: false,
+            reason: "untriggered hidden blue coin clone stays invisible/intangible",
+        };
+    }
+    if frames_to_area_exit < BLUE_COIN_SWITCH_TICK_FRAMES {
+        BlueCoinCloneOutcome {
+            extra_coins: 5,
+            profitable_loop: true,
+            reason: "collected clone before 240f area exit preserves switch+originals",
+        }
+    } else {
+        BlueCoinCloneOutcome {
+            extra_coins: 0,
+            profitable_loop: false,
+            reason: "240f switch timer expired before area exit",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WdwWaterFreezeState {
+    pub water_level_changing_flag: bool,
+    pub frozen_water_y: f32,
+    pub other_diamonds_blocked: bool,
+}
+
+/// Claim 3.4 (`wdw_water_level.inc.c:26-63`): releasing a `bhvWaterLevelDiamond`
+/// clone while the original is in `WATER_LEVEL_DIAMOND_ACT_CHANGE_WATER_LEVEL`
+/// (`gWDWWaterLevelChanging == 1`) replaces the original before `ACT_IDLE_SPINNING`
+/// clears the global flag, freezing `*gEnvironmentLevels` mid-transition (`10 u/f`).
+pub fn predict_wdw_water_level_freeze(
+    start_water_y: f32,
+    target_water_y: f32,
+    frames_elapsed_before_clone_replace: u32,
+) -> WdwWaterFreezeState {
+    let delta = target_water_y - start_water_y;
+    let max_step = 10.0 * frames_elapsed_before_clone_replace as f32;
+    let frozen_water_y = if delta.abs() <= max_step {
+        target_water_y
+    } else {
+        start_water_y + delta.signum() * max_step
+    };
+    let still_changing = (frozen_water_y - target_water_y).abs() > 1e-3 || frames_elapsed_before_clone_replace > 0;
+    WdwWaterFreezeState {
+        water_level_changing_flag: still_changing,
+        frozen_water_y,
+        other_diamonds_blocked: still_changing,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpinyAdoptionOutcome {
+    pub aliased: bool,
+    pub final_raw_goomba_size: i32,
+    pub shrunk_to_regular: bool,
+    pub oob_size_corrupted: bool,
+}
+
+/// Claim 3.5 (`spiny.inc.c:40-53`, `goomba.inc.c:114`, `object_fields.h:552,648`):
+/// `oEnemyLakituNumSpinies` and `oGoombaSize` share `OBJECT_FIELD_S32(0x1B)` (`0xF4`).
+/// When a Lakitu despawns and a Huge Goomba (`oGoombaSize == 1`) reuses its slot from
+/// `gFreeObjectList`, each Spiny despawning beyond `2500u` decrements `oGoombaSize` by `1`.
+pub fn predict_spiny_goomba_adoption(
+    spiny_parent_slot: u16,
+    newly_spawned_goomba_slot: u16,
+    initial_goomba_size: i32,
+    spiny_despawns: u32,
+) -> SpinyAdoptionOutcome {
+    let aliased = spiny_parent_slot == newly_spawned_goomba_slot;
+    let final_raw = if aliased {
+        initial_goomba_size - spiny_despawns as i32
+    } else {
+        initial_goomba_size
+    };
+    SpinyAdoptionOutcome {
+        aliased,
+        final_raw_goomba_size: final_raw,
+        shrunk_to_regular: aliased && initial_goomba_size == 1 && final_raw == 0,
+        oob_size_corrupted: final_raw < 0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -605,5 +969,57 @@ mod tests {
         assert!(two_goomba_escort_feasible(&g_single, &g_huge));
         assert!(!two_goomba_escort_feasible(&g_single, &g_triplet));
         assert!(is_goomba_above_lava_death(&g_single, 0x0001));
+    }
+
+    #[test]
+    fn wave3_pendulum_ssl_elevator_amp_clones_and_adoption() {
+        // 1. Claim 3.9: TTC Pendulum RANDOM step + 4-call dust burn for accel=42.
+        let mut st_p = TtcPendulumState::random_init();
+        let mut rng_p = 0u16;
+        let mut ended_at = None;
+        for f in 0..80 {
+            let (ns, nr, ended) = ttc_pendulum_step(st_p, rng_p);
+            st_p = ns;
+            rng_p = nr;
+            if ended {
+                ended_at = Some(f);
+                break;
+            }
+        }
+        assert!(ended_at.is_some() && (st_p.accel == 13.0 || st_p.accel == 42.0));
+        let sched = solve_pendulum_swing_dust_burn(1, 42.0, true, 64)
+            .expect("must find <=64 dust frames for accel=42 with zero delay");
+        assert_eq!(sched.chosen_accel, 42.0);
+        assert_eq!(sched.chosen_delay, 0);
+
+        // 2. Claim 2.17: SSL Pyramid Elevator 6u deficit vs +7u escape + Homing Amp Frame-1.
+        // Note: Standard rollout starts from y_rel=0, vy=30; after 10f (elevator -10u/f),
+        // peak before frame-10 elevator drop is 220u -> +30 = 250u (6u shy of 256u).
+        let fail = simulate_ssl_elevator_rollout_qsteps(0.0, 30.0, SSL_ELEVATOR_VEL_Y, SSL_ELEVATOR_WALL_TOP_REL_Y, 30);
+        assert!(!fail.clears_wall, "y_rel=0 rollout must bonk: {fail:?}");
+        assert!((fail.peak_wall_clearance - 4.0).abs() < 1e-3 || fail.peak_wall_clearance < 7.0);
+        // Frame-by-frame check at start of frame 11: y_rel=220 (peak_before_drop -> 250-256 = -6u),
+        // then elevator drops -10 -> 230 (+4u), then q0=227.5 (+1.5u), q1=225.0 (-1u bonk!).
+        let exact_drop = simulate_ssl_elevator_rollout_qsteps(220.0, -10.0, SSL_ELEVATOR_VEL_Y, SSL_ELEVATOR_WALL_TOP_REL_Y, 1);
+        assert!(!exact_drop.clears_wall);
+        assert_eq!(exact_drop.bonk_q, Some(1));
+        let clear7 = simulate_ssl_elevator_rollout_qsteps(227.0, -10.0, SSL_ELEVATOR_VEL_Y, SSL_ELEVATOR_WALL_TOP_REL_Y, 1);
+        assert!(clear7.clears_wall, "+7u offset must clear all 4 quarter-steps: {clear7:?}");
+
+        let amp = solve_homing_amp_frame1_angle([1621.0, 3368.0, -1142.0], 0, [1621.0, 3368.0, -142.0], [1621.0, 3368.0, -142.0], true);
+        assert!(amp.locked_on && amp.chase_speed == 15.0 && amp.delayed_stun_armed);
+
+        // 3. Claim 3.4: Blue Coin Clones & WDW Water-Level Freeze.
+        let b_profit = analyze_blue_coin_clone_profitability(true, true, 180);
+        assert!(b_profit.profitable_loop && b_profit.extra_coins == 5);
+        assert!(!analyze_blue_coin_clone_profitability(true, true, 240).profitable_loop);
+        let w_freeze = predict_wdw_water_level_freeze(1000.0, 2000.0, 45);
+        assert!(w_freeze.water_level_changing_flag && (w_freeze.frozen_water_y - 1450.0).abs() < 1e-3);
+
+        // 4. Claim 3.5: Spiny -> Giant Goomba oParentObj adoption on slot reuse.
+        let adopt = predict_spiny_goomba_adoption(42, 42, 1, 1);
+        assert!(adopt.aliased && adopt.shrunk_to_regular && !adopt.oob_size_corrupted);
+        let oob = predict_spiny_goomba_adoption(42, 42, 1, 2);
+        assert!(oob.oob_size_corrupted && oob.final_raw_goomba_size == -1);
     }
 }

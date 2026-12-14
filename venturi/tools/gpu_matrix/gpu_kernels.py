@@ -906,3 +906,343 @@ def verify_gpu_rng_bit_exact() -> Tuple[bool, int]:
     got = out.cpu().numpy().astype(np.uint16)
     mismatches = int(np.sum(got != RNG_NEXT))
     return mismatches == 0, mismatches
+
+
+# ---------------------------------------------------------------------------
+# Op 11: Wave-3 Unrolled 4-Quarter-Step Geometry Screen (`qstep_geo_screen`)
+# ---------------------------------------------------------------------------
+
+QSTEP_CHK_PU_CELLS = 1 << 0    # s16-truncated floor bounds (-8192 < ix,iz < 8192) & PU box
+QSTEP_CHK_SNAP_78U = 1 << 1    # 78u air/floor snap window [floor_y - 78.0, floor_y]
+QSTEP_CHK_POCKET_207 = 1 << 2  # 1x1u 207-corner pocket [px_min, px_max] x [pz_min, pz_max]
+QSTEP_CHK_STEEP_GAP = 1 << 3   # 1u steep-slope gap hit (|qx - gx| <= hw, |qz - gz| <= hw, |qy - gy| <= 40)
+QSTEP_CHK_SEAM_200U = 1 << 4   # 200u double-wall seam (upper y+150 > seam_top_y, lower y+30 <= seam_top_y)
+QSTEP_CHK_CLIFF_CROSS = 1 << 5 # 0..3 cliff crossing (prev_q <= cliff_d < curr_q along (nx, nz))
+QSTEP_FLAG_VEL_FROM_YAW = 1 << 6  # derive (vx, vz) from vel_x (as fv) & s16 yaw
+
+OP11_HDR_FMT = "<2I20f"
+OP11_HDR_BYTES = 88
+
+
+if HAS_GPU:
+
+    @triton.jit
+    def _triton_qstep_geo_screen_kernel(
+        px_ptr, py_ptr, pz_ptr,
+        vx_ptr, vy_ptr, vz_ptr,
+        yaw_ptr,
+        check_mask,
+        VEL_FROM_YAW: tl.constexpr,
+        pu_ix_min, pu_ix_max, pu_iz_min, pu_iz_max,
+        floor_y,
+        px_min, px_max, pz_min, pz_max,
+        gap_x, gap_y, gap_z, gap_hw,
+        seam_x, seam_z, seam_r, seam_top_y,
+        cliff_nx, cliff_nz, cliff_d,
+        out_mask_ptr, out_q_ptr,
+        N, BLOCK: tl.constexpr,
+    ):
+        """Unrolled q=0..3 quarter-step geometry screener (Op 11).
+
+        Evaluates SM64 `s16`-truncated PU collision cells, `78u` snap window,
+        `1x1u` `207`-corner pocket, `1u` steep-slope gap, `200u` double-wall
+        seam (`y+150` miss / `y+30` hit), and `0..3` cliff crossing.
+        """
+        pid = tl.program_id(0)
+        offs = pid * BLOCK + tl.arange(0, BLOCK)
+        m = offs < N
+
+        x = tl.load(px_ptr + offs, mask=m, other=0.0)
+        y = tl.load(py_ptr + offs, mask=m, other=0.0)
+        z = tl.load(pz_ptr + offs, mask=m, other=0.0)
+        vx = tl.load(vx_ptr + offs, mask=m, other=0.0)
+        vy = tl.load(vy_ptr + offs, mask=m, other=0.0)
+        vz = tl.load(vz_ptr + offs, mask=m, other=0.0)
+        yaw = tl.load(yaw_ptr + offs, mask=m, other=0)
+
+        if VEL_FROM_YAW:
+            # SM64 4096-entry sine-table yaw quantization
+            idx = (yaw & 0xFFFF) >> 4
+            ang = idx.to(tl.float32) * (2.0 * 3.141592653589793 / 4096.0)
+            fv = vx
+            vx = fv * tl.sin(ang)
+            vz = fv * tl.cos(ang)
+
+        dx = vx * 0.25
+        dy = vy * 0.25
+        dz = vz * 0.25
+
+        req = (check_mask & 0x3F).to(tl.uint32)
+        cells_ok_all = tl.full((BLOCK,), 1, dtype=tl.int32)
+        hit_mask = tl.zeros((BLOCK,), dtype=tl.uint32)
+        hit_q = tl.full((BLOCK,), -1, dtype=tl.int32)
+
+        for q in tl.static_range(0, 4):
+            step_k = float(q + 1)
+            prev_k = float(q)
+            qx = x + dx * step_k
+            qy = y + dy * step_k
+            qz = z + dz * step_k
+            prev_x = x + dx * prev_k
+            prev_z = z + dz * prev_k
+
+            ix = (qx.to(tl.int32) << 16) >> 16
+            iz = (qz.to(tl.int32) << 16) >> 16
+            in_sm64_bounds = (ix > -8192) & (ix < 8192) & (iz > -8192) & (iz < 8192)
+            in_pu_box = (
+                (ix.to(tl.float32) >= pu_ix_min)
+                & (ix.to(tl.float32) <= pu_ix_max)
+                & (iz.to(tl.float32) >= pu_iz_min)
+                & (iz.to(tl.float32) <= pu_iz_max)
+            )
+            cells_ok_all = cells_ok_all & in_sm64_bounds.to(tl.int32)
+            b_pu = (cells_ok_all != 0) & in_pu_box
+
+            b_snap = (qy >= (floor_y - 78.0)) & (qy <= floor_y)
+            b_pocket = (qx >= px_min) & (qx <= px_max) & (qz >= pz_min) & (qz <= pz_max)
+            b_gap = (tl.abs(qx - gap_x) <= gap_hw) & (tl.abs(qz - gap_z) <= gap_hw) & (tl.abs(qy - gap_y) <= 40.0)
+            b_seam = (
+                (tl.abs(qx - seam_x) <= seam_r)
+                & (tl.abs(qz - seam_z) <= seam_r)
+                & ((qy + 30.0) <= seam_top_y)
+                & ((qy + 150.0) > seam_top_y)
+            )
+            prev_proj = prev_x * cliff_nx + prev_z * cliff_nz
+            curr_proj = qx * cliff_nx + qz * cliff_nz
+            b_cliff = (prev_proj <= cliff_d) & (curr_proj > cliff_d)
+
+            q_bits = (
+                b_pu.to(tl.uint32)
+                | (b_snap.to(tl.uint32) << 1)
+                | (b_pocket.to(tl.uint32) << 2)
+                | (b_gap.to(tl.uint32) << 3)
+                | (b_seam.to(tl.uint32) << 4)
+                | (b_cliff.to(tl.uint32) << 5)
+            )
+            is_hit = tl.where(req != 0, (q_bits & req) == req, q_bits != 0)
+            first_hit = is_hit & (hit_q < 0)
+            hit_q = tl.where(first_hit, q, hit_q)
+            hit_mask = tl.where(first_hit, q_bits, hit_mask)
+
+        tl.store(out_mask_ptr + offs, hit_mask, mask=m)
+        tl.store(out_q_ptr + offs, hit_q, mask=m)
+
+
+def cpu_qstep_geo_screen(
+    pos_x: np.ndarray,
+    pos_y: np.ndarray,
+    pos_z: np.ndarray,
+    vel_x: np.ndarray,
+    vel_y: np.ndarray,
+    vel_z: np.ndarray,
+    yaw: np.ndarray,
+    check_mask: int = QSTEP_CHK_PU_CELLS | QSTEP_CHK_SNAP_78U | QSTEP_CHK_POCKET_207,
+    pu_ix_bounds: Tuple[float, float] = (-8191.0, 8191.0),
+    pu_iz_bounds: Tuple[float, float] = (-8191.0, 8191.0),
+    floor_y: float = 0.0,
+    pocket_bounds: Tuple[float, float, float, float] = (-1.0, 1.0, -1.0, 1.0),
+    gap_target: Tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.5),
+    seam_target: Tuple[float, float, float, float] = (0.0, 0.0, 8.0, 100.0),
+    cliff_plane: Tuple[float, float, float] = (0.0, 1.0, 0.0),
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Exact CPU NumPy reference for Op 11 `qstep_geo_screen`."""
+    x = np.asarray(pos_x, dtype=np.float32)
+    y = np.asarray(pos_y, dtype=np.float32)
+    z = np.asarray(pos_z, dtype=np.float32)
+    vx = np.asarray(vel_x, dtype=np.float32)
+    vy = np.asarray(vel_y, dtype=np.float32)
+    vz = np.asarray(vel_z, dtype=np.float32)
+    yw = np.asarray(yaw, dtype=np.int32)
+    n = x.shape[0]
+    if n == 0:
+        return np.empty(0, dtype=np.uint32), np.empty(0, dtype=np.int32)
+
+    if check_mask & QSTEP_FLAG_VEL_FROM_YAW:
+        idx = (yw & 0xFFFF) >> 4
+        ang = idx.astype(np.float32) * np.float32(2.0 * np.pi / 4096.0)
+        fv = vx
+        vx = fv * np.sin(ang)
+        vz = fv * np.cos(ang)
+
+    dx = vx * np.float32(0.25)
+    dy = vy * np.float32(0.25)
+    dz = vz * np.float32(0.25)
+
+    pu_ix_min, pu_ix_max = np.float32(pu_ix_bounds[0]), np.float32(pu_ix_bounds[1])
+    pu_iz_min, pu_iz_max = np.float32(pu_iz_bounds[0]), np.float32(pu_iz_bounds[1])
+    fy = np.float32(floor_y)
+    px_min, px_max, pz_min, pz_max = [np.float32(v) for v in pocket_bounds]
+    gx, gy, gz, ghw = [np.float32(v) for v in gap_target]
+    sx, sz, sr, stop_y = [np.float32(v) for v in seam_target]
+    cnx, cnz, cd = [np.float32(v) for v in cliff_plane]
+
+    req = np.uint32(check_mask & 0x3F)
+    cells_ok_all = np.ones(n, dtype=bool)
+    hit_mask = np.zeros(n, dtype=np.uint32)
+    hit_q = np.full(n, -1, dtype=np.int32)
+
+    for q in range(4):
+        sk = np.float32(q + 1)
+        pk = np.float32(q)
+        qx = x + dx * sk
+        qy = y + dy * sk
+        qz = z + dz * sk
+        prev_x = x + dx * pk
+        prev_z = z + dz * pk
+
+        ix = np.int16(qx.astype(np.int32)).astype(np.int32)
+        iz = np.int16(qz.astype(np.int32)).astype(np.int32)
+        in_sm64 = (ix > -8192) & (ix < 8192) & (iz > -8192) & (iz < 8192)
+        in_pu_box = (
+            (ix.astype(np.float32) >= pu_ix_min)
+            & (ix.astype(np.float32) <= pu_ix_max)
+            & (iz.astype(np.float32) >= pu_iz_min)
+            & (iz.astype(np.float32) <= pu_iz_max)
+        )
+        cells_ok_all &= in_sm64
+        b_pu = cells_ok_all & in_pu_box
+
+        b_snap = (qy >= np.float32(fy - np.float32(78.0))) & (qy <= fy)
+        b_pocket = (qx >= px_min) & (qx <= px_max) & (qz >= pz_min) & (qz <= pz_max)
+        b_gap = (np.abs(qx - gx) <= ghw) & (np.abs(qz - gz) <= ghw) & (np.abs(qy - gy) <= np.float32(40.0))
+        b_seam = (
+            (np.abs(qx - sx) <= sr)
+            & (np.abs(qz - sz) <= sr)
+            & ((qy + np.float32(30.0)) <= stop_y)
+            & ((qy + np.float32(150.0)) > stop_y)
+        )
+        prev_proj = prev_x * cnx + prev_z * cnz
+        curr_proj = qx * cnx + qz * cnz
+        b_cliff = (prev_proj <= cd) & (curr_proj > cd)
+
+        q_bits = (
+            b_pu.astype(np.uint32)
+            | (b_snap.astype(np.uint32) << np.uint32(1))
+            | (b_pocket.astype(np.uint32) << np.uint32(2))
+            | (b_gap.astype(np.uint32) << np.uint32(3))
+            | (b_seam.astype(np.uint32) << np.uint32(4))
+            | (b_cliff.astype(np.uint32) << np.uint32(5))
+        )
+        is_hit = ((q_bits & req) == req) if req != 0 else (q_bits != 0)
+        first_hit = is_hit & (hit_q < 0)
+        hit_q = np.where(first_hit, np.int32(q), hit_q)
+        hit_mask = np.where(first_hit, q_bits, hit_mask)
+
+    return hit_mask, hit_q
+
+
+def gpu_qstep_geo_screen(
+    pos_x: np.ndarray,
+    pos_y: np.ndarray,
+    pos_z: np.ndarray,
+    vel_x: np.ndarray,
+    vel_y: np.ndarray,
+    vel_z: np.ndarray,
+    yaw: np.ndarray,
+    check_mask: int = QSTEP_CHK_PU_CELLS | QSTEP_CHK_SNAP_78U | QSTEP_CHK_POCKET_207,
+    pu_ix_bounds: Tuple[float, float] = (-8191.0, 8191.0),
+    pu_iz_bounds: Tuple[float, float] = (-8191.0, 8191.0),
+    floor_y: float = 0.0,
+    pocket_bounds: Tuple[float, float, float, float] = (-1.0, 1.0, -1.0, 1.0),
+    gap_target: Tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.5),
+    seam_target: Tuple[float, float, float, float] = (0.0, 0.0, 8.0, 100.0),
+    cliff_plane: Tuple[float, float, float] = (0.0, 1.0, 0.0),
+) -> Tuple[np.ndarray, np.ndarray, Dict[str, float]]:
+    """Run Op 11 unrolled 4-quarter-step geometry screen on RTX 4080 Triton (with CPU fallback)."""
+    t0 = time.perf_counter()
+    n = int(len(pos_x))
+    if n == 0:
+        return np.empty(0, dtype=np.uint32), np.empty(0, dtype=np.int32), {"elapsed_s": 0.0, "n": 0}
+
+    if not HAS_GPU:
+        hm, hq = cpu_qstep_geo_screen(
+            pos_x, pos_y, pos_z, vel_x, vel_y, vel_z, yaw,
+            check_mask, pu_ix_bounds, pu_iz_bounds, floor_y,
+            pocket_bounds, gap_target, seam_target, cliff_plane,
+        )
+        return hm, hq, {"elapsed_s": time.perf_counter() - t0, "n": n}
+
+    d_px = torch.from_numpy(np.array(pos_x, dtype=np.float32, copy=True)).to("cuda")
+    d_py = torch.from_numpy(np.array(pos_y, dtype=np.float32, copy=True)).to("cuda")
+    d_pz = torch.from_numpy(np.array(pos_z, dtype=np.float32, copy=True)).to("cuda")
+    d_vx = torch.from_numpy(np.array(vel_x, dtype=np.float32, copy=True)).to("cuda")
+    d_vy = torch.from_numpy(np.array(vel_y, dtype=np.float32, copy=True)).to("cuda")
+    d_vz = torch.from_numpy(np.array(vel_z, dtype=np.float32, copy=True)).to("cuda")
+    d_yaw = torch.from_numpy(np.array(yaw, dtype=np.int32, copy=True)).to("cuda")
+    d_mask = torch.empty(n, dtype=torch.uint32, device="cuda")
+    d_q = torch.empty(n, dtype=torch.int32, device="cuda")
+
+    block = 512
+    grid = (triton.cdiv(n, block),)
+    _triton_qstep_geo_screen_kernel[grid](
+        d_px, d_py, d_pz, d_vx, d_vy, d_vz, d_yaw,
+        int(check_mask),
+        bool(check_mask & QSTEP_FLAG_VEL_FROM_YAW),
+        float(pu_ix_bounds[0]), float(pu_ix_bounds[1]),
+        float(pu_iz_bounds[0]), float(pu_iz_bounds[1]),
+        float(floor_y),
+        float(pocket_bounds[0]), float(pocket_bounds[1]),
+        float(pocket_bounds[2]), float(pocket_bounds[3]),
+        float(gap_target[0]), float(gap_target[1]), float(gap_target[2]), float(gap_target[3]),
+        float(seam_target[0]), float(seam_target[1]), float(seam_target[2]), float(seam_target[3]),
+        float(cliff_plane[0]), float(cliff_plane[1]), float(cliff_plane[2]),
+        d_mask, d_q, n, BLOCK=block,
+    )
+    torch.cuda.synchronize()
+    t1 = time.perf_counter()
+    return d_mask.cpu().numpy(), d_q.cpu().numpy(), {"elapsed_s": t1 - t0, "n": n}
+
+
+def gpu_ttc_pendulum_dust_screen(
+    seeds: np.ndarray | None = None,
+    max_dust_frames: int = 16,
+    target_accel_42: bool = True,
+    require_zero_delay: bool = False,
+) -> Tuple[np.ndarray, np.ndarray, Dict[str, float]]:
+    """Claim 3.9 TTC Pendulum `RANDOM` 4-call dust RNG screener across seeds.
+
+    Each dust frame spawns `bhvMistParticleSpawner` (`bhvWhitePuff1` + `bhvWhitePuff2`),
+    advancing `gRandomSeed16` by `4` calls. Finds minimum `dust_frames` in `0..=max_dust_frames`
+    yielding `accel == 42` (`rng1 % 3 == 0`) or `13` (`rng1 % 3 != 0`), and optionally
+    `delay == 0` (`(rng2 & 1) == 1`). Returns `(best_dust_frames, post_roll_rng, perf)`.
+    """
+    t0 = time.perf_counter()
+    if seeds is None:
+        seeds = np.arange(65536, dtype=np.int32)
+    s_u16 = np.asarray(seeds, dtype=np.int32) & 0xFFFF
+    idx0 = RNG_INDEX[s_u16]
+    # For off-cycle seeds (22026 / 58704 -> 0), step once first via RNG_NEXT
+    valid = idx0 >= 0
+    best_d = np.full(s_u16.shape[0], -1, dtype=np.int32)
+    out_rng = np.zeros(s_u16.shape[0], dtype=np.int32)
+
+    from .state_hash import RNG_FROM_INDEX
+    cycle_len = int(RNG_CYCLE_LEN)
+    for d in range(max_dust_frames + 1):
+        rem = best_d < 0
+        if not np.any(rem):
+            break
+        # On dust frame d, 4*d calls consumed before pendulum swing-end rolls r1, r2
+        base = np.where(valid, (idx0 + 4 * d) % cycle_len, 0)
+        # Handle the 2 off-cycle seeds by exact stepping if present
+        if not np.all(valid):
+            r_cur = s_u16.copy()
+            for _ in range(4 * d):
+                r_cur = RNG_NEXT[r_cur].astype(np.int32)
+            r1 = RNG_NEXT[r_cur].astype(np.int32)
+            r2 = RNG_NEXT[r1].astype(np.int32)
+        else:
+            r1 = RNG_FROM_INDEX[(base + 1) % cycle_len].astype(np.int32)
+            r2 = RNG_FROM_INDEX[(base + 2) % cycle_len].astype(np.int32)
+
+        acc_ok = ((r1 % 3) == 0) if target_accel_42 else ((r1 % 3) != 0)
+        if require_zero_delay:
+            ok = rem & acc_ok & ((r2 & 1) == 1)
+            end_r = r2
+        else:
+            ok = rem & acc_ok
+            end_r = np.where((r2 & 1) == 0, RNG_NEXT[r2].astype(np.int32), r2)
+        best_d = np.where(ok, np.int32(d), best_d)
+        out_rng = np.where(ok, end_r, out_rng)
+
+    return best_d, out_rng, {"elapsed_s": time.perf_counter() - t0, "n": int(s_u16.shape[0])}
