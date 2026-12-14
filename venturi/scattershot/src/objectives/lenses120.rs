@@ -2225,6 +2225,10 @@ impl Objective for SLMeadowLastCoin {
 /// ```
 #[derive(Debug, Clone, Deserialize)]
 pub struct SLPost100cStarApproach {
+    /// When set, key only the final approach to a tangible spawned star.
+    /// Omitted by JP, which still needs the missing-red and anchor ladders.
+    #[serde(default)]
+    pub max_dist: Option<f32>,
     #[serde(default = "default_sl_level")]
     pub level: u16,
     #[serde(default = "default_one_u8")]
@@ -2289,11 +2293,35 @@ fn default_post100c_star_bhvs() -> Vec<String> {
 }
 
 impl SLPost100cStarApproach {
-    /// Distance tier `0..tiers` (`<= 12v` by default), or `None` when silent.
+    // One field, at most five tiers per leg. SL:7 ownership switches targets
+    // even when both stars spawned during the same cutscene.
+    fn spawned_value(&self, st: &St, radius: f32) -> Option<i32> {
+        if !st.controllable() || st.coins < 100 {
+            return None;
+        }
+        let post = st.has_star(self.star_100c[0], self.star_100c[1] as u8);
+        let target = if post { self.red_star } else { self.star_100c };
+        if st.has_star(target[0], target[1] as u8) || (post && st.red_coins < self.red_total) {
+            return None;
+        }
+        let d = st.objects().iter()
+            .filter(|o| o.action > 0 && o.intangible_timer == 0 && (o.beh_params >> 24) as i16 == target[1])
+            .filter(|o| self.star_bhvs.iter().any(|name| bhv_addr(name) == Some(o.bhv)))
+            .map(|o| dist(st.pos, o.pos))
+            .filter(|&d| d < radius)
+            .min_by(f32::total_cmp)?;
+        let tiers = self.tiers.clamp(1, 5);
+        Some(i32::from(post) * tiers + ((d / self.step.max(1.0)) as i32).min(tiers - 1))
+    }
+
     pub fn value(&self, st: &St) -> Option<i32> {
-        if st.level != self.level
-            || st.area != self.area
-            || !st.has_star(self.star_100c[0], self.star_100c[1] as u8)
+        if st.level != self.level || st.area != self.area {
+            return None;
+        }
+        if let Some(radius) = self.max_dist {
+            return self.spawned_value(st, radius);
+        }
+        if !st.has_star(self.star_100c[0], self.star_100c[1] as u8)
             || self.targets.iter().all(|t| st.has_star(t[0], t[1] as u8))
         {
             return None;
@@ -2347,6 +2375,10 @@ impl Objective for SLPost100cStarApproach {
     fn eval(&self, st: &St, cx: &mut Cx) {
         if let Some(v) = self.value(st) {
             cx.put(0, v);
+            if self.max_dist.is_some() {
+                cx.all_children();
+                return;
+            }
             // v116 cutscene-overlap lane (Fable W2): keep the branch where the
             // 8-red-coin star (`SL:5`) ALREADY spawned overlapping the 100c star
             // cutscene separate from the sequential branch (+45f slower to SL:7

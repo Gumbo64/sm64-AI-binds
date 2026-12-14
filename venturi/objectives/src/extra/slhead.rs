@@ -220,7 +220,17 @@ impl Objective for Head {
         if !missing(s) {
             return false;
         }
+        // The flat run from spawn crosses the red-star finish. Only offer
+        // Climb near the spiral proper, before the final coin sweep.
         match self.stage {
+            Stage::Climb => {
+                const SPIRAL_FOOT: usize = 16;
+                if s.coins >= 95 {
+                    return false;
+                }
+                let (d, rest) = along(s.pos, SPIRAL_FOOT, BRIDGE);
+                d < 500.0 && rest > 100.0
+            }
             Stage::Brim => s.pos[1] > 3700.0 && s.pos[1] < 5000.0 && !Self::on_brim(s),
             _ => {
                 let (lo, hi) = self.stage.range();
@@ -297,6 +307,21 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn climb_only_near_open_spiral_before_coin_finish() {
+        let climb = Head { stage: Stage::Climb };
+        let mut s = St { level: LEVEL_SL as u16, area: 1, pos: ROUTE[2], ..Default::default() };
+        assert!(!climb.base_criteria(&s));
+        s.pos = ROUTE[20];
+        s.coins = 94;
+        assert!(climb.base_criteria(&s));
+        s.coins = 95;
+        assert!(!climb.base_criteria(&s));
+        s.coins = 0;
+        s.course_stars[9] = 1;
+        assert!(!climb.base_criteria(&s));
+    }
 
     #[test]
     fn route_lengths() {

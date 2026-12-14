@@ -3453,7 +3453,15 @@ fn v111_sl_post100c_lens_chill_bully_gate_red_coins_and_wf_debloat() {
         let mut seen = std::collections::BTreeSet::new();
         for x in (-7000..=7000).step_by(350) {
             for z in [-6000, -3000, 0] {
-                for e in t.key(&sl([x as f32, 1024.0, z as f32], 0x4f)).iter().filter(|e| e.0 == pid) {
+                let mut state = sl([x as f32, 1024.0, z as f32], 0x4f);
+                if rom == "us" {
+                    assert!(!has(&state, pid), "no US anchor fallback");
+                    let mut red = obj("bhvStarSpawnCoordinates", 9, [5000.0, 1200.0, 0.0]);
+                    red.action = 3;
+                    red.beh_params = 4 << 24;
+                    state = with_objects(state, vec![red]);
+                }
+                for e in t.key(&state).iter().filter(|e| e.0 == pid) {
                     assert_eq!(e.1, 0, "{rom} post-100c lens must emit a single non-spatial field");
                     seen.insert(e.2);
                 }
@@ -3476,7 +3484,7 @@ fn v111_sl_post100c_lens_chill_bully_gate_red_coins_and_wf_debloat() {
         assert!(!has(&near(0b100_1111), bid), "{rom} SLChillBully must be silent on the SL:7 -> SL:5 leg");
 
         // 3. st.red_coins wiring: SLMeadowLastCoin splits 6/8 vs 8/8 reds, and the
-        //    post-100c lens ladders to a live red coin only while reds < 8.
+        //    JP post-100c lens ladders to a live red coin only while reds < 8.
         let lid = id("SLMeadowLastCoin");
         let lc = |reds: i16| {
             let mut s = sl([0.0, 1024.0, 0.0], 0x0f);
@@ -3491,8 +3499,12 @@ fn v111_sl_post100c_lens_chill_bully_gate_red_coins_and_wf_debloat() {
             s.red_coins = reds;
             t.key(&s).iter().filter(|e| e.0 == pid).map(|e| e.2).collect::<Vec<_>>()
         };
-        assert_eq!(pv(6), vec![0], "{rom} 6/8 reds: ladder to the nearest red coin");
-        assert_ne!(pv(8), vec![0], "{rom} 8/8 reds: ladder to the red-coin star anchor");
+        if rom == "jp" {
+            assert_eq!(pv(6), vec![0], "JP 6/8 reds: ladder to the nearest red coin");
+            assert_ne!(pv(8), vec![0], "JP 8/8 reds: ladder to the red-coin star anchor");
+        } else {
+            assert!(pv(6).is_empty() && pv(8).is_empty(), "US requires a spawned star");
+        }
 
         // 4. WF RNG lenses: hash buckets only (no verbatim seeds), <= 4v, controllable-only.
         let v: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -3548,13 +3560,45 @@ fn v112_sl_red_leg_chill_bully_coin_gate_wf_blue_switch_and_ttc_lower_rng() {
             s
         };
 
-        // 1. SLPost100cStarApproach: 6/8 reds, SL:5 missing -> red-only ladder or silent.
+        // 1. SLPost100cStarApproach: 6/8 reds, SL:5 missing -> JP red-only ladder, US silent.
         let pid = id("SLPost100cStarApproach");
         let pos = [0.0, 1024.0, 0.0];
         assert!(vals(&sl(pos, 0x4f, 100, 6), pid).is_empty(), "{rom}: no live red coin -> silent, never the anchor");
         let red = obj("bhvRedCoin", 9, [1230.0, 1024.0, 0.0]);
-        assert_eq!(vals(&with_objects(sl(pos, 0x4f, 100, 6), vec![red.clone()]), pid), vec![(0, 3)], "{rom}: 1,230u red -> tier 3");
-        assert!(vals(&sl(pos, 0x4f, 100, 8), pid)[0].1 >= 7, "{rom}: 8/8 reds -> anchor ladder");
+        if rom == "jp" {
+            assert_eq!(vals(&with_objects(sl(pos, 0x4f, 100, 6), vec![red]), pid), vec![(0, 3)]);
+            assert!(vals(&sl(pos, 0x4f, 100, 8), pid)[0].1 >= 7, "JP anchor ladder");
+        } else {
+            assert!(vals(&with_objects(sl(pos, 0x4f, 100, 6), vec![red]), pid).is_empty());
+            assert!(vals(&sl(pos, 0x4f, 100, 8), pid).is_empty());
+            let mut seen = std::collections::BTreeSet::new();
+            for (bits, idx, name) in [(0x0e, 6, "bhvSpawnedStarNoLevelExit"), (0x4e, 4, "bhvStarSpawnCoordinates")] {
+                let mut star = obj(name, 9, pos);
+                star.beh_params = idx << 24;
+                let state = sl(pos, bits, 100, 8);
+                assert!(vals(&with_objects(state.clone(), vec![star.clone()]), pid).is_empty());
+                star.action = 3;
+                star.intangible_timer = -1;
+                assert!(vals(&with_objects(state.clone(), vec![star.clone()]), pid).is_empty());
+                star.intangible_timer = 0;
+                let mut s = with_objects(state, vec![star]);
+                for d in 0..900 {
+                    s.pos[0] = d as f32;
+                    let key = vals(&s, pid);
+                    assert_eq!(key, vec![(0, d / 180 + if idx == 4 { 5 } else { 0 })]);
+                    seen.extend(key);
+                }
+                s.pos[0] = 900.0;
+                assert!(vals(&s, pid).is_empty());
+                s.pos = pos;
+                s.course_stars[9] |= 1 << idx;
+                assert!(vals(&s, pid).is_empty());
+                s.course_stars[9] = bits;
+                s.action = 0x1307;
+                assert!(vals(&s, pid).is_empty());
+            }
+            assert_eq!(seen.len(), 10);
+        }
 
         // 2. SLChillBully silent above 20 coins even with SL:2 missing; directive zeroed.
         let bid = id("SLChillBully");
