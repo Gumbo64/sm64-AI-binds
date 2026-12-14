@@ -16,6 +16,11 @@
         "params": {
           "level": 24, "area": 1, "stage_bonus": 50,
           "grid_log2": 8, "y_grid_log2": 8,
+          "directive_rules": [
+            { "min_y": 3500, "missing_stars": ["WF:5"],
+              "weights": { "Inverse::DynLaunch": 40.0, "Tech::LongJumpChain": 0.25,
+                           "Tech::DiveRollout": 0.25, "Tech::JumpKick": 0.25 } }
+          ],
           "bound_directives": [
             { "kind": "WallKick::Climb", "weight": 4,
               "target": { "kind": "Cylinder", "x": 3370, "z": 2655, "r": 350, "y_min": 1330, "y_max": 1580 } },
@@ -32,14 +37,14 @@
             "kind": "DynPlatformRide", "name": "KingRide",
             "params": {
               "level": 24, "area": 1, "behavior": "bhvWhompKingBoss", "slot": 52,
-              "dest": [2880, 4300, 190], "dest_radius": 350, "max_dist": 2400,
+              "dest": [2880, 4300, 190], "dest_radius": 350, "max_dist": 2400, "launch_max_dist": 1780,
               "grid_log2": 0, "silent_if_star": ["WF:5"],
               "bound_directives": [
-                { "kind": "Inverse::DynLaunch", "weight": 12,
+                { "kind": "Inverse::DynLaunch", "weight": 40.0,
                   "target": {
                     "kind": "DynLaunch", "platform_bhv": "bhvWhompKingBoss", "slot": 52,
                     "dest": { "kind": "Cylinder", "x": 2880, "z": 190, "r": 100, "y_min": 4200, "y_max": 4400 },
-                    "allow_gp_trigger": true, "allow_edge_grind": true, "allow_wallkick": true, "horizon": 140
+                    "allow_gp_trigger": true, "allow_edge_grind": true, "allow_wallkick": true, "horizon": 340
                   }
                 }
               ]

@@ -31,7 +31,17 @@ fn rr_carpet() -> anyhow::Result<()> {
     let mut game = game()?;
     let pads = venturi::util::load_m64(&asset("venturi/ref/tas/full-120star-2026-U.m64"))?;
     let start = 115711;
-    for &pad in &pads[..start] {
+    for (i, &pad) in pads[..start].iter().enumerate() {
+        if i == 115650 {
+            game.with_memory(|m| {
+                let transfer = geo::find_floor_live(m, 1580., 1000., -180.).unwrap();
+                assert_eq!(
+                    transfer.source,
+                    geo::SurfaceSource::Dynamic { obj_slot: 119 }
+                );
+                assert_eq!(transfer.hit.y, 1000.);
+            });
+        }
         game.step_game(pad)?;
     }
     let s = read_state(&game, start as u32, true);
@@ -74,12 +84,28 @@ fn rr_carpet() -> anyhow::Result<()> {
         rider.pos = f.at(0).unwrap().pos;
         rider.pos[1] += 20.;
         rider.floor_y = rider.pos[1];
-        let b: BoundDirective = serde_json::from_value(serde_json::json!({
-            "kind":"Inverse::DynLaunch","weight":1,
-            "target":{"kind":"DynLaunch","platform_bhv":"bhvPlatformOnTrack","slot":118,
-            "dest":{"kind":"Box","min":[-1087,1610,-207],"max":[-907,1770,-27]}}
-        }))
-        .unwrap();
+        let doc: serde_json::Value =
+            serde_json::from_str(include_str!("../atlases/star120_us.json")).unwrap();
+        let rr = doc["atlas"]["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["params"]["level"] == 15)
+            .unwrap();
+        let lens = rr["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["name"] == "RRHouseLaunch")
+            .unwrap();
+        let tree = Tree::load(&lens.to_string()).unwrap();
+        let mut probe = rider.clone();
+        probe.course_stars[14] &= !2;
+        assert_eq!(tree.key(&probe).len(), 1);
+        probe.course_stars[14] |= 2;
+        assert!(tree.key(&probe).is_empty());
+        let b: BoundDirective =
+            serde_json::from_value(lens["params"]["bound_directives"][0].clone()).unwrap();
         let obj = bind(&rider, m, &b, None).unwrap();
         let (_, policy) = obj.gen0_policies(&rider).remove(0);
         let mut played = Vec::new();
@@ -280,13 +306,33 @@ fn dyn_platform_ride() -> anyhow::Result<()> {
         .iter_mut()
         .find(|o| o.slot == 52)
         .unwrap();
+    obj.action = 6;
+    obj.health = 3;
+    obj.pitch_roll[0] = 0x4000;
+    state.pos = CAGE;
+    assert_eq!(phase(&state), Some(0), "west slam cannot claim cage");
+    let mut seen = vec![0];
+    for x in [400., 800., 1050.] {
+        let o = Arc::make_mut(state.objects.as_mut().unwrap())
+            .iter_mut()
+            .find(|o| o.slot == 52)
+            .unwrap();
+        o.pos[0] = x;
+        seen.push(phase(&state).unwrap());
+    }
+    let obj = Arc::make_mut(state.objects.as_mut().unwrap())
+        .iter_mut()
+        .find(|o| o.slot == 52)
+        .unwrap();
     obj.pos = w.pos;
+    state.pos = w.pos;
     obj.action = 6;
     obj.pitch_roll[0] = w.pitch;
     obj.yaw = w.yaw;
-    assert_eq!(phase(&state), Some(1));
+    assert_eq!(phase(&state), Some(4));
+    seen.push(4);
     state.floor_obj = Some(52);
-    let mut seen = vec![0, 1];
+
     for k in 0..=16 {
         let obj = Arc::make_mut(state.objects.as_mut().unwrap())
             .iter_mut()
@@ -301,6 +347,8 @@ fn dyn_platform_ride() -> anyhow::Result<()> {
     state.vel[0] = 32.;
     state.pos[1] += 50.;
     seen.push(phase(&state).unwrap());
+    state.pos = [2688., 4400., -895.];
+    assert_ne!(phase(&state), Some(7));
     state.pos = CAGE;
     seen.push(phase(&state).unwrap());
     seen.dedup();
@@ -321,4 +369,138 @@ fn validate_all_shipped_atlases_wf() {
     let check = |raw: &str| venturi::validate::validate_atlas_str("wf_whomp_cage_us.json", raw);
     assert!(check(ATLAS).ok, "{:?}", check(ATLAS).findings);
     assert!(!check(&ATLAS.replace("\"grid_log2\": 0", "\"grid_log2\": 6")).ok);
+}
+
+#[test]
+fn live_close() -> anyhow::Result<()> {
+    let mut game = game()?;
+    let pads = venturi::util::load_m64(&asset(
+        "venturi/runs/ds_swarm/shared_notes/wf_king_arena_postdialog_us_20628.m64",
+    ))?;
+    assert_eq!(pads.len(), 20628);
+    for p in pads {
+        game.step_game(p)?;
+    }
+    let doc: serde_json::Value = serde_json::from_str(ATLAS)?;
+    let binding: BoundDirective = serde_json::from_value(
+        doc["atlas"]["children"][1]["children"][0]["params"]["bound_directives"][0].clone(),
+    )?;
+    let tree = Tree::load(ATLAS)?;
+    let lens = Tree::load(&doc["atlas"]["children"][1]["children"][0].to_string())?;
+    let mut phases = std::collections::BTreeSet::new();
+    let mut states = vec![read_state(&game, 20628, true)];
+    assert_eq!(
+        tree.directive_weight(&states[0], "Inverse::DynLaunch"),
+        Some(40.)
+    );
+    assert_eq!(
+        tree.directive_weight(&states[0], "Tech::DiveRollout"),
+        Some(0.25)
+    );
+    let mut played = vec![];
+    let obj = game
+        .with_memory(|m| bind(&states[0], m, &binding, None))
+        .unwrap();
+    let (limit, policy) = obj.gen0_policies(&states[0]).remove(0);
+    assert_eq!(states[0].stars, 17);
+    assert!(!states[0].has_star(2, 4));
+    let mut slam = None;
+    let mut board = None;
+    let mut gp = None;
+    let mut rise = None;
+    let mut jump = None;
+    let mut dive = false;
+    let mut mem = obrrt_core::Mem::default();
+    let mut short = binding.clone();
+    if let obrrt_core::target::TargetVolume::DynLaunch { horizon, .. } = &mut short.target {
+        *horizon = 140;
+    }
+    let short_obj = game
+        .with_memory(|m| bind(&states[0], m, &short, None))
+        .unwrap();
+    let mut short_mem = obrrt_core::Mem::default();
+    for t in 0..=limit {
+        let s = states.last().unwrap();
+        // Busy markers are appended by Tree independently of ride_phase.
+        for (_, field, phase) in lens.key(s) {
+            if field != 0 {
+                continue;
+            }
+            phases.insert(phase);
+        }
+        // GA materialization stops at the first Done. Require the star on that tick.
+        assert_eq!(obj.eta(s, &states[0], &mut mem).done(), s.stars == 18);
+        if t <= 140 {
+            assert_eq!(
+                short_obj.eta(s, &states[0], &mut short_mem).done(),
+                t == 140
+            );
+        }
+        if s.stars == 18 {
+            assert_ne!(s.course_stars[1] & 16, 0);
+            assert_eq!(phases, (0..=8).collect());
+            assert!(lens.key(s).iter().all(|&(_, field, _)| field != 0));
+
+            assert!(slam.is_some() && board.is_some() && dive);
+            assert_eq!(rise.unwrap() - gp.unwrap(), 12);
+            let (departure, k) = jump.unwrap();
+            assert!((16..=28).contains(&k));
+            eprintln!(
+                "WF:S5 f{} (+{t}), slam X {:?}, boarded +{}, GP hit +{}, rise +{}, head jump +{departure} k={k}, dive={dive}",
+                s.frame,
+                slam.unwrap(),
+                board.unwrap(),
+                gp.unwrap(),
+                rise.unwrap()
+            );
+            return Ok(());
+        }
+        if t == limit {
+            break;
+        }
+        let o = s
+            .objects()
+            .iter()
+            .find(|o| o.slot == 52 && o.bhv_name() == "bhvWhompKingBoss")
+            .unwrap();
+        let pad = policy.pad(&states, &played);
+        if o.action == 3 {
+            assert!(o.pos[0] >= 1150. && (o.yaw - 0x4000).abs() < 0x1800);
+            slam.get_or_insert(o.pos[0]);
+        }
+        if o.action == 6 && s.floor_obj == Some(52) && !s.action_has(ACT_FLAG_AIR) {
+            let k = (0x4000 - o.pitch_roll[0]) / 512;
+            if k == 0 {
+                board.get_or_insert(t);
+            }
+            if o.health == 2 {
+                gp.get_or_insert(t);
+            }
+            if k > 0 {
+                rise.get_or_insert(t);
+                if pad.button & obrrt_core::buttons::A_BUTTON != 0 {
+                    game.with_memory(|m| {
+                        let [x, y, z] = s.pos;
+                        assert_eq!(
+                            geo::find_floor_live(m, x, y + 20., z).unwrap().source,
+                            geo::SurfaceSource::Dynamic { obj_slot: 52 }
+                        );
+                    });
+                    jump = Some((t, k));
+                }
+            }
+        }
+        if let Some((departure, _)) = jump {
+            if t == departure + 1 {
+                assert!(s.action_has(ACT_FLAG_AIR) && s.vel[0] > 0. && s.vel[1] > 0.);
+            }
+            dive |= s.action == 0x0188_088a;
+        }
+        game.step_game(pad)?;
+        played.push(pad);
+        states.push(read_state(&game, 20629 + t as u32, true));
+    }
+    panic!(
+        "missed WF:S5 after {limit} frames, slam {slam:?}, board {board:?}, GP {gp:?}, rise {rise:?}, launch {jump:?}"
+    )
 }

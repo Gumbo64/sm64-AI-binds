@@ -6633,6 +6633,46 @@
             }
           },
           {
+            "kind": "DynPlatformRide",
+            "name": "RRTransferLaunch",
+            "params": {
+              "level": 15, "area": 1, "grid_log2": 0,
+              "behavior": "bhvPlatformOnTrack", "slot": 120,
+              "dest": [1580, 1000, -180], "dest_radius": 120, "max_dist": 850,
+              "silent_if_star": ["RR:1"],
+              "bound_directives": [
+                {
+                  "kind": "Inverse::DynLaunch", "weight": 8,
+                  "target": {
+                    "kind": "DynLaunch", "platform_bhv": "bhvPlatformOnTrack", "slot": 120,
+                    "dest": { "kind": "Box", "min": [1460, 920, -300], "max": [1700, 1080, -60] },
+                    "horizon": 240
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "kind": "DynPlatformRide",
+            "name": "RRHouseLaunch",
+            "params": {
+              "level": 15, "area": 1, "grid_log2": 0,
+              "behavior": "bhvPlatformOnTrack", "slot": 118,
+              "dest": [-997, 1690, -117], "dest_radius": 120, "max_dist": 850,
+              "silent_if_star": ["RR:2"],
+              "bound_directives": [
+                {
+                  "kind": "Inverse::DynLaunch", "weight": 8,
+                  "target": {
+                    "kind": "DynLaunch", "platform_bhv": "bhvPlatformOnTrack", "slot": 118,
+                    "dest": { "kind": "Box", "min": [-1087, 1610, -207], "max": [-907, 1770, -27] },
+                    "horizon": 240
+                  }
+                }
+              ]
+            }
+          },
+          {
             "kind": "PhaseLens",
             "name": "RRCarpetHub",
             "params": {
@@ -6789,7 +6829,7 @@
                 "bhvPlatformOnTrack",
                 "bhvSwingPlatform"
               ],
-              "radius": 900.0,
+              "radius": 1250.0,
               "bound_directives": [
                 {
                   "kind": "Inverse::DynGeo",
@@ -6886,6 +6926,7 @@
             "name": "RRCarpetBlj",
             "params": {
               "min_speed": 180.0,
+              "min": [-8192, 1500, -8192], "max": [8192, 8192, 8192],
               "speed_step": 150.0,
               "grid_log2": 0,
               "yaw_sectors": 0

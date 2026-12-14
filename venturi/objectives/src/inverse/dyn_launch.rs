@@ -282,6 +282,9 @@ pub struct Options {
     pub triple_ready: bool,
     /// A landing surface needs the descending branch, unlike a star hitbox.
     pub landing: bool,
+    /// Measured speed on the rotating slab. Restrict the envelope to moves
+    /// that can actually be initiated at this contact.
+    pub rider_speed: Option<f32>,
 }
 
 /// Analytic envelopes, not a replacement for controller replay. Sample
@@ -322,13 +325,35 @@ pub fn solve_optimal_launch(
             (Backflip, 16., 62., 4.),
             (WallKick1Bounce, 30., 50., 4.),
         ] {
+            let (speed, vy, reach, loss) = if let Some(fv) = opt.rider_speed {
+                // A slide jump keeps 80% speed. Model the dive after the
+                // ascent, allowing a hit just inside the near cylinder lip.
+                let Volume::Cylinder { r, .. } = *dest else {
+                    continue;
+                };
+                match movement {
+                    JumpDive => {
+                        let vy = 42. + fv * 0.25;
+                        let before = ((vy - 12.) / 4.).ceil();
+                        let run = (fv * 0.8 + 4.).min(32.);
+                        let dive = run + 16.;
+                        (dive, vy, (d - r + 20.).max(1.), before * (dive - run))
+                    }
+                    LongJump if fv > 10. && sample.rise.is_some_and(|k| k < 14) => {
+                        ((fv * 1.5).min(48.), vy, (d - r + 20.).max(1.), 0.)
+                    }
+                    _ => continue,
+                }
+            } else {
+                (speed, vy, d, 0.)
+            };
             if movement == TripleJump && !opt.triple_ready {
                 continue;
             }
             if movement == WallKick1Bounce && (!opt.wallkick || mem.is_none()) {
                 continue;
             }
-            let mut n = ((d - carry) / speed).ceil().max(1.);
+            let mut n = ((reach + loss - carry) / speed).ceil().max(1.);
             if opt.landing {
                 // Last integer frame at or above the landing plane. Air
                 // control can bleed excess horizontal speed before touchdown.
@@ -352,7 +377,11 @@ pub fn solve_optimal_launch(
                 edge,
                 movement,
                 yaw: solver::angle(delta[0], delta[2]),
-                hit: goal,
+                hit: if opt.rider_speed.is_some() {
+                    add(edge, scale(direction(delta), (n * speed - loss).min(d)))
+                } else {
+                    goal
+                },
                 vy,
                 gravity: g,
                 rise: sample.rise,
@@ -361,7 +390,7 @@ pub fn solve_optimal_launch(
             if let Some((x, y)) = opt.rim
                 && delta[0] != 0.
             {
-                let at = n * (x - edge[0]) / delta[0];
+                let at = n * (x - edge[0]) / (plan.hit[0] - edge[0]);
                 if (0. ..=n).contains(&at) {
                     if movement == WallKick1Bounce {
                         let k = (at - 2.).floor().max(1.);
@@ -434,6 +463,11 @@ struct Ride {
     dest: Volume,
     weight: f64,
     gp: bool,
+    cage: bool,
+    allow_gp: bool,
+    allow_wallkick: bool,
+    edge_grind: bool,
+    horizon: usize,
     plan: Option<Launch>,
     top_offset: f32,
     departure_origin: Point,
@@ -500,6 +534,7 @@ pub(super) fn bind(
     let opt = Options {
         edge_grind: *allow_edge_grind,
         wallkick: *allow_wallkick,
+        rider_speed: None,
         triple_ready: s.action == 0x04000472,
         landing,
         rim: cage_rim(s, dest.center()),
@@ -540,6 +575,11 @@ pub(super) fn bind(
         dest,
         weight: b.weight,
         gp,
+        cage: o.bhv_name() == "bhvWhompKingBoss" && opt.rim.is_some(),
+        allow_wallkick: *allow_wallkick,
+        allow_gp: *allow_gp_trigger && (o.action != 6 || gp),
+        edge_grind: *allow_edge_grind,
+        horizon: usize::from(*horizon),
         plan,
         top_offset: top[1] - o.pos[1],
         departure_origin: plan
@@ -666,9 +706,12 @@ impl Objective for Ride {
         Some(obrrt_core::GaBudget {
             population: 16,
             generations: 5,
-            horizon: self
-                .plan
-                .map_or(180, |p| usize::from(p.t) + usize::from(p.air) + 48),
+            horizon: if self.cage {
+                self.horizon
+            } else {
+                self.plan
+                    .map_or(180, |p| usize::from(p.t) + usize::from(p.air) + 48)
+            },
         })
     }
     fn needs_objects(&self) -> bool {
@@ -678,13 +721,27 @@ impl Objective for Ride {
         Some(self.target(s, self.object(s)?))
     }
     fn eta(&self, s: &St, start: &St, _: &mut Mem) -> Eta {
-        if self.pickup.is_some_and(|(c, i)| s.has_star(c, i)) {
+        // Entering the cage can precede the save-bit update by one tick.
+        // Materialization stops at Done, so keep that last input.
+        if self.cage && s.has_star(2, 4) || self.pickup.is_some_and(|(c, i)| s.has_star(c, i)) {
             return Eta::Done;
         }
         let Some(o) = self.object(s) else {
             return Eta::Lost;
         };
-        if self.dest.contains(s.pos) {
+        let elapsed = s.frame.saturating_sub(start.frame);
+        let expired = elapsed as usize >= self.horizon;
+        if self.cage
+            && expired
+            && let Some(initial) = self.object(start)
+            && (o.action == 2 && o.pos[0] - initial.pos[0] >= 400. && s.pos[0] > o.pos[0] + 300.
+                || o.pos[0] >= 1150.
+                    && aboard(s, o)
+                    && (!aboard(start, initial) || o.health < initial.health))
+        {
+            return Eta::Done;
+        }
+        if self.dest.contains(s.pos) && (!self.cage || expired) {
             return Eta::Done;
         }
         let goal = self.dest.center();
@@ -706,7 +763,6 @@ impl Objective for Ride {
         if !aboard(s, o) {
             return Eta::Frames(300. + approach);
         }
-        let elapsed = s.frame.saturating_sub(start.frame);
         let pending_gp = self.gp && self.object(start).is_some_and(|p| p.health == o.health);
         let wait = self.plan.map_or_else(
             || {
@@ -740,6 +796,19 @@ impl Objective for Ride {
         let Some(o) = self.object(start) else {
             return vec![];
         };
+        if self.cage {
+            let initial_health = o.health;
+            let ride = self.clone();
+            return vec![(
+                self.horizon,
+                PadPolicy::new(move |states, _| {
+                    let s = states.last().unwrap();
+                    ride.object(s).map_or(GamePad::new(0, 0, 0), |o| {
+                        ride.king_pad(s, o, initial_health)
+                    })
+                }),
+            )];
+        }
         let ready = aboard(start, o);
         let health = o.health;
         let plan = self.plan.filter(|_| ready);
@@ -944,4 +1013,101 @@ pub(crate) fn policies(plan: Launch) -> Vec<(usize, PadPolicy)> {
             }
         }),
     )]
+}
+
+impl Ride {
+    // Re-evaluate the departure with live rider contact. A plan from the
+    // ideal mesh edge can be unreachable while still climbing the back.
+    fn king_departure(&self, s: &St, o: &Obj, k: i32) -> Option<Launch> {
+        if !(5..=28).contains(&k) || !aboard(s, o) || s.forward_vel <= 0. {
+            return None;
+        }
+        let mut w = WhompKinematics::from_object(o);
+        let mut f = PlatformForecast {
+            slot: o.slot,
+            samples: Vec::with_capacity(1),
+        };
+        let edge = w.faces().head[0];
+        let displacement = sub(w.step(false)?.head[0], edge);
+        f.push(o.pos, add(s.pos, displacement), Some(k as u16));
+        solve_optimal_launch(
+            &f,
+            &self.dest,
+            Options {
+                rim: cage_rim(s, self.dest.center()),
+                edge_grind: self.edge_grind,
+                rider_speed: Some(s.forward_vel),
+                ..Default::default()
+            },
+            None,
+        )
+    }
+
+    fn king_pad(&self, s: &St, o: &Obj, initial_health: i32) -> GamePad {
+        let [x, y, z] = s.pos;
+        let east = o.pos[0];
+        let goal = self.dest.center();
+        let yaw = solver::angle(goal[0] - x, goal[2] - z);
+        let neutral = GamePad::new(0, 0, 0);
+        // The cage is above the mounting arc. Keep steering after the King
+        // returns to chase, even when the flight outlasts his rise.
+        if self.allow_wallkick && s.action == 0x0000_08a7 && (x - 2624.).abs() < 100. {
+            return stick(s, yaw, A_BUTTON);
+        }
+        if x > 1500.
+            && (y > 4100. || o.action == 6 && o.pitch_roll[0] < 0x4000)
+            && s.action_has(ACT_FLAG_AIR)
+        {
+            return stick(s, yaw, if s.vel[1] < 12. { B_BUTTON } else { A_BUTTON });
+        }
+        // Cancel westward momentum before chase acceleration at timer 31.
+        if o.action == 2 && o.timer < 15 && s.action_has(ACT_FLAG_AIR) && s.vel[0] < 0. {
+            return GamePad::new(Z_TRIG, 0, 0);
+        }
+        let (tx, tz, b) = match o.action {
+            2 if east < 1150. => {
+                if o.timer < 55 {
+                    return stick(s, 0x4000, 0);
+                }
+                // Coast to the lip. King closes the final 65 units himself.
+                if x >= 1415. || x - east > 365. {
+                    return neutral;
+                }
+                (east + 400., 168., 0)
+            }
+            2 if (o.yaw - 0x4000).abs() < 0x1800 && x - east < 370. => return neutral,
+            2 => (east + 240., 168., 0),
+            3..=5 => (east + 100., -265., 0),
+            6 => {
+                let k = (0x4000 - o.pitch_roll[0]) / 512;
+                if self.allow_gp
+                    && o.health > 1
+                    && o.health == initial_health
+                    && k == 0
+                    && o.timer < 70
+                    && s.floor_obj == Some(o.slot)
+                    && x > east + 630.
+                {
+                    return GamePad::new(if aboard(s, o) { A_BUTTON } else { Z_TRIG }, 0, 0);
+                }
+                if aboard(s, o) || o.health < initial_health {
+                    let button = match self.king_departure(s, o, k) {
+                        Some(p) if p.movement == LongJump => {
+                            if s.action == 0x0480_8459 {
+                                A_BUTTON | Z_TRIG
+                            } else {
+                                Z_TRIG
+                            }
+                        }
+                        Some(_) => A_BUTTON,
+                        None => 0,
+                    };
+                    return stick(s, yaw, button);
+                }
+                (east + 780., 160., A_BUTTON)
+            }
+            _ => return neutral,
+        };
+        stick(s, solver::angle(tx - x, tz - z), b)
+    }
 }
