@@ -741,82 +741,6 @@
           },
           "bound_directives": [
             {
-              "kind": "Inverse::Arc",
-              "weight": 2,
-              "target": {
-                "kind": "Box",
-                "min": [
-                  6636,
-                  2687,
-                  18
-                ],
-                "max": [
-                  6996,
-                  3047,
-                  378
-                ]
-              }
-            },
-            {
-              "kind": "Inverse::Wallkick",
-              "weight": 2,
-              "target": {
-                "kind": "Box",
-                "min": [
-                  6636,
-                  2687,
-                  18
-                ],
-                "max": [
-                  6996,
-                  3047,
-                  378
-                ]
-              }
-            },
-            {
-              "kind": "Inverse::DynGeo",
-              "weight": 2,
-              "target": {
-                "kind": "SeesawPitch",
-                "slot": 88,
-                "pitch": 2048
-              }
-            },
-            {
-              "kind": "Inverse::SpeedBuild",
-              "weight": 2,
-              "target": {
-                "kind": "Box",
-                "min": [
-                  6696,
-                  2747,
-                  78
-                ],
-                "max": [
-                  6936,
-                  2987,
-                  318
-                ]
-              },
-              "min_speed": 60
-            },
-            {
-              "kind": "Inverse::DynGeo",
-              "weight": 2,
-              "target": {
-                "kind": "Contact",
-                "slot": 87,
-                "behavior": "bhvSlidingPlatform2",
-                "mode": "Board",
-                "pos": [
-                  -5553,
-                  819,
-                  -2151
-                ]
-              }
-            },
-            {
               "kind": "Inverse::Wallclip",
               "weight": 2,
               "target": {
@@ -829,7 +753,7 @@
                 "normal": [
                   0,
                   0,
-                  1
+                  -1
                 ],
                 "half_extents": [
                   180,
@@ -882,6 +806,109 @@
                 }
               }
             ]
+          },
+          {
+            "kind": "Lens",
+            "name": "BitDWPipe",
+            "params": {
+              "center": [
+                6816,
+                2867,
+                198
+              ],
+              "radius": 700,
+              "grid_log2": 0,
+              "speed_step": 16,
+              "yaw_sectors": 0,
+              "actions": [],
+              "max_speed_bucket": 3,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::Arc",
+                  "weight": 2,
+                  "target": {
+                    "kind": "Box",
+                    "min": [
+                      6636,
+                      2687,
+                      18
+                    ],
+                    "max": [
+                      6996,
+                      3047,
+                      378
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "kind": "Near",
+            "name": "BitDWSeesawNear",
+            "params": {
+              "bhv": [
+                "bhvSeesawPlatform"
+              ],
+              "radius": 1200,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::DynGeo",
+                  "weight": 2,
+                  "target": {
+                    "kind": "SeesawPitch",
+                    "slot": 89,
+                    "pitch": 2048
+                  }
+                }
+              ]
+            },
+            "children": [
+              {
+                "kind": "PlatformRide",
+                "name": "BitDWSeesawRide",
+                "params": {
+                  "bhv": [
+                    "bhvSeesawPlatform"
+                  ],
+                  "step": 400,
+                  "grid_log2": 0
+                }
+              }
+            ]
+          },
+          {
+            "kind": "PosDist",
+            "name": "BitDWSlidingNear",
+            "params": {
+              "point": [
+                -5553,
+                819,
+                -2151
+              ],
+              "radius": 150,
+              "step": 400,
+              "max_dist": 1200,
+              "gate_near_bhv": "bhvSlidingPlatform2",
+              "gate_near_radius": 1200,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::DynGeo",
+                  "weight": 2,
+                  "target": {
+                    "kind": "Contact",
+                    "slot": 87,
+                    "behavior": "bhvSlidingPlatform2",
+                    "mode": "Board",
+                    "pos": [
+                      -5553,
+                      819,
+                      -2151
+                    ]
+                  }
+                }
+              ]
+            }
           }
         ]
       },
@@ -992,9 +1019,9 @@
                   3893.3958
                 ],
                 "normal": [
-                  1,
+                  -0.7071,
                   0,
-                  1
+                  -0.7071
                 ],
                 "half_extents": [
                   180,
@@ -1002,39 +1029,6 @@
                   1
                 ]
               }
-            },
-            {
-              "kind": "Inverse::DynGeo",
-              "weight": 2,
-              "target": {
-                "kind": "Contact",
-                "slot": 73,
-                "behavior": "bhvRotatingPlatform",
-                "mode": "Board",
-                "pos": [
-                  2688,
-                  3584,
-                  -895
-                ]
-              }
-            },
-            {
-              "kind": "Inverse::SpeedBuild",
-              "weight": 2,
-              "target": {
-                "kind": "Box",
-                "min": [
-                  155,
-                  3561,
-                  -113
-                ],
-                "max": [
-                  395,
-                  3801,
-                  127
-                ]
-              },
-              "min_speed": 48
             }
           ],
           "level": 24,
@@ -1249,6 +1243,39 @@
               "gt_mod": 0,
               "target_seeds_file": "basins/us_wf100c_rel945.json"
             }
+          },
+          {
+            "kind": "PosDist",
+            "name": "WFRotatingPlatNear",
+            "params": {
+              "point": [
+                2688,
+                3584,
+                -895
+              ],
+              "radius": 150,
+              "step": 400,
+              "max_dist": 1100,
+              "gate_near_bhv": "bhvRotatingPlatform",
+              "gate_near_radius": 1100,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::DynGeo",
+                  "weight": 2,
+                  "target": {
+                    "kind": "Contact",
+                    "slot": 73,
+                    "behavior": "bhvRotatingPlatform",
+                    "mode": "Board",
+                    "pos": [
+                      2688,
+                      3584,
+                      -895
+                    ]
+                  }
+                }
+              ]
+            }
           }
         ]
       },
@@ -1326,13 +1353,6 @@
           "key_supply_sig": true,
           "bound_directives": [
             {
-              "kind": "Inverse::Arc",
-              "weight": 2,
-              "target": {
-                "kind": "ActiveStar"
-              }
-            },
-            {
               "kind": "Inverse::Wallclip",
               "weight": 2,
               "target": {
@@ -1345,7 +1365,7 @@
                 "normal": [
                   0,
                   0,
-                  1
+                  -1
                 ],
                 "half_extents": [
                   180,
@@ -1400,27 +1420,7 @@
             "kind": "KoopaRaceReachFlag",
             "name": "BoBKoopaRace",
             "params": {
-              "step": 1600,
-              "bound_directives": [
-                {
-                  "kind": "Inverse::SpeedBuild",
-                  "weight": 2,
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      3252,
-                      4173,
-                      -4489
-                    ],
-                    "max": [
-                      3492,
-                      4413,
-                      -4249
-                    ]
-                  },
-                  "min_speed": 48
-                }
-              ]
+              "step": 1600
             }
           },
           {
@@ -1436,7 +1436,16 @@
             "params": {
               "step": 600,
               "max_dist": 1200,
-              "emit_pos": false
+              "emit_pos": false,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::Arc",
+                  "weight": 2,
+                  "target": {
+                    "kind": "ActiveStar"
+                  }
+                }
+              ]
             }
           },
           {
@@ -1467,30 +1476,6 @@
             "kind": "BossGrabRelease",
             "name": "BoBKingGrabRelease",
             "params": {
-              "bound_directives": [
-                {
-                  "kind": "Inverse::PusherClip",
-                  "weight": 2,
-                  "target": {
-                    "kind": "Slab",
-                    "center": [
-                      2015.6024,
-                      1408,
-                      519.7729
-                    ],
-                    "normal": [
-                      0.84330815,
-                      0,
-                      0.5374303
-                    ],
-                    "half_extents": [
-                      180,
-                      170,
-                      1
-                    ]
-                  }
-                }
-              ],
               "compact": true,
               "sectors": 0
             }
@@ -1579,6 +1564,47 @@
               "gt_mod": 0,
               "target_seeds_file": "basins/us_bob100c_rel2100.json"
             }
+          },
+          {
+            "kind": "Lens",
+            "name": "BoBBombClipGate",
+            "params": {
+              "center": [
+                2016,
+                1408,
+                520
+              ],
+              "radius": 500,
+              "grid_log2": 0,
+              "speed_step": 16,
+              "yaw_sectors": 0,
+              "actions": [],
+              "max_speed_bucket": 3,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::PusherClip",
+                  "weight": 2,
+                  "target": {
+                    "kind": "Slab",
+                    "center": [
+                      2015.6024,
+                      1408,
+                      519.7729
+                    ],
+                    "normal": [
+                      -0.8433,
+                      0,
+                      -0.5374
+                    ],
+                    "half_extents": [
+                      180,
+                      170,
+                      1
+                    ]
+                  }
+                }
+              ]
+            }
           }
         ]
       },
@@ -1588,13 +1614,6 @@
         "doc": "Phase 1 (Visits #23-28): Big Boo's Haunt (100c+S2 with ObjectCount Boos, S1-S6).",
         "params": {
           "bound_directives": [
-            {
-              "kind": "Inverse::GoTo",
-              "weight": 3.0,
-              "target": {
-                "kind": "ActiveStar"
-              }
-            },
             {
               "kind": "Inverse::GoTo",
               "weight": 2.0,
@@ -1609,7 +1628,7 @@
                 "kind": "Slab",
                 "center": [
                   -101,
-                  592,
+                  150,
                   102
                 ],
                 "normal": [
@@ -1619,7 +1638,7 @@
                 ],
                 "half_extents": [
                   180,
-                  170,
+                  200,
                   1
                 ]
               }
@@ -1772,7 +1791,16 @@
             "params": {
               "step": 600,
               "max_dist": 1200,
-              "emit_pos": false
+              "emit_pos": false,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::GoTo",
+                  "weight": 3.0,
+                  "target": {
+                    "kind": "ActiveStar"
+                  }
+                }
+              ]
             }
           },
           {
@@ -2502,85 +2530,7 @@
           "progress": {
             "kind": "spline",
             "name": "bitfs"
-          },
-          "bound_directives": [
-            {
-              "kind": "Inverse::Arc",
-              "weight": 2,
-              "target": {
-                "kind": "Box",
-                "min": [
-                  6555,
-                  3501,
-                  -81
-                ],
-                "max": [
-                  6915,
-                  3861,
-                  279
-                ]
-              }
-            },
-            {
-              "kind": "Inverse::Wallkick",
-              "weight": 2,
-              "target": {
-                "kind": "Box",
-                "min": [
-                  6555,
-                  3501,
-                  -81
-                ],
-                "max": [
-                  6915,
-                  3861,
-                  279
-                ]
-              }
-            },
-            {
-              "kind": "Inverse::DynGeo",
-              "weight": 2,
-              "target": {
-                "kind": "SeesawPitch",
-                "slot": 73,
-                "pitch": 2048
-              }
-            },
-            {
-              "kind": "Inverse::SpeedBuild",
-              "weight": 2,
-              "target": {
-                "kind": "Box",
-                "min": [
-                  6615,
-                  3561,
-                  -21
-                ],
-                "max": [
-                  6855,
-                  3801,
-                  219
-                ]
-              },
-              "min_speed": 60
-            },
-            {
-              "kind": "Inverse::DynGeo",
-              "weight": 2,
-              "target": {
-                "kind": "Contact",
-                "slot": 85,
-                "behavior": "bhvPlatformOnTrack",
-                "mode": "Board",
-                "pos": [
-                  -5744,
-                  -3072,
-                  0
-                ]
-              }
-            }
-          ]
+          }
         },
         "children": [
           {
@@ -2615,12 +2565,31 @@
                 3681,
                 99
               ],
-              "radius": 600,
+              "radius": 700,
               "grid_log2": 0,
               "speed_step": 16,
               "yaw_sectors": 0,
               "actions": [],
-              "max_speed_bucket": 3
+              "max_speed_bucket": 3,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::Arc",
+                  "weight": 2,
+                  "target": {
+                    "kind": "Box",
+                    "min": [
+                      6555,
+                      3501,
+                      -81
+                    ],
+                    "max": [
+                      6915,
+                      3861,
+                      279
+                    ]
+                  }
+                }
+              ]
             }
           },
           {
@@ -2655,6 +2624,80 @@
               "phase_step": 20,
               "phase_bins": 8
             }
+          },
+          {
+            "kind": "Near",
+            "name": "BitFSSeesawNear",
+            "params": {
+              "bhv": [
+                "bhvSeesawPlatform"
+              ],
+              "radius": 1200,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::DynGeo",
+                  "weight": 2,
+                  "target": {
+                    "kind": "SeesawPitch",
+                    "slot": 73,
+                    "pitch": 2048
+                  }
+                }
+              ]
+            },
+            "children": [
+              {
+                "kind": "PlatformRide",
+                "name": "BitFSSeesawRide",
+                "params": {
+                  "bhv": [
+                    "bhvSeesawPlatform"
+                  ],
+                  "step": 400,
+                  "grid_log2": 0
+                }
+              }
+            ]
+          },
+          {
+            "kind": "Near",
+            "name": "BitFSTrackNear",
+            "params": {
+              "bhv": [
+                "bhvPlatformOnTrack"
+              ],
+              "radius": 1200,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::DynGeo",
+                  "weight": 2,
+                  "target": {
+                    "kind": "Contact",
+                    "slot": 85,
+                    "behavior": "bhvPlatformOnTrack",
+                    "mode": "Board",
+                    "pos": [
+                      -5744,
+                      -3072,
+                      0
+                    ]
+                  }
+                }
+              ]
+            },
+            "children": [
+              {
+                "kind": "PlatformRide",
+                "name": "BitFSTrackRide",
+                "params": {
+                  "bhv": [
+                    "bhvPlatformOnTrack"
+                  ],
+                  "step": 400,
+                  "grid_log2": 0
+                }
+              }
+            ]
           }
         ]
       },
@@ -3050,14 +3093,14 @@
                   "target": {
                     "kind": "Box",
                     "min": [
-                      -3653,
-                      -1961,
-                      -7160
+                      -4400,
+                      -3350,
+                      -5300
                     ],
                     "max": [
-                      -3413,
-                      -1721,
-                      -6920
+                      -4000,
+                      -3050,
+                      -4600
                     ]
                   },
                   "min_speed": 48
@@ -3095,23 +3138,6 @@
         "name": "Course_LLL",
         "doc": "Phase 2 (Visits #48-53): Lethal Lava Land exterior (100c+S5 shell, 8r, Bullies; 17f ledge-skip pockets).",
         "params": {
-          "bound_directives": [
-            {
-              "kind": "Inverse::EnemyLure",
-              "weight": 2,
-              "target": {
-                "kind": "EnemyPose",
-                "behavior": "bhvBigBully",
-                "pos": [
-                  0,
-                  307,
-                  -4500
-                ],
-                "yaw": 32768,
-                "frames": 8
-              }
-            }
-          ],
           "level": 22,
           "area": 1,
           "grid_log2": 8,
@@ -3212,6 +3238,21 @@
                     ],
                     "yaw": 32768,
                     "frames": 6
+                  }
+                },
+                {
+                  "kind": "Inverse::EnemyLure",
+                  "weight": 2,
+                  "target": {
+                    "kind": "EnemyPose",
+                    "behavior": "bhvBigBully",
+                    "pos": [
+                      0,
+                      307,
+                      -4500
+                    ],
+                    "yaw": 32768,
+                    "frames": 8
                   }
                 }
               ]
@@ -3359,21 +3400,6 @@
               "weight": 2,
               "target": {
                 "kind": "ActiveStar"
-              }
-            },
-            {
-              "kind": "Inverse::DynGeo",
-              "weight": 2,
-              "target": {
-                "kind": "Contact",
-                "slot": 84,
-                "behavior": "bhvPlatformOnTrack",
-                "mode": "Board",
-                "pos": [
-                  184,
-                  980,
-                  -1366
-                ]
               }
             }
           ]
@@ -3544,34 +3570,7 @@
           "key_supply_sig": true,
           "directive_weights": {
             "Tech::LedgeSkip": 6.0
-          },
-          "bound_directives": [
-            {
-              "kind": "Inverse::Arc",
-              "weight": 2,
-              "target": {
-                "kind": "ActiveStar"
-              }
-            },
-            {
-              "kind": "Inverse::SpeedBuild",
-              "weight": 2,
-              "target": {
-                "kind": "Box",
-                "min": [
-                  1669,
-                  904,
-                  644
-                ],
-                "max": [
-                  1909,
-                  1144,
-                  884
-                ]
-              },
-              "min_speed": 80
-            }
-          ]
+          }
         },
         "children": [
           {
@@ -3593,14 +3592,14 @@
                   "target": {
                     "kind": "Box",
                     "min": [
-                      1669,
-                      1108,
-                      -2699
+                      1300,
+                      1150,
+                      -2600
                     ],
                     "max": [
-                      1909,
-                      1348,
-                      -2459
+                      1650,
+                      1450,
+                      -2250
                     ]
                   }
                 }
@@ -3640,7 +3639,16 @@
             "params": {
               "step": 600,
               "max_dist": 1200,
-              "emit_pos": false
+              "emit_pos": false,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::Arc",
+                  "weight": 2,
+                  "target": {
+                    "kind": "ActiveStar"
+                  }
+                }
+              ]
             }
           },
           {
@@ -3857,24 +3865,7 @@
               }
             }
           ],
-          "key_supply_sig": true,
-          "bound_directives": [
-            {
-              "kind": "Inverse::DynGeo",
-              "weight": 2,
-              "target": {
-                "kind": "Contact",
-                "slot": 19,
-                "behavior": "bhvPyramidElevator",
-                "mode": "Board",
-                "pos": [
-                  0,
-                  4856,
-                  256
-                ]
-              }
-            }
-          ]
+          "key_supply_sig": true
         },
         "children": [
           {
@@ -3952,6 +3943,46 @@
               "step": 600,
               "max_left": 5
             }
+          },
+          {
+            "kind": "Near",
+            "name": "SSLPyramidElevNear",
+            "params": {
+              "bhv": [
+                "bhvPyramidElevator"
+              ],
+              "radius": 1100,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::DynGeo",
+                  "weight": 2,
+                  "target": {
+                    "kind": "Contact",
+                    "slot": 19,
+                    "behavior": "bhvPyramidElevator",
+                    "mode": "Board",
+                    "pos": [
+                      0,
+                      4856,
+                      256
+                    ]
+                  }
+                }
+              ]
+            },
+            "children": [
+              {
+                "kind": "PlatformRide",
+                "name": "SSLPyramidElevRide",
+                "params": {
+                  "bhv": [
+                    "bhvPyramidElevator"
+                  ],
+                  "step": 400,
+                  "grid_log2": 0
+                }
+              }
+            ]
           }
         ]
       },
@@ -5034,13 +5065,6 @@
               }
             },
             {
-              "kind": "Inverse::Cannon",
-              "weight": 4.0,
-              "target": {
-                "kind": "ActiveStar"
-              }
-            },
-            {
               "kind": "Inverse::Arc",
               "weight": 2,
               "target": {
@@ -5141,32 +5165,10 @@
             "kind": "KoopaRaceReachFlag",
             "name": "THIKoopaRace",
             "params": {
-              "silent_if_star": [
-                "THI:3"
-              ],
+              "silent_if_star": ["THI:3"],
               "step": 1600,
               "require_star": [
                 "THI:7"
-              ],
-              "bound_directives": [
-                {
-                  "kind": "Inverse::SpeedBuild",
-                  "weight": 2,
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      7037,
-                      -1655,
-                      -6565
-                    ],
-                    "max": [
-                      7277,
-                      -1415,
-                      -6325
-                    ]
-                  },
-                  "min_speed": 48
-                }
               ]
             }
           },
@@ -5255,7 +5257,27 @@
             "name": "THIBljSites",
             "doc": "Decoded 7310M THI Huge Island BLJ sites (hillside two-stage -> Red Coin Cave, low-ceiling overhang -> island HyperWalk, east 7-deg ramp -> Koopa Flag); anti-bloat gated to active BLJ/crouch/hyper states (<=15v).",
             "params": {
-              "grid_log2": 0
+              "grid_log2": 0,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::SpeedBuild",
+                  "weight": 2,
+                  "target": {
+                    "kind": "Box",
+                    "min": [
+                      -2650,
+                      -560,
+                      4520
+                    ],
+                    "max": [
+                      -2220,
+                      -400,
+                      4880
+                    ]
+                  },
+                  "min_speed": 180
+                }
+              ]
             }
           },
           {
@@ -5313,6 +5335,23 @@
               "gt_mod": 0,
               "target_seeds_file": "basins/us_thi100c_rel1635.json"
             }
+          },
+          {
+            "kind": "CannonFire",
+            "name": "THICannonFire",
+            "params": {
+              "yaw_sectors": 0,
+              "pitch_sectors": 0,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::Cannon",
+                  "weight": 4.0,
+                  "target": {
+                    "kind": "ActiveStar"
+                  }
+                }
+              ]
+            }
           }
         ]
       },
@@ -5321,15 +5360,6 @@
         "name": "Course_THI_Tiny",
         "doc": "Phase 3: Tiny-Huge Island Tiny Island (S4 5 Secrets).",
         "params": {
-          "bound_directives": [
-            {
-              "kind": "Inverse::GoTo",
-              "weight": 3.0,
-              "target": {
-                "kind": "ActiveStar"
-              }
-            }
-          ],
           "level": 13,
           "area": 2,
           "grid_log2": 8,
@@ -5402,7 +5432,16 @@
             "params": {
               "step": 600,
               "max_dist": 1200,
-              "emit_pos": false
+              "emit_pos": false,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::GoTo",
+                  "weight": 3.0,
+                  "target": {
+                    "kind": "ActiveStar"
+                  }
+                }
+              ]
             }
           },
           {
@@ -5547,18 +5586,19 @@
                   "target": {
                     "kind": "Box",
                     "min": [
-                      144,
-                      1929,
-                      -1733
+                      145,
+                      2100,
+                      -1850
                     ],
                     "max": [
-                      384,
-                      2169,
-                      -1493
+                      385,
+                      2300,
+                      -1630
                     ]
                   }
                 }
-              ]
+              ],
+              "max_dist": 1100
             }
           },
           {
@@ -5740,24 +5780,7 @@
           ],
           "key_red_coins": true,
           "key_red_coin_mask": true,
-          "red_coin_star": 4,
-          "bound_directives": [
-            {
-              "kind": "Inverse::EnemyLure",
-              "weight": 2,
-              "target": {
-                "kind": "Contact",
-                "slot": 34,
-                "behavior": "bhvSpindrift",
-                "mode": "Launch",
-                "pos": [
-                  2802,
-                  1664,
-                  -2675
-                ]
-              }
-            }
-          ]
+          "red_coin_star": 4
         },
         "children": [
           {
@@ -5852,27 +5875,7 @@
                 "SL:7"
               ],
               "coin_tier": false,
-              "pop_tiers": true,
-              "bound_directives": [
-                {
-                  "kind": "Inverse::SpeedBuild",
-                  "weight": 2,
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      -1920,
-                      1000,
-                      -4020
-                    ],
-                    "max": [
-                      -1680,
-                      1240,
-                      -3780
-                    ]
-                  },
-                  "min_speed": 60
-                }
-              ]
+              "pop_tiers": true
             }
           },
           {
@@ -6153,76 +6156,7 @@
           "key_supply_sig": true,
           "directive_weights": {
             "WdwWater::Raise": 0.5
-          },
-          "bound_directives": [
-            {
-              "kind": "Inverse::Arc",
-              "weight": 2,
-              "target": {
-                "kind": "ActiveStar"
-              }
-            },
-            {
-              "kind": "Inverse::DynGeo",
-              "weight": 2,
-              "target": {
-                "kind": "Contact",
-                "slot": 67,
-                "behavior": "bhvWdwExpressElevatorPlatform",
-                "mode": "Board",
-                "pos": [
-                  1024,
-                  3277,
-                  -2112
-                ]
-              }
-            },
-            {
-              "kind": "Inverse::EnemyLure",
-              "weight": 2,
-              "target": {
-                "kind": "Contact",
-                "slot": 62,
-                "behavior": "bhvSkeeter",
-                "mode": "Launch",
-                "pos": [
-                  3390,
-                  1030,
-                  384
-                ]
-              }
-            },
-            {
-              "kind": "Inverse::EnemyLure",
-              "weight": 2,
-              "target": {
-                "kind": "Contact",
-                "slot": 20,
-                "behavior": "bhvHeaveHo",
-                "mode": "Launch",
-                "pos": [
-                  -3040,
-                  1152,
-                  1840
-                ]
-              }
-            },
-            {
-              "kind": "Inverse::EnemyLure",
-              "weight": 2,
-              "target": {
-                "kind": "Contact",
-                "slot": 19,
-                "behavior": "bhvChuckya",
-                "mode": "Throw",
-                "pos": [
-                  -3814,
-                  4306,
-                  -4320
-                ]
-              }
-            }
-          ]
+          }
         },
         "children": [
           {
@@ -6244,7 +6178,16 @@
             "params": {
               "step": 600,
               "max_dist": 1200,
-              "emit_pos": false
+              "emit_pos": false,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::Arc",
+                  "weight": 2,
+                  "target": {
+                    "kind": "ActiveStar"
+                  }
+                }
+              ]
             }
           },
           {
@@ -6342,6 +6285,39 @@
             "params": {
               "level": 11,
               "area": 1
+            }
+          },
+          {
+            "kind": "PosDist",
+            "name": "WDWExpressNear",
+            "params": {
+              "point": [
+                1024,
+                3277,
+                -2112
+              ],
+              "radius": 150,
+              "step": 400,
+              "max_dist": 1100,
+              "gate_near_bhv": "bhvWdwExpressElevatorPlatform",
+              "gate_near_radius": 1100,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::DynGeo",
+                  "weight": 2,
+                  "target": {
+                    "kind": "Contact",
+                    "slot": 67,
+                    "behavior": "bhvWdwExpressElevatorPlatform",
+                    "mode": "Board",
+                    "pos": [
+                      1024,
+                      3277,
+                      -2112
+                    ]
+                  }
+                }
+              ]
             }
           }
         ]
@@ -6520,61 +6496,10 @@
         "params": {
           "bound_directives": [
             {
-              "kind": "Inverse::GoTo",
-              "weight": 3.0,
-              "target": {
-                "kind": "ActiveStar"
-              }
-            },
-            {
-              "kind": "Inverse::Cannon",
-              "weight": 4.0,
-              "target": {
-                "kind": "ActiveStar"
-              }
-            },
-            {
-              "kind": "Inverse::Arc",
-              "weight": 2,
-              "target": {
-                "kind": "ActiveStar"
-              }
-            },
-            {
               "kind": "Inverse::Wallkick",
               "weight": 2,
               "target": {
                 "kind": "ActiveStar"
-              }
-            },
-            {
-              "kind": "Inverse::DynGeo",
-              "weight": 2,
-              "target": {
-                "kind": "Contact",
-                "slot": 118,
-                "behavior": "bhvPlatformOnTrack",
-                "mode": "Board",
-                "pos": [
-                  540,
-                  865,
-                  -160
-                ]
-              }
-            },
-            {
-              "kind": "Inverse::DynGeo",
-              "weight": 2,
-              "target": {
-                "kind": "Contact",
-                "slot": 103,
-                "behavior": "bhvSwingPlatform",
-                "mode": "Board",
-                "pos": [
-                  -2213,
-                  -2582,
-                  6257
-                ]
               }
             }
           ],
@@ -6756,7 +6681,23 @@
             "params": {
               "step": 600,
               "max_dist": 1200,
-              "emit_pos": false
+              "emit_pos": false,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::GoTo",
+                  "weight": 3.0,
+                  "target": {
+                    "kind": "ActiveStar"
+                  }
+                },
+                {
+                  "kind": "Inverse::Arc",
+                  "weight": 2,
+                  "target": {
+                    "kind": "ActiveStar"
+                  }
+                }
+              ]
             }
           },
           {
@@ -6824,7 +6765,17 @@
           {
             "kind": "CannonFire",
             "name": "RRCannonFire",
-            "params": {}
+            "params": {
+              "bound_directives": [
+                {
+                  "kind": "Inverse::Cannon",
+                  "weight": 4.0,
+                  "target": {
+                    "kind": "ActiveStar"
+                  }
+                }
+              ]
+            }
           },
           {
             "kind": "Near",
@@ -6834,7 +6785,39 @@
                 "bhvPlatformOnTrack",
                 "bhvSwingPlatform"
               ],
-              "radius": 900.0
+              "radius": 900.0,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::DynGeo",
+                  "weight": 2,
+                  "target": {
+                    "kind": "Contact",
+                    "slot": 118,
+                    "behavior": "bhvPlatformOnTrack",
+                    "mode": "Board",
+                    "pos": [
+                      540,
+                      865,
+                      -160
+                    ]
+                  }
+                },
+                {
+                  "kind": "Inverse::DynGeo",
+                  "weight": 2,
+                  "target": {
+                    "kind": "Contact",
+                    "slot": 103,
+                    "behavior": "bhvSwingPlatform",
+                    "mode": "Board",
+                    "pos": [
+                      -2213,
+                      -2582,
+                      6257
+                    ]
+                  }
+                }
+              ]
             },
             "children": [
               {
@@ -6933,28 +6916,6 @@
               "target": {
                 "kind": "ActiveStar"
               }
-            },
-            {
-              "kind": "Inverse::GoTo",
-              "weight": 3.0,
-              "target": {
-                "kind": "ActiveStar"
-              }
-            },
-            {
-              "kind": "Inverse::DynGeo",
-              "weight": 2,
-              "target": {
-                "kind": "Contact",
-                "slot": 33,
-                "behavior": "bhvTTCCog",
-                "mode": "Board",
-                "pos": [
-                  1052,
-                  -1934,
-                  -769
-                ]
-              }
             }
           ],
           "level": 14,
@@ -7007,10 +6968,7 @@
             },
             {
               "min_stars": 114,
-              "has_stars": [
-                "TTC:6",
-                "TTC:7"
-              ],
+              "has_stars": ["TTC:6", "TTC:7"],
               "doc": "fable v135: post-100c single-star TTC visits (V094..V097, 114..117*). Every known line (7310M + the four 2026 ILs) is pedro-spot BLJ ladder -> wall-kick hyperspeed ascent; Platform::Board/Ride + Pole::Climb measured tried>=20/met=0 in 4 separate V097 runs, and the red star (TTC:6) is already owned. First-match rule => must stay in front.",
               "weights": {
                 "RedCoin::Next": 0.0,
@@ -7117,27 +7075,7 @@
               "speed_step": 4.0,
               "yaw_sectors": 0,
               "max_speed_bucket": 7,
-              "actions": [],
-              "bound_directives": [
-                {
-                  "kind": "Inverse::SpeedBuild",
-                  "weight": 2,
-                  "target": {
-                    "kind": "Box",
-                    "min": [
-                      929,
-                      -4531,
-                      -1368
-                    ],
-                    "max": [
-                      1169,
-                      -4291,
-                      -1128
-                    ]
-                  },
-                  "min_speed": 400
-                }
-              ]
+              "actions": []
             }
           },
           {
@@ -7199,7 +7137,16 @@
             "params": {
               "step": 600,
               "max_dist": 1200,
-              "emit_pos": false
+              "emit_pos": false,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::GoTo",
+                  "weight": 3.0,
+                  "target": {
+                    "kind": "ActiveStar"
+                  }
+                }
+              ]
             }
           },
           {
@@ -7309,24 +7256,7 @@
               },
               "ttc_speed": 2,
               "controllable_only": true,
-              "rng_max_stars": 113,
-              "bound_directives": [
-                {
-                  "kind": "Inverse::DynGeo",
-                  "weight": 2,
-                  "target": {
-                    "kind": "Contact",
-                    "slot": 6,
-                    "behavior": "bhvTTCRotatingSolid",
-                    "mode": "Board",
-                    "pos": [
-                      780,
-                      5767,
-                      -1027
-                    ]
-                  }
-                }
-              ]
+              "rng_max_stars": 113
             }
           },
           {
@@ -7372,6 +7302,82 @@
                 }
               }
             ]
+          },
+          {
+            "kind": "PosDist",
+            "name": "TTCCogNear",
+            "params": {
+              "point": [
+                954,
+                -1627,
+                -1448
+              ],
+              "radius": 150,
+              "step": 400,
+              "max_dist": 900,
+              "gate_near_bhv": "bhvTTCCog",
+              "gate_near_radius": 900,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::DynGeo",
+                  "weight": 2,
+                  "target": {
+                    "kind": "Contact",
+                    "slot": 31,
+                    "behavior": "bhvTTCCog",
+                    "mode": "Board",
+                    "pos": [
+                      954,
+                      -1627,
+                      -1448
+                    ]
+                  }
+                }
+              ],
+              "min": [
+                200,
+                -2300,
+                -2200
+              ],
+              "max": [
+                1700,
+                -950,
+                -700
+              ]
+            }
+          },
+          {
+            "kind": "PosDist",
+            "name": "TTCRotatingSolidNear",
+            "params": {
+              "point": [
+                -1314,
+                -2892,
+                1353
+              ],
+              "radius": 150,
+              "step": 400,
+              "max_dist": 1100,
+              "gate_near_bhv": "bhvTTCRotatingSolid",
+              "gate_near_radius": 1100,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::DynGeo",
+                  "weight": 2,
+                  "target": {
+                    "kind": "Contact",
+                    "slot": 5,
+                    "behavior": "bhvTTCRotatingSolid",
+                    "mode": "Board",
+                    "pos": [
+                      -1314,
+                      -2892,
+                      1353
+                    ]
+                  }
+                }
+              ]
+            }
           }
         ]
       },
@@ -7422,12 +7428,6 @@
             "kind": "Lens",
             "name": "Phase4EndlessStairsBLJ",
             "params": {
-              "center": [
-                -210,
-                3174,
-                3050
-              ],
-              "radius": 500,
               "grid_log2": 0,
               "speed_step": 40.0,
               "yaw_sectors": 0,
@@ -7441,18 +7441,28 @@
                   "target": {
                     "kind": "Box",
                     "min": [
-                      -330,
-                      3054,
-                      2930
+                      -420,
+                      3280,
+                      850
                     ],
                     "max": [
-                      -90,
-                      3294,
-                      3170
+                      -180,
+                      4050,
+                      2400
                     ]
                   },
                   "min_speed": 100
                 }
+              ],
+              "min": [
+                -420,
+                3280,
+                850
+              ],
+              "max": [
+                -180,
+                4050,
+                2400
               ]
             }
           }
@@ -7557,84 +7567,6 @@
                 "Pipe::Enter": 24.0
               }
             }
-          ],
-          "bound_directives": [
-            {
-              "kind": "Inverse::Arc",
-              "weight": 2,
-              "target": {
-                "kind": "Box",
-                "min": [
-                  171,
-                  6472,
-                  -6210
-                ],
-                "max": [
-                  531,
-                  6832,
-                  -5850
-                ]
-              }
-            },
-            {
-              "kind": "Inverse::Wallkick",
-              "weight": 2,
-              "target": {
-                "kind": "Box",
-                "min": [
-                  171,
-                  6472,
-                  -6210
-                ],
-                "max": [
-                  531,
-                  6832,
-                  -5850
-                ]
-              }
-            },
-            {
-              "kind": "Inverse::DynGeo",
-              "weight": 2,
-              "target": {
-                "kind": "SeesawPitch",
-                "slot": 86,
-                "pitch": 2048
-              }
-            },
-            {
-              "kind": "Inverse::SpeedBuild",
-              "weight": 2,
-              "target": {
-                "kind": "Box",
-                "min": [
-                  231,
-                  6532,
-                  -6150
-                ],
-                "max": [
-                  471,
-                  6772,
-                  -5910
-                ]
-              },
-              "min_speed": 60
-            },
-            {
-              "kind": "Inverse::DynGeo",
-              "weight": 2,
-              "target": {
-                "kind": "Contact",
-                "slot": 87,
-                "behavior": "bhvActivatedBackAndForthPlatform",
-                "mode": "Board",
-                "pos": [
-                  2793,
-                  2325,
-                  -904
-                ]
-              }
-            }
           ]
         },
         "children": [
@@ -7683,7 +7615,26 @@
               "speed_step": 16,
               "yaw_sectors": 0,
               "actions": [],
-              "max_speed_bucket": 3
+              "max_speed_bucket": 3,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::Arc",
+                  "weight": 2,
+                  "target": {
+                    "kind": "Box",
+                    "min": [
+                      171,
+                      6472,
+                      -6210
+                    ],
+                    "max": [
+                      531,
+                      6832,
+                      -5850
+                    ]
+                  }
+                }
+              ]
             }
           },
           {
@@ -7715,6 +7666,40 @@
                 "name": "BitSPoles",
                 "params": {
                   "step": 350
+                }
+              }
+            ]
+          },
+          {
+            "kind": "Near",
+            "name": "BitSSeesawNear",
+            "params": {
+              "bhv": [
+                "bhvSeesawPlatform"
+              ],
+              "radius": 1200,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::DynGeo",
+                  "weight": 2,
+                  "target": {
+                    "kind": "SeesawPitch",
+                    "slot": 85,
+                    "pitch": 2048
+                  }
+                }
+              ]
+            },
+            "children": [
+              {
+                "kind": "PlatformRide",
+                "name": "BitSSeesawRide",
+                "params": {
+                  "bhv": [
+                    "bhvSeesawPlatform"
+                  ],
+                  "step": 400,
+                  "grid_log2": 0
                 }
               }
             ]
