@@ -215,7 +215,7 @@ impl InverseGoTo {
 }
 
 // Classify only failed bindings. Never repeat a solver or read WASM again.
-fn reason(s: &St, b: &BoundDirective) -> RejectReason {
+fn reason(s: &St, b: &BoundDirective, outside_horizon: bool) -> RejectReason {
     use RejectReason::*;
     use obrrt_core::target::ContactMode;
     match &b.target {
@@ -278,6 +278,7 @@ fn reason(s: &St, b: &BoundDirective) -> RejectReason {
         }
         BoundKind::Arc if matches!(s.action, ACT_IN_CANNON | ACT_FLYING) => VelOrAction,
         BoundKind::EnemyLure if !s.controllable() => VelOrAction,
+        BoundKind::InverseGoTo if outside_horizon => Dist,
         BoundKind::InverseGoTo => Other,
         _ => NoSolution,
     }
@@ -291,11 +292,12 @@ pub fn bind_for_search(
     guide: Option<Volume>,
     coin_star_only: bool,
 ) -> Option<Box<dyn Objective>> {
-    let result = resolve(st, mem, binding, guide, coin_star_only);
+    let mut outside_horizon = false;
+    let result = resolve(st, mem, binding, guide, coin_star_only, &mut outside_horizon);
     if result.is_none() && binding.weight > 0. {
         REJECTS.with_borrow_mut(|events| {
             if let Some(events) = events {
-                events.push((binding.kind.name(), reason(st, binding).name()));
+                events.push((binding.kind.name(), reason(st, binding, outside_horizon).name()));
             }
         });
     }
@@ -308,6 +310,7 @@ fn resolve(
     binding: &BoundDirective,
     guide: Option<Volume>,
     coin_star_only: bool,
+    outside_horizon: &mut bool,
 ) -> Option<Box<dyn Objective>> {
     binding.validate().ok()?;
     if let TargetVolume::Contact { slot, behavior, mode, pos } = &binding.target {
@@ -424,6 +427,23 @@ fn resolve(
         _ => vec![target.explicit()?],
     };
     if shapes.is_empty() {
+        return None;
+    }
+    // A wide box or multi-triangle platform needs only one reachable edge.
+    // Painting and guide bindings have their own approach windows.
+    if matches!(binding.kind, BoundKind::InverseGoTo)
+        && !matches!(target, TargetVolume::Painting { .. } | TargetVolume::GuideTransition { .. })
+        // ABC Trials uses long runway-to-ledge boxes in its replacement BoB.
+        && !(st.zone() == (9, 1)
+            && matches!(target, TargetVolume::Box { .. })
+            && std::env::var_os("VENTURI_WASM_OVERRIDE").is_some())
+        && shapes.iter().all(|shape| {
+            let near = shape.project(st.pos);
+            let dy = near[1] - st.pos[1];
+            st.hdist(near) > 1500. || dy > 600. || dy < -900.
+        })
+    {
+        *outside_horizon = true;
         return None;
     }
     // Feasibility gate: reject Wallkick / Arc when the target is unreachable.
