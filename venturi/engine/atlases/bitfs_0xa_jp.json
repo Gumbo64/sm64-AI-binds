@@ -1,7 +1,7 @@
 {
   "version": "jp",
   "name": "Bitfs0xAJpAtlas",
-  "doc": "Bowser in the Fire Sea (BitFS) 0xA (A-Button Challenge) Atlas for JP. v18: 30-instance cleanup scopes all global Inverse:: directives under spatial lenses (BitFSUpperDeck, BitFSPipeApproach), prunes dead SpeedBuild/PusherClip/upstream EnemyLure, recalibrates Pyramid2Zone Y ranges and weights, fixes BitFSBullyInteraction (46%->~35%) and BitFSPyramid2Tilt (44%->~33%) lens_bloat, and wires OOB Bully Battery support. Use --forbid-buttons A in BitFS.",
+  "doc": "Bowser in the Fire Sea (BitFS) 0xA (A-Button Challenge) Atlas for JP. v19: scopes PauseGt strictly to Track 85 boarding (not Pyramid 1 OOB), restricts BullyTrackEscort to east/shelf region (silent once bully on Pyramid 1), downweights micro-churn in OOB battery zone, and wires v18b extraction + 3.00x squish-bonk-cancel re-bounce support. Use --forbid-buttons A in BitFS.",
   "atlas": {
     "kind": "Root",
     "name": "Bitfs0xAJpAtlas",
@@ -91,7 +91,7 @@
       {
         "kind": "Stage",
         "name": "Course_BitFS",
-        "doc": "L19A1 lower course. v18: all Inverse:: directives scoped under spatial child lenses; zero global bound_directives.",
+        "doc": "L19A1 lower course. v19: PauseGt scoped to Track 85 boarding, BullyTrackEscort restricted to east escort, OOB battery downweights micro-churn, v18b extraction/squish-bonk-cancel wired.",
         "params": {
           "level": 19,
           "area": 1,
@@ -264,16 +264,16 @@
           {
             "kind": "PauseGtLens",
             "name": "BitFSPyramidTrackPauseGt",
-            "doc": "Zero-grid GT modulo 16 phase lens on the Pyramid 2 -> Track lip transfer threshold; enables Pause::GtPhase with zero dwell-wrap loops.",
+            "doc": "v19: GT modulo 16 scoped strictly to Track 85 / shelf boarding window (x > -1500). Silent on Pyramid 1 / OOB battery region (x < -1500) to prevent 56% cell bloat from gt%16 firing during OOB charging.",
             "params": {
               "level": 19,
               "area": 1,
               "center": [
-                -1780.0,
-                -3000.0,
-                -220.0
+                -1100.0,
+                -2900.0,
+                -100.0
               ],
-              "radius": 230.0,
+              "radius": 450.0,
               "gt_mod": 16
             }
           },
@@ -290,9 +290,9 @@
               {
                 "kind": "Lens",
                 "name": "BullyTrackEscort",
-                "doc": "Near a small bully on the shelf, track and first pyramid. Separate dive, rollout, kick, walking and recovery without a spatial grid.",
+                "doc": "v19: restricted to east/shelf/Track 85 escort region (x > -1100). Silent once Bully 27 is on Pyramid 1 or OOB (x < -1100) to prevent 43% cell bloat.",
                 "params": {
-                  "min": [-2300, -3070, -1050],
+                  "min": [-1100, -3070, -1050],
                   "max": [0, -2600, 922],
                   "grid_log2": 0,
                   "yaw_sectors": 0,
@@ -303,7 +303,7 @@
               {
                 "kind": "Lens",
                 "name": "BitFSBullyInteraction",
-                "doc": "v18: pruned 5 upstream east-pulling EnemyLure Throws (#23-#27, 0/272 met, pulled Bully backwards), dead PusherClip (#30, 0/0/0), and reduced speed buckets. Remaining: Pyr1 Throw (#22), Launch (#28), EnemyPose (#29).",
+                "doc": "v19: Pyr1 Throw, Launch, EnemyPose. Scoped <= 12v via speed_step=12 max_speed_bucket=3 (4 speed bins x 1 = 4v base, plus actions). Pruned: 5 upstream Throws, PusherClip.",
                 "params": {
                   "bound_directives": [
                     {
@@ -354,7 +354,7 @@
               {
                 "kind": "Lens",
                 "name": "BitFSBullyOobBattery",
-                "doc": "OOB Bully 27 battery state beneath Pyramid 1. Silent unless Bully 27 is within 600u and in OOB territory (y <= -3100). Tracks punch (battery activation) vs walking (perpendicular charging) vs other (recovery). Hosts SE tilt directive for OOB battery activation.",
+                "doc": "v19: OOB Bully 27 battery zone. Downweights Mario::Settle/Rng::Toggle/Pause::GtPhase so budget flows to OOB charging, extraction, steep-ceiling squish release, and PU lift. Hosts SE tilt + extraction Goldilocks directives.",
                 "params": {
                   "min": [-2400, -3200, -1050],
                   "max": [-1400, -2900, -200],
@@ -364,6 +364,16 @@
                   "vspeed_step": 0,
                   "actions": ["walking", "dive"],
                   "while_object": "bhvSmallBully",
+                  "directive_weights": {
+                    "Mario::Settle": 0.5,
+                    "Rng::Toggle": 0.5,
+                    "Pause::GtPhase": 0.5,
+                    "BitFS::PyramidOscillate": 28.0,
+                    "Inverse::DynGeo": 22.0,
+                    "Tech::SquishCancel": 24.0,
+                    "Inverse::EnemyLure": 18.0,
+                    "Inverse::Arc": 12.0
+                  },
                   "bound_directives": [
                     {
                       "kind": "Inverse::DynGeo",
@@ -373,6 +383,25 @@
                         "slot": 84,
                         "nx": 0.38,
                         "nz": 0.38
+                      }
+                    },
+                    {
+                      "kind": "Inverse::DynGeo",
+                      "weight": 4,
+                      "target": {
+                        "kind": "PyramidTilt",
+                        "slot": 84,
+                        "nx": 0.34,
+                        "nz": 0.42
+                      }
+                    },
+                    {
+                      "kind": "Inverse::GoTo",
+                      "weight": 3,
+                      "target": {
+                        "kind": "Box",
+                        "min": [-2100.0, -3050.0, -500.0],
+                        "max": [-1700.0, -2900.0, -300.0]
                       }
                     }
                   ]

@@ -110,6 +110,14 @@ const EXPLICIT_HIGH_WEIGHT_TRIALS: u64 = 25;
 const EXPLICIT_FLOOR_COMBINED_CAP: f64 = 0.45;
 const EXPLICIT_FLOOR_PER_KIND_CAP: f64 = 0.15;
 
+/// v147: Minimum effective cost (frames per attempt) for frame-budget allocation.
+/// Ultra-short directives (`Mario::Settle` ~3f, `Rng::Toggle` ~5f, `Pause::GtPhase` ~5f)
+/// had tiny denominators `C = F/N`, inflating their pick weight via `typical / C` and
+/// starving real physics directives (`BitFS::PyramidOscillate`, `Inverse::DynGeo`,
+/// `Tech::SquishCancel`). Clamping `C_eff = max(C, C_MIN)` prevents micro-churn
+/// directives from dominating >40% of frame budget while leaving 25f+ directives untouched.
+const COST_MIN_FRAMES: f64 = 24.0;
+
 /// v97: per-object directive kinds that spawn one candidate per live object near Mario
 /// (`Coin::Collect`: one per `INTERACT_COIN`) keep at most this many instances' worth of pick
 /// mass. Live v96 `run_sl100c_sweep_8m` (JP SL meadow, seed `seed_f104764`): 117 meadow coins
@@ -1564,7 +1572,8 @@ fn allocate_frames(scored: &mut [(Arc<dyn Objective>, f64)], stats: &crate::dire
         let n = s.tried as f64;
         let target = if rates > 0.0 { total * rate(s) / rates } else { *weight };
         let budget = (PRIOR_TRIES * *weight + n * target) / (PRIOR_TRIES + n);
-        *weight = (budget / *weight) * (typical / (s.frames as f64 / n));
+        let cost = (s.frames as f64 / n).max(COST_MIN_FRAMES);
+        *weight = (budget / *weight) * (typical / cost);
     }
     for (obj, weight) in scored {
         *weight *= mass[obj.kind()];
@@ -3901,5 +3910,61 @@ mod speedbuild_ga_tests {
         assert!(series.windows(2).all(|p| p[1] <= p[0] && p[1] >= p[0] * 0.5), "monotone, no cliff: {series:?}");
         assert!(series[2] >= series[0] * 0.6, "three misses keep most of the prior: {series:?}");
         assert!(w(20) <= series[0] * 0.1, "20 own misses: dead here: {} vs {series:?}", w(20));
+    }
+
+    #[test]
+    fn cost_min_prevents_micro_churn_domination() {
+        let micro = KindStats { tried: 256, succ: 256, added: (0.2 * 256.0) as u64, frames: 256 * 3, ..Default::default() };
+        let physics = KindStats { tried: 256, succ: 256, added: (2.5 * 256.0) as u64, frames: 256 * 50, ..Default::default() };
+        let stats = BTreeMap::from([("micro", micro), ("physics", physics)]);
+        let mut scored: Vec<(Arc<dyn Objective>, f64)> = vec![
+            (Arc::new(Arm("micro")), 1.0),
+            (Arc::new(Arm("physics")), 1.0),
+        ];
+        allocate_frames(&mut scored, &stats);
+        let mut rng = SmallRng::seed_from_u64(147);
+        let micro_picks = (0..100_000).filter(|_| pick(scored.iter().map(|c| c.1), &mut rng) == 0).count() as u64;
+        let micro_frames = micro_picks * 3;
+        let physics_frames = (100_000 - micro_picks) * 50;
+        let micro_share = micro_frames as f64 / (micro_frames + physics_frames) as f64;
+        assert!(
+            micro_share < 0.25,
+            "micro-churn frame share {micro_share:.3} >= 25%, C_MIN not working"
+        );
+        assert!(
+            1.0 - micro_share > 0.70,
+            "physics frame share {:.3} < 70%",
+            1.0 - micro_share
+        );
+    }
+
+    #[test]
+    fn cost_min_all_three_regimes() {
+        let hog = KindStats { tried: 256, succ: 256, added: 256 * 5, frames: 256 * 500, ..Default::default() };
+        let strong = KindStats { tried: 256, succ: 256, added: 256 * 40, frames: 256 * 200, ..Default::default() };
+        let micro = KindStats { tried: 256, succ: 256, added: (0.2 * 256.0) as u64, frames: 256 * 3, ..Default::default() };
+        let physics = KindStats { tried: 256, succ: 256, added: (2.5 * 256.0) as u64, frames: 256 * 50, ..Default::default() };
+
+        let stats_ab = BTreeMap::from([("hog", hog), ("strong", strong)]);
+        let mut scored_ab: Vec<(Arc<dyn Objective>, f64)> = vec![
+            (Arc::new(Arm("hog")), 100.0),
+            (Arc::new(Arm("strong")), 1.0),
+        ];
+        allocate_frames(&mut scored_ab, &stats_ab);
+        let mut rng = SmallRng::seed_from_u64(147);
+        let hog_picks = (0..100_000).filter(|_| pick(scored_ab.iter().map(|c| c.1), &mut rng) == 0).count() as u64;
+        let hog_frame_share = (hog_picks * 500) as f64 / (hog_picks * 500 + (100_000 - hog_picks) * 200) as f64;
+        assert!(hog_frame_share < 0.20, "hog frame share {hog_frame_share:.3} >= 20%");
+
+        let stats_cd = BTreeMap::from([("micro", micro), ("physics", physics)]);
+        let mut scored_cd: Vec<(Arc<dyn Objective>, f64)> = vec![
+            (Arc::new(Arm("micro")), 1.0),
+            (Arc::new(Arm("physics")), 1.0),
+        ];
+        allocate_frames(&mut scored_cd, &stats_cd);
+        let mut rng2 = SmallRng::seed_from_u64(148);
+        let micro_picks = (0..100_000).filter(|_| pick(scored_cd.iter().map(|c| c.1), &mut rng2) == 0).count() as u64;
+        let micro_frame_share = (micro_picks * 3) as f64 / (micro_picks * 3 + (100_000 - micro_picks) * 50) as f64;
+        assert!(micro_frame_share < 0.25, "micro-churn {micro_frame_share:.3} >= 25%: starving physics");
     }
 }

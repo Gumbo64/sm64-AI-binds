@@ -317,6 +317,76 @@ pub fn oob_speed_tier(fv: f32) -> u8 {
     else { 5 }
 }
 
+// --- v18b Extraction & Squish-Bonk-Cancel Re-Bounce constants ---
+
+/// Goldilocks knockback band for safe OOB battery charging (v18 live data).
+/// Inside `hit_mfv ∈ [GOLDILOCKS_KB_MIN, GOLDILOCKS_KB_MAX]`, the bully gains
+/// ~75-99% of its theoretical Pythagorean speed while Mario glides 250-400u
+/// uphill to stop safely near Pyramid 1's center (HP = 0x280, zero lava).
+pub const GOLDILOCKS_KB_MIN: f32 = -22.0;
+pub const GOLDILOCKS_KB_MAX: f32 = -9.0;
+
+/// v18b live extraction Y: `object_step` snaps Bully 27 from `-3161 -> -3083.35 -> -3071`
+/// when Pyramid 1's SE rim dips below the bully's `oPosY + 78` test point.
+pub const EXTRACT_BULLY_Y: f32 = -3071.0;
+
+/// Hitbox top of an extracted bully at `y = -3071`: `-3071 + 123 = -2948`.
+/// This is `+23u` ABOVE the `-2971` `GROUND_STEP_LEFT_GROUND` squish ceiling.
+pub const EXTRACT_HITBOX_TOP: f32 = -3071.0 + 123.0;
+
+/// Steep-ceiling unclamped squish release multiplier (`act_squished` exit path).
+/// When a bully hit and `INPUT_SQUISHED` coincide under a steep ceiling
+/// (`ny > -0.5`), `perform_ground_step` returns `GROUND_STEP_LEFT_GROUND`,
+/// and Mario transitions to `ACT_IDLE` -> `ACT_FREEFALL` with `forwardVel`
+/// holding the **unclamped** `4.132 * V` transfer value.
+pub const STEEP_SQUISH_RELEASE_FACTOR: f32 = 4.132;
+
+/// Exponential re-bounce multiplier per squish-bonk-cancel cycle.
+/// Each cycle: bully at speed `V` squish-releases Mario at `4.132 * V`,
+/// Mario bumps bully back at `(53/73) * 4.132 * V = 3.00 * V`.
+/// `STEEP_SQUISH_RELEASE_FACTOR * PERPENDICULAR_RATIO = 4.132 * (53/73) ≈ 3.00`.
+pub const REBOUNCE_MULTIPLIER: f32 = STEEP_SQUISH_RELEASE_FACTOR * PERPENDICULAR_RATIO;
+
+/// Number of squish-bonk-cancel re-bounce cycles needed to grow a bully from
+/// `v0` u/f to at least `target` u/f. Each cycle multiplies by [`REBOUNCE_MULTIPLIER`] (3.00x).
+/// From v18's live 61.65 u/f: `61.65 * 3^7 ≈ 134,800 u/f` in just 7 cycles.
+pub fn cycles_to_pu_speed(v0: f32, target: f32) -> u32 {
+    if v0 <= 0.0 || target <= v0 {
+        return 0;
+    }
+    let mut v = v0;
+    let mut cycles = 0u32;
+    while v < target && cycles < 100 {
+        v *= REBOUNCE_MULTIPLIER;
+        cycles += 1;
+    }
+    cycles
+}
+
+/// Speed after `n` squish-bonk-cancel re-bounce cycles starting from `v0`.
+pub fn speed_after_rebounces(v0: f32, n: u32) -> f32 {
+    let mut v = v0;
+    for _ in 0..n {
+        v *= REBOUNCE_MULTIPLIER;
+    }
+    v
+}
+
+/// Whether a hit_mfv value falls within the Goldilocks knockback band for
+/// safe OOB battery charging on Pyramid 1.
+pub fn in_goldilocks_band(hit_mfv: f32) -> bool {
+    hit_mfv >= GOLDILOCKS_KB_MIN && hit_mfv <= GOLDILOCKS_KB_MAX
+}
+
+/// Minimum PU multiplier for the 2-frame Pyramid 1 upward lift to clear the
+/// Upper Deck at `y = -1279`. Requires a nonzero `nx` tilt component.
+/// At `m_pu = 85` (PU(0, +170)): `dy = +2399`, `y = -564.2` (+714.8u above -1279).
+pub const PU_LIFT_MIN_MULTIPLIER: u32 = 85;
+
+/// PU speed threshold: minimum bully `oForwardVel` for a quarter-step-aligned
+/// PU teleport onto Pyramid 1. `65536 / 4 = 16384` quarter-steps per PU.
+pub const PU_SPEED_THRESHOLD: f32 = 65536.0;
+
 /// Hitbox radius of a live bully (`sSmallBullyHitbox` / `sBigBullyHitbox`).
 pub fn bully_radius(o: &Obj) -> f32 {
     if o.bhv_name() == "bhvSmallBully" { SMALL_BULLY_RADIUS } else { BIG_BULLY_RADIUS }
@@ -1075,5 +1145,62 @@ mod tests {
         assert_eq!(oob_speed_tier(19999.9), 4);
         assert_eq!(oob_speed_tier(20000.0), 5);
         assert_eq!(oob_speed_tier(100000.0), 5);
+    }
+
+    #[test]
+    fn v18b_extraction_constants() {
+        assert!((EXTRACT_BULLY_Y - BITFS_LAVA_Y).abs() < 1e-3);
+        assert!((EXTRACT_HITBOX_TOP - (-2948.0)).abs() < 1e-3);
+        assert!(EXTRACT_HITBOX_TOP > SQUISH_LEFT_GROUND_MIN_Y,
+            "extracted hitbox top {} must be above squish ceiling {}",
+            EXTRACT_HITBOX_TOP, SQUISH_LEFT_GROUND_MIN_Y);
+        assert!((EXTRACT_HITBOX_TOP - SQUISH_LEFT_GROUND_MIN_Y - 23.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn goldilocks_band_covers_live_v18_hits() {
+        let live_hits = [-12.48f32, -25.04, -11.80, -11.33, -12.64, -6.38, -13.87];
+        for &h in &live_hits {
+            if h >= GOLDILOCKS_KB_MIN && h <= GOLDILOCKS_KB_MAX {
+                assert!(in_goldilocks_band(h), "hit {h} should be in Goldilocks band");
+            }
+        }
+        assert!(in_goldilocks_band(-15.0));
+        assert!(!in_goldilocks_band(-25.0));
+        assert!(!in_goldilocks_band(-5.0));
+    }
+
+    #[test]
+    fn rebounce_multiplier_is_three() {
+        assert!((REBOUNCE_MULTIPLIER - 3.0).abs() < 0.01,
+            "rebounce = {REBOUNCE_MULTIPLIER}");
+        assert!((STEEP_SQUISH_RELEASE_FACTOR * PERPENDICULAR_RATIO - 3.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn cycles_to_pu_from_v18_live_speed() {
+        let v0 = 61.65f32;
+        let target = 134_800.0;
+        let cycles = cycles_to_pu_speed(v0, target);
+        assert_eq!(cycles, 7, "need {cycles} cycles from {v0} to {target}");
+        let final_v = speed_after_rebounces(v0, 7);
+        assert!(final_v >= target, "after 7 cycles: {final_v} < {target}");
+        let before = speed_after_rebounces(v0, 6);
+        assert!(before < target, "6 cycles should not reach target: {before}");
+    }
+
+    #[test]
+    fn steep_squish_release_unclamped() {
+        for v in [51.53f32, 100.0, 500.0, 200_000.0] {
+            let released = v * STEEP_SQUISH_RELEASE_FACTOR;
+            assert!((released / v - 4.132).abs() < 1e-3,
+                "release factor at V={v}: {}", released / v);
+        }
+    }
+
+    #[test]
+    fn pu_lift_constants() {
+        assert_eq!(PU_LIFT_MIN_MULTIPLIER, 85);
+        assert!((PU_SPEED_THRESHOLD - 65536.0).abs() < 1e-3);
     }
 }
