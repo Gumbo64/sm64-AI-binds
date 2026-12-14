@@ -48,6 +48,7 @@ use crate::search::{Worker, play_on};
 /// that added or improved another cell, cells added and improved, frames.
 #[derive(Default, Clone, Copy, Debug)]
 pub struct KindStats {
+    pub elig: u64,
     pub tried: u64,
     pub met: u64,
     pub succ: u64,
@@ -104,7 +105,7 @@ impl KindStats {
     }
 
     pub fn json(&self) -> Value {
-        json!({"tried": self.tried, "met": self.met, "succ": self.succ, "added": self.added, "improved": self.improved, "frames": self.frames, "rate": self.rate()})
+        json!({"elig": self.elig, "tried": self.tried, "met": self.met, "succ": self.succ, "added": self.added, "improved": self.improved, "frames": self.frames, "rate": self.rate()})
     }
 }
 
@@ -1069,6 +1070,7 @@ pub(crate) fn eligible_with_bindings(
         bindings,
         false,
         false,
+        None,
     )
 }
 
@@ -1086,6 +1088,7 @@ fn eligible_with_bindings_opts(
     bindings: Vec<Arc<dyn Objective>>,
     shell_window_boost: bool,
     sample: bool,
+    mut observation: Option<&mut Observation>,
 ) -> Vec<(Arc<dyn Objective>, f64)> {
     if st.modal() {
         return Vec::new();
@@ -1177,6 +1180,14 @@ fn eligible_with_bindings_opts(
                 }
             }
             if o.modal() || !o.base_criteria(st) || !o.exists_in(st) {
+                if okind.starts_with("Inverse::") && let Some(obs) = observation.as_deref_mut() {
+                    let reason = if okind == "Inverse::SpeedBuild" && st.alive() {
+                        "VelOrAction"
+                    } else {
+                        "Other"
+                    };
+                    obs.rejects.push((okind, reason));
+                }
                 return None;
             }
             if mission_star_gated_off(okind, &o.key(), st, trial_goal)
@@ -1191,6 +1202,9 @@ fn eligible_with_bindings_opts(
             }
             let eta0 = start_eta(o.as_ref(), st);
             if !eta0.is_finite() {
+                if okind.starts_with("Inverse::") && let Some(obs) = observation.as_deref_mut() {
+                    obs.rejects.push((okind, "Other"));
+                }
                 return None;
             }
             // The kind's statistics in this cell's stage (its own tries, shrunk towards the
@@ -1549,6 +1563,73 @@ fn pick(weights: impl Iterator<Item = f64> + Clone, rng: &mut SmallRng) -> usize
     last
 }
 
+type Kind = &'static str;
+
+#[derive(Default)]
+pub(crate) struct Observation {
+    pub eligible: Vec<Kind>,
+    pub rejects: Vec<(Kind, &'static str)>,
+    pub done: Option<(Kind, Vec<Kind>)>,
+}
+
+fn distinct(cands: &[(Arc<dyn Objective>, f64)]) -> Vec<Kind> {
+    let mut kinds = Vec::with_capacity(cands.len().min(16));
+    for (obj, _) in cands {
+        let kind = obj.kind();
+        if kinds.last() != Some(&kind) && !kinds.contains(&kind) {
+            kinds.push(kind);
+        }
+    }
+    kinds
+}
+
+impl Observation {
+    fn candidates(&mut self, st: &St, tree: &Tree, cands: &[(Arc<dyn Objective>, f64)]) {
+        self.eligible = distinct(cands);
+        self.rejects.retain(|(kind, _)| {
+            !tree.directive_weight(st, kind).is_some_and(|w| w <= 0.)
+                && !tree.exclude_directives().iter().any(|p| matches_directive_entry(p, kind))
+                && ONLY_KINDS.get().and_then(|v| v.as_ref())
+                    .is_none_or(|allow| allow.iter().any(|p| matches_directive_entry(p, kind)))
+        });
+    }
+}
+
+pub(crate) struct Probe<'a> {
+    pub tree: &'a Tree,
+    pub guide: Option<&'a crate::speed::Route>,
+    pub trial: Option<crate::config::TrialGoal>,
+    pub entry: u32,
+    pub observation: &'a mut Observation,
+}
+
+impl Probe<'_> {
+    // attempt_full commits a single directive into tmp before returning.
+    // Sample once, before harvest overwrites tmp, even for zero-input success.
+    fn terminal(self, game: &SM64Game, cfg: &Config, kind: Kind, start: &St, att: &obrrt_search::ga::Attempt) {
+        use rand::SeedableRng;
+        let Some(segment) = att.segments.first().filter(|s| s.success) else { return };
+        let st = segment.end.as_ref().map_or(start, |(end, _)| end);
+        if st.modal() {
+            self.observation.done = Some((kind, Vec::new()));
+            return;
+        }
+        let tree = self.tree;
+        let age = if st.zone() == start.zone() { st.frame.saturating_sub(self.entry) } else { 0 };
+        let key = tree.key_with_zone_frames(st, Some(age));
+        let anchor = self.guide.and_then(|r| r.guide_anchor_state(st)).map(|(i, _)| i);
+        let bindings = crate::bindings::objectives_from_meta(
+            game, st, tree, tree.group(st), age, &key, self.guide, anchor,
+        );
+        let cands = eligible_with_bindings_opts(
+            st, &mut SmallRng::seed_from_u64(st.frame as u64), None, None, Some(tree),
+            self.trial, cfg.frontier_bias > 0., tree.tracks_red_coins(st), tree.tracks_coins(st),
+            bindings, route_has_shell_boost(self.guide, cfg), false, None,
+        );
+        self.observation.done = Some((kind, distinct(&cands)));
+    }
+}
+
 /// One GA expansion of cell `src` (see the module doc).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn expand(
@@ -1561,6 +1642,7 @@ pub(crate) fn expand(
     guide: Option<&crate::speed::Route>,
     mut src: usize,
     mut rng: SmallRng,
+    obs: &mut Observation,
 ) -> Result<GaOut> {
     let mut cell = &archive.cells[src];
     let mut p = cell.p();
@@ -1568,7 +1650,10 @@ pub(crate) fn expand(
     let mut st = read_state(&w.ga.base, cell.frames, true);
     let allow_red_coins = tree.tracks_red_coins(&st);
     let allow_coins = tree.tracks_coins(&st);
-    let bindings = crate::bindings::objectives(&w.ga.base, &st, tree, archive, cell, guide);
+    let (bindings, rejects) = obrrt_objectives::inverse::InverseGoTo::capture_rejects(|| {
+        crate::bindings::objectives(&w.ga.base, &st, tree, archive, cell, guide)
+    });
+    obs.rejects = rejects;
     let shell_boost = route_has_shell_boost(guide, cfg);
     let cands = eligible_with_bindings_opts(
         &st,
@@ -1583,7 +1668,9 @@ pub(crate) fn expand(
         bindings,
         shell_boost,
         cfg.ga.learn,
+        Some(obs),
     );
+    obs.candidates(&st, tree, &cands);
     if cands.is_empty() {
         let (op, inputs) = plan(archive, cfg, src, &mut rng);
         let r = w.play(archive, tree, cfg, src, inputs, false)?;
@@ -1720,6 +1807,12 @@ pub(crate) fn expand(
     let dense = (cfg.ga.harvest != Harvest::Winner).then_some(&req);
     let att = w.ga.attempt_full(&[obj.as_ref()], &st, None, &mut rng, cfg.ga.params, None, dense)?;
     let met = att.segments.first().is_some_and(|s| s.success);
+    if met {
+        Probe {
+            tree, guide, trial: archive.trial_goal,
+            entry: archive.entry_frames(cell.node as usize), observation: obs,
+        }.terminal(&w.ga.tmp, cfg, obj.kind(), &st, &att);
+    }
     let mut frames = att.frames;
 
     /// Maximum deduplicated non-winner last-gen end rollouts ingested in `Harvest::Ends`
@@ -1803,6 +1896,7 @@ pub(crate) fn plan_directive_job(
         bindings,
         shell_boost,
         cfg.ga.learn,
+        None,
     );
     if cands.is_empty() {
         return Ok(None);
@@ -2009,20 +2103,24 @@ pub(crate) fn pick_directive_on_worker(
     guide: Option<&crate::speed::Route>,
     trial_goal: Option<crate::config::TrialGoal>,
     rng: &mut SmallRng,
+    obs: &mut Observation,
 ) -> Option<DirectivePick> {
     let st = read_state(game, frames, true);
     let allow_red_coins = tree.tracks_red_coins(&st);
     let allow_coins = tree.tracks_coins(&st);
-    let bindings = crate::bindings::objectives_from_meta(
-        game,
-        &st,
-        tree,
-        group,
-        frames.saturating_sub(entry_frames),
-        key,
-        guide,
-        guide_anchor,
-    );
+    let (bindings, rejects) = obrrt_objectives::inverse::InverseGoTo::capture_rejects(|| {
+        crate::bindings::objectives_from_meta(
+            game,
+            &st,
+            tree,
+            group,
+            frames.saturating_sub(entry_frames),
+            key,
+            guide,
+            guide_anchor,
+        )
+    });
+    obs.rejects = rejects;
     let shell_boost = route_has_shell_boost(guide, cfg);
     let cands = eligible_with_bindings_opts(
         &st,
@@ -2037,7 +2135,9 @@ pub(crate) fn pick_directive_on_worker(
         bindings,
         shell_boost,
         cfg.ga.learn,
+        Some(obs),
     );
+    obs.candidates(&st, tree, &cands);
     if cands.is_empty() {
         return None;
     }
@@ -2129,6 +2229,7 @@ pub(crate) fn run_directive_on_base(
     cell_frames: u32,
     obj: &dyn Objective,
     mut rng: SmallRng,
+    probe: Option<Probe<'_>>,
 ) -> Result<(Vec<(Vec<GamePad>, bool)>, &'static str, bool, u64)> {
     let st = read_state(&w.ga.base, cell_frames, true);
     let novel = |_: u64, _: u32| true;
@@ -2145,6 +2246,9 @@ pub(crate) fn run_directive_on_base(
     let dense = (cfg.ga.harvest != Harvest::Winner).then_some(&req);
     let att = w.ga.attempt_full(&[obj], &st, None, &mut rng, cfg.ga.params, None, dense)?;
     let met = att.segments.first().is_some_and(|s| s.success);
+    if let Some(probe) = probe {
+        probe.terminal(&w.ga.tmp, cfg, obj.kind(), &st, &att);
+    }
     const MAX_HARVEST_ENDS: usize = 6;
     let mut runs: Vec<(Vec<GamePad>, bool)> = Vec::new();
     let winner: Vec<GamePad> = att.segments.iter().flat_map(|s| s.inputs.iter().copied()).collect();
@@ -2178,7 +2282,7 @@ pub(crate) fn run_directive_job(
     rng: SmallRng,
 ) -> Result<(Vec<(Vec<GamePad>, bool)>, &'static str, bool, u64)> {
     w.ga.base.load_state(save)?;
-    run_directive_on_base(w, cfg, cell_frames, obj, rng)
+    run_directive_on_base(w, cfg, cell_frames, obj, rng, None)
 }
 
 #[cfg(test)]
@@ -2735,6 +2839,11 @@ mod speedbuild_ga_tests {
         assert!(sweep.1 > 0.0);
         assert!(cands.iter().any(|c| c.0.kind() == "Shell::Drive" && c.1 > 0.0), "Shell::Drive eligible");
         assert!(cands.iter().filter(|c| c.0.kind() == "Coin::Collect").count() > 100, "one Coin::Collect per coin");
+        let mut obs = Observation::default();
+        obs.candidates(&st, &tree, &cands);
+        assert_eq!(obs.eligible.iter().filter(|&&k| k == "Coin::Collect").count(), 1);
+        assert!(obs.eligible.contains(&"Shell::Drive"));
+        assert!(distinct(&[]).is_empty());
         let (s_sweep, s_drive, s_coin) = (share("Coins::ShellMeadowSweep"), share("Shell::Drive"), share("Coin::Collect"));
         assert!(s_sweep + s_drive >= 0.25, "shell share {s_sweep} + {s_drive}");
         assert!(s_sweep > s_coin * 0.5, "sweep {s_sweep} vs Coin::Collect {s_coin}");
@@ -3140,8 +3249,8 @@ mod speedbuild_ga_tests {
             ..Default::default()
         };
         let mut rng = SmallRng::seed_from_u64(7);
-        let cands_base = eligible_with_bindings_opts(&st, &mut rng, None, None, None, None, false, false, true, Vec::new(), false, false);
-        let cands_boost = eligible_with_bindings_opts(&st, &mut rng, None, None, None, None, false, false, true, Vec::new(), true, false);
+        let cands_base = eligible_with_bindings_opts(&st, &mut rng, None, None, None, None, false, false, true, Vec::new(), false, false, None);
+        let cands_boost = eligible_with_bindings_opts(&st, &mut rng, None, None, None, None, false, false, true, Vec::new(), true, false, None);
         let w_base = cands_base
             .iter()
             .find(|(o, _)| o.kind() == "Tech::ShellRejump")
@@ -3635,7 +3744,7 @@ mod speedbuild_ga_tests {
         let sampled = |seed, sample| {
             let mut rng = SmallRng::seed_from_u64(seed);
             eligible_with_bindings_opts(&st, &mut rng, Some(&global), Some(&ctx),
-                None, None, false, false, false, vec![], false, sample)
+                None, None, false, false, false, vec![], false, sample, None)
                 .iter().filter(|(o, _)| o.kind() == KIND).map(|(_, w)| *w).sum::<f64>()
         };
         assert_eq!(sampled(5, true), sampled(5, true));

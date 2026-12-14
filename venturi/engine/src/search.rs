@@ -25,10 +25,70 @@ use sm64_binds::{GamePad, SM64Game, SM64GameGenerator, SaveState};
 
 use crate::archive::{Archive, Found, Merged, Rollout};
 use crate::config::Config;
-use crate::ga::{GaOut, GaStats, KindStats};
+use crate::ga::{GaOut, GaStats, KindStats, Observation, Probe};
+
 use crate::inputs::{Operator, plan};
 use crate::objective::Tree;
 use objective_scattershot::objectives::busy::is_pure_time_stop_cutscene;
+
+type Counts = BTreeMap<&'static str, u64>;
+
+#[derive(Default)]
+struct DirectiveTelemetry {
+    // Inserting untried kinds into the live bandit changes its default weights.
+    eligible: Counts,
+    done: Counts,
+    to: BTreeMap<&'static str, Counts>,
+    rejects: BTreeMap<&'static str, Counts>,
+}
+
+impl DirectiveTelemetry {
+    fn record(&mut self, obs: Observation) {
+        for kind in obs.eligible {
+            *self.eligible.entry(kind).or_default() += 1;
+        }
+        for (kind, reason) in obs.rejects {
+            *self.rejects.entry(kind).or_default().entry(reason).or_default() += 1;
+        }
+        if let Some((kind, targets)) = obs.done {
+            *self.done.entry(kind).or_default() += 1;
+            let row = self.to.entry(kind).or_default();
+            for target in targets {
+                *row.entry(target).or_default() += 1;
+            }
+        }
+    }
+
+    fn snapshot(&self, tried: &BTreeMap<&'static str, KindStats>) -> BTreeMap<&'static str, KindStats> {
+        let mut kinds = tried.clone();
+        for &kind in self.eligible.keys().chain(self.rejects.keys()) {
+            kinds.entry(kind).or_default().elig = self.eligible.get(kind).copied().unwrap_or(0);
+        }
+        kinds
+    }
+
+    fn lines(&self, kinds: &BTreeMap<&'static str, KindStats>) -> String {
+        let mut lines = Vec::new();
+        let elig = kinds.iter().map(|(k, s)| format!("{k}:{}/{}/{}", s.elig, s.tried, s.met))
+            .collect::<Vec<_>>().join(" ");
+        if !elig.is_empty() {
+            lines.push(format!("directives_elig (kind:elig/tried/met): {elig}"));
+        }
+        let row = |counts: &Counts| counts.iter().map(|(k, v)| format!("{k}={v}"))
+            .collect::<Vec<_>>().join(",");
+        if !self.done.is_empty() {
+            let rows = self.done.iter().map(|(k, n)| format!("{k}:{n}->{}", row(&self.to[k])))
+                .collect::<Vec<_>>().join(" ");
+            lines.push(format!("handoffs (kind:done->eligible): {rows}"));
+        }
+        if !self.rejects.is_empty() {
+            let rows = self.rejects.iter().map(|(k, r)| format!("{k}:{}", row(r)))
+                .collect::<Vec<_>>().join(" ");
+            lines.push(format!("inverse_rejects (kind:reason=count): {rows}"));
+        }
+        lines.join("\n")
+    }
+}
 
 /// Maximum neutral frames auto-fast-forwarded when a rollout ends inside a pure
 /// `TIME_STOP_ENABLED | TIME_STOP_MARIO_AND_DOORS` non-dialog cutscene (e.g.
@@ -3185,6 +3245,7 @@ pub struct Search {
     gpu_ts_picks: u64,
     gpu_ts_rej: u64,
     pub ga: GaStats,
+    directive_telemetry: DirectiveTelemetry,
     /// Per objective kind, for GA learning and the stats.
     pub kinds: BTreeMap<&'static str, KindStats>,
     /// Per-stage (`group_id -> kind -> KindStats`) GA stats: each stage group is its own
@@ -3370,6 +3431,37 @@ mod route_tests {
         sp.check_guide_graft(&search.archive, anchor as u32, 0, 0);
         assert_eq!(sp.pop_guide_graft().map(|(cid, _)| cid), Some(anchor as u32));
         Ok(())
+    }
+
+    #[test]
+    fn directive_telemetry_preserves_empty_rows_and_untried_kinds() {
+        let mut telemetry = DirectiveTelemetry::default();
+        let live = BTreeMap::from([("A", KindStats { tried: 2, met: 2, ..Default::default() })]);
+        for targets in [vec!["B", "A"], vec![]] {
+            telemetry.record(Observation {
+                eligible: vec!["A", "B"],
+                rejects: vec![("Inverse::Arc", "VelOrAction")],
+                done: Some(("A", targets)),
+            });
+        }
+        telemetry.record(Observation {
+            rejects: vec![("Inverse::Arc", "Other")],
+            done: Some(("C", vec![])),
+            ..Default::default()
+        });
+        let snapshot = telemetry.snapshot(&live);
+        assert_eq!(snapshot["A"].json()["elig"], 2);
+        assert_eq!(snapshot["A"].rate(), live["A"].rate());
+        assert_eq!(snapshot["B"].tried, 0);
+        assert_eq!(snapshot["Inverse::Arc"].elig, 0);
+        assert_eq!(live.len(), 1);
+        assert_eq!(telemetry.done["A"], 2);
+        assert_eq!(telemetry.to["A"]["B"], 1);
+        assert!(telemetry.to["C"].is_empty());
+        let lines = telemetry.lines(&snapshot);
+        assert!(lines.contains("A:2/2/2 B:2/0/0 Inverse::Arc:0/0/0"));
+        assert!(lines.contains("A:2->A=1,B=1 C:1->"));
+        assert!(lines.contains("Inverse::Arc:Other=1,VelOrAction=2"));
     }
 
     #[test]
@@ -3884,6 +3976,7 @@ impl Search {
             gpu_ts_rej: 0,
             ga: Default::default(),
             kinds: BTreeMap::new(),
+            directive_telemetry: DirectiveTelemetry::default(),
             stage_kinds: BTreeMap::new(),
             ctx_kinds: Default::default(),
             stalled_ga_expansions: 0,
@@ -5854,7 +5947,7 @@ impl Search {
         let (archive, tree, cfg, kinds) = (&self.archive, &self.tree, &self.cfg, &self.kinds);
         let guide = self.speed.as_ref().map(|s| s.route.as_ref());
         let route = guide.filter(|_| cfg.speed.ga_route);
-        let mut done: Vec<(usize, Done)> = (self.workers.par_iter_mut().zip(assigned))
+        let mut done: Vec<(usize, Done, Observation)> = (self.workers.par_iter_mut().zip(assigned))
             .map(|(w, (orig_idx, job))| {
                 let src = match &job {
                     Job::Pellet { src, .. } | Job::Ga { src, .. } => *src,
@@ -5862,6 +5955,7 @@ impl Search {
                 let n = archive.cells[src].node;
                 w.last_node = n;
                 w.last_zone = archive.nodes[n as usize].zone;
+                let mut obs = Observation::default();
                 let res = match job {
                     Job::Pellet { src, op, inputs } => Done::Pellet(op, w.play(archive, tree, cfg, src, inputs, false)?),
                     Job::Ga { src, mut rng } => {
@@ -5871,15 +5965,16 @@ impl Search {
                             Some(r) if !cfg.speed.ga_hybrid || rng.random_bool(route_p) => {
                                 crate::speed::expand_route(w, archive, tree, cfg, r, src, rng)?
                             }
-                            _ => crate::ga::expand(w, archive, tree, cfg, kinds, ctx_by_group.get(&g).map(|m| m.as_ref()), guide, src, rng)?,
+                            _ => crate::ga::expand(w, archive, tree, cfg, kinds, ctx_by_group.get(&g).map(|m| m.as_ref()), guide, src, rng, &mut obs)?,
                         })
                     }
                 };
-                Ok((orig_idx, res))
+                Ok((orig_idx, res, obs))
             })
             .collect::<Result<_>>()?;
-        done.sort_unstable_by_key(|(idx, _)| *idx);
-        for (_, d) in done {
+        done.sort_unstable_by_key(|(idx, _, _)| *idx);
+        for (_, d, obs) in done {
+            self.directive_telemetry.record(obs);
             match d {
                 Done::Pellet(op, r) => {
                     let (src, p, frames) = (r.src, r.p, r.inputs.len() as u64);
@@ -6643,7 +6738,7 @@ impl Search {
         let route_arc = self.speed.as_ref().map(|s| s.route.clone());
         let buckets_arc = self.archive.attach_striped_buckets();
 
-        let (done_tx, done_rx) = mpsc::channel::<Result<AsyncDone>>();
+        let (done_tx, done_rx) = mpsc::channel::<(Result<AsyncDone>, Observation)>();
         let mut job_txs: Vec<Option<mpsc::Sender<AsyncJob>>> = Vec::with_capacity(n_workers);
         let mut job_rxs: Vec<mpsc::Receiver<AsyncJob>> = Vec::with_capacity(n_workers);
         for _ in 0..n_workers {
@@ -6709,6 +6804,7 @@ impl Search {
                         Ok((parts, extra_frames))
                     };
                     while let Ok(job) = rx.recv() {
+                        let mut obs = Observation::default();
                         let out: Result<AsyncDone> = match job {
                             AsyncJob::Pellet {
                                 src,
@@ -6878,6 +6974,7 @@ impl Search {
                                     route.as_deref(),
                                     buckets.trial_goal,
                                     &mut rng,
+                                    &mut obs,
                                 ) else {
                                     return Ok(AsyncDone::FallbackPellet { wid, src, ga_fallback: true, rng });
                                 };
@@ -6900,6 +6997,10 @@ impl Search {
                                 }
                                 let (runs, kind, met, mut sim_frames) = crate::ga::run_directive_on_base(
                                     &mut w, &cfg_copy, frames, pick.obj.as_ref(), rng,
+                                    Some(Probe {
+                                        tree: &tree, guide: route.as_deref(), trial: buckets.trial_goal,
+                                        entry: meta.entry_frames, observation: &mut obs,
+                                    }),
                                 )?;
                                 let (parts, extra) = replay_runs_from_base(
                                     &mut w, buckets.as_ref(), &tree, &cfg_copy,
@@ -6954,6 +7055,10 @@ impl Search {
                                 }
                                 let (runs, kind, met, mut sim_frames) = crate::ga::run_directive_on_base(
                                     &mut w, &cfg_copy, frames, obj.as_ref(), rng,
+                                    Some(Probe {
+                                        tree: &tree, guide: route.as_deref(), trial: buckets.trial_goal,
+                                        entry: meta.entry_frames, observation: &mut obs,
+                                    }),
                                 )?;
                                 let (parts, extra) = replay_runs_from_base(
                                     &mut w, buckets.as_ref(), &tree, &cfg_copy,
@@ -6984,6 +7089,10 @@ impl Search {
                                 };
                                 let (runs, kind, met, mut sim_frames) = crate::ga::run_directive_on_base(
                                     &mut w, &cfg_copy, seed.frame, obj.as_ref(), rng,
+                                    Some(Probe {
+                                        tree: &tree, guide: route.as_deref(), trial: buckets.trial_goal,
+                                        entry: meta.entry_frames, observation: &mut obs,
+                                    }),
                                 )?;
                                 let (parts, extra) = replay_runs_from_base(
                                     &mut w, buckets.as_ref(), &tree, &cfg_copy,
@@ -7317,7 +7426,7 @@ impl Search {
                                 })
                             })(),
                         };
-                        if tx.send(out).is_err() {
+                        if tx.send((out, obs)).is_err() {
                             break;
                         }
                     }
@@ -7386,7 +7495,8 @@ impl Search {
                 while let Ok(more) = done_rx.try_recv() {
                     ready.push(more);
                 }
-                for item in ready {
+                for (item, obs) in ready {
+                    self.directive_telemetry.record(obs);
                     in_flight -= 1;
                     match item {
                         Ok(AsyncDone::WantSnap {
@@ -7632,7 +7742,13 @@ impl Search {
     /// `Tech::PoleRedirect`, `Tech::BooOverlap`) so workers immediately see
     /// their exact activation and win rates.
     pub fn directives_line(&self, top_n: usize) -> Option<String> {
-        format_directives_line(&self.kinds, top_n)
+        let legacy = format_directives_line(&self.kinds, top_n);
+        let telemetry = &self.directive_telemetry;
+        let lines = telemetry.lines(&telemetry.snapshot(&self.kinds));
+        if lines.is_empty() {
+            return legacy;
+        }
+        Some(format!("{}\n{lines}", legacy.unwrap_or_default()))
     }
 
     /// The best (fewest) frames of a cell with an entry from each named
@@ -7816,11 +7932,13 @@ impl Search {
                 (op.name().to_string(), json!({"rollouts": s.rollouts, "succ": s.succ, "added": s.added, "improved": s.improved, "frames": s.frames}))
             })
             .collect();
-        let kinds: serde_json::Map<String, Value> = self.kinds.iter().map(|(k, s)| (k.to_string(), s.json())).collect();
+        let telemetry = &self.directive_telemetry;
+        let kinds: serde_json::Map<String, Value> = telemetry.snapshot(&self.kinds).iter().map(|(k, s)| (k.to_string(), s.json())).collect();
         let g = &self.ga;
         let ga = json!({"share": self.cfg.ga.share, "by_frames": self.cfg.ga.by_frames, "harvest": self.cfg.ga.harvest.name(), "learn": self.cfg.ga.learn,
             "batches": g.batches, "expansions": g.expansions, "fallbacks": g.fallbacks, "eligible": g.eligible, "met": g.met, "succ": g.succ,
             "added": g.added, "improved": g.improved, "stale": g.stale, "frames": g.frames, "kinds": kinds,
+            "handoff_done": telemetry.done, "handoff_to": telemetry.to, "inverse_rejects": telemetry.rejects,
             "stage_kinds": crate::directive_bandit::stages_json(&self.kinds, &self.stage_kinds, |g| self.name(g as usize))});
         let stats = json!({"version": obrrt_core::version::current().as_str(), "elapsed_s": self.elapsed_s(), "frames": self.frames, "rollouts": self.rollouts,
             "cells": a.cells.len(), "nodes": a.nodes.len(), "stale_rollouts": a.stale, "checkpoints": a.checkpoints(), "save_bytes": a.save_bytes(), "references": a.references().0, "rss_bytes": rss,
