@@ -2754,12 +2754,27 @@ def child_env_for_search(environ):
 # replay summary + incumbent regression check (used by `run` and `diagnose`)
 # ---------------------------------------------------------------------------------------------
 def _trial_busy(st):
-    """Mirror the atlas Busy lens, including its controllable cannon lane."""
+    """Mirror the atlas Busy lens, including its controllable cannon lane.
+
+    >>> st = SimpleNamespace(action=0x04000440, play_mode=0, time_stop=0x4a,
+    ...                      act_select=False, in_save_menu=lambda: False,
+    ...                      in_blocking_dialog=lambda: False, level=6, area=2)
+    >>> emu = SimpleNamespace(st=st)
+    >>> _trial_goal_met(emu, _parse_trial_goal("zone:6.2"))
+    False
+    >>> _trial_goal_met(emu, _parse_trial_goal("entry:6.2"))
+    True
+    >>> st.action = 0x1371
+    >>> _trial_busy(st)
+    False
+    """
     if st.in_save_menu() or st.act_select or st.in_blocking_dialog():
         return True
     if st.action == 0x1371:  # ACT_IN_CANNON
         return False
-    return st.play_mode != 0 or st.action == 0 or (st.action & jc.ACT_GROUP_MASK) == jc.ACT_GROUP_CUTSCENE
+    return (st.play_mode != 0 or st.action == 0
+            or (st.action & jc.ACT_GROUP_MASK) == jc.ACT_GROUP_CUTSCENE
+            or bool(getattr(st, "time_stop", 0) & 0x02))  # TIME_STOP_ENABLED
 
 
 def _trial_goal_met(emu, tg, *, busy=None, arrival=False, masks=None):
@@ -2869,6 +2884,21 @@ def _atlas_has_busy(atlas_path):
         with open(atlas_path) as f:
             data = json.load(f)
     except (OSError, TypeError, ValueError):
+        return True
+    return _atlas_uses_busy(data)
+
+
+def _atlas_uses_busy(data):
+    """Match Tree::busy for root and legacy child lenses.
+
+    >>> _atlas_uses_busy({"config": {"root_busy": True}, "atlas": {"kind": "Root"}})
+    True
+    >>> _atlas_uses_busy({"config": {"root_busy": False}, "atlas": {"kind": "Root"}})
+    False
+    >>> _atlas_uses_busy({"kind": "Root", "children": [{"kind": "Busy"}]})
+    True
+    """
+    if data.get("config", {}).get("root_busy"):
         return True
     pending = [data.get("atlas", data)]
     while pending:
@@ -3462,7 +3492,11 @@ def diagnose_run(run_dir, replay=True):
     if os.path.isfile(bpath):
         with open(bpath) as f:
             base = json.load(f)
-    if tg and (base is None or "trial_arrival_frame" not in base):
+    # A pre-root_busy CLI could cache the busy arrival as a zone goal.
+    stale_zone = (tg and tg.startswith("zone:") and base
+                  and base.get("trial_first_hit") != base.get("trial_controllable_frame")
+                  and _atlas_has_busy(atlas))
+    if tg and (base is None or "trial_arrival_frame" not in base or stale_zone):
         if replay and load_m64 and os.path.isfile(load_m64):
             base = replay_summary(load_m64, rom, trial_goal=tg, trial_from=tfrom, trial_atlas=atlas,
                                   tax_from=trial_lo, tax_to=sto or None)
@@ -5137,8 +5171,9 @@ def main(argv=None):
     sp.add_argument("--trial-from", type=int, metavar="FRAME",
                     help="time-trial start frame, usually the --seed length (passed as atlas_search --trial-from)")
     sp.add_argument("--trial-goal", metavar="SPEC",
-                    help="stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | coins:N[..M][@L.A][+box:x0,y0,z0,x1,y1,z1] | zone:L.A | ddd | grandstar | ending | credits "
-                         "(e.g. stars:27@26.1+BBH:1)")
+                    help="stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | coins:N[..M][@L.A][+box:x0,y0,z0,x1,y1,z1] | zone:L.A | entry:L.A | ddd | grandstar | ending | credits "
+                         "(e.g. stars:27@26.1+BBH:1). With busy tracking, zone waits for control. "
+                         "Use entry for the first arrival, including warp frames.")
     sp.add_argument("--speed-from", type=int, metavar="FRAME",
                     help="only optimize the loaded route from this frame on (atlas_search --speed-from)")
     sp.add_argument("--rng-targets", metavar="HEX_LIST",
