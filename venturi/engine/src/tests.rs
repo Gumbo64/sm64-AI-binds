@@ -2481,7 +2481,7 @@ fn live_wasm_thi_overhang_blj_from_seed_m1_97335_approaches_and_chains_seam() ->
         game.step_game(p)?;
     }
     let start_frame = pads.len() as u32;
-    let s0 = read_state(&game, start_frame, false);
+    let s0 = read_state(&game, start_frame, true);
     assert_eq!((s0.level, s0.area), (13, 1));
     let sv0 = game.save_state();
 
@@ -2492,6 +2492,8 @@ fn live_wasm_thi_overhang_blj_from_seed_m1_97335_approaches_and_chains_seam() ->
         .find(|o| o.key() == "Tech::ThiBlj thi-overhang")
         .expect("Tech::ThiBlj thi-overhang must generate from seed_m1_97335.m64");
 
+    // Exercise the same movement policies in isolation and in the full suite.
+    crate::run::atlas_args(Vec::new());
     let mut worker = obrrt_search::ga::Worker::new(&game_gen)?;
     let params = crate::config::Config::unified(sm64_ai::noise::Variant::named("pink").unwrap()).ga.params;
     let mut rng = rand::rngs::SmallRng::seed_from_u64(42);
@@ -2501,10 +2503,11 @@ fn live_wasm_thi_overhang_blj_from_seed_m1_97335_approaches_and_chains_seam() ->
         std::collections::BTreeMap::new();
     frontier.insert((0, 0), (0.0, 0, sv0, s0));
 
+    let deadline = start_frame + 65;
     for step in 0..14 {
         let pick = frontier
             .iter()
-            .filter(|(k, (_, tries, _, _))| *tries < if **k == (0, 0) { 3 } else { 2 })
+            .filter(|(k, (_, tries, _, st))| st.frame < deadline && *tries < if **k == (0, 0) { 3 } else { 2 })
             .min_by(|a, b| a.1.0.total_cmp(&b.1.0))
             .map(|(k, _)| *k);
         let Some(key) = pick else { break };
@@ -2520,11 +2523,21 @@ fn live_wasm_thi_overhang_blj_from_seed_m1_97335_approaches_and_chains_seam() ->
             .find(|o| o.key() == "Tech::ThiBlj thi-overhang")
             .unwrap_or_else(|| obj.clone());
         worker.base.load_state(&src_save)?;
+        // The approach horizon is 210f. Give the short 24f seam attempts
+        // the full 3x GA budget while keeping the 14 attempts and 65f deadline.
+        let mut params = params;
+        if src_fv < 0.0 {
+            params.scale = 3.0;
+        }
         let att = worker.attempt_full(&[step_obj.as_ref()], &src_st, None, &mut rng, params, None, None)?;
         game.load_state(&src_save)?;
         let mut fr = src_st.frame;
         for seg in &att.segments {
             for &p in &seg.inputs {
+                // Only credit seam states reached within the asserted 65-frame window.
+                if fr >= deadline {
+                    break;
+                }
                 game.step_game(p)?;
                 fr += 1;
                 let s = read_state(&game, fr, false);
@@ -2560,12 +2573,12 @@ fn live_wasm_thi_overhang_blj_from_seed_m1_97335_approaches_and_chains_seam() ->
             src_st.pos[0],
             frontier.len()
         );
-        if best_fv <= -25.0 {
+        if best_fv <= -20.0 && frontier.len() >= 5 {
             break;
         }
     }
     assert!(
-        best_fv <= -20.0 && frontier.len() >= 5 && best_fv_frame <= start_frame + 65,
+        best_fv <= -20.0 && frontier.len() >= 5 && best_fv_frame <= deadline,
         "Tech::ThiBlj thi-overhang must autonomously approach & chain seam BLJs from seed_m1_97335.m64 within 65f (got best_fv={best_fv:.2}, best_f={best_fv_frame}, frontier={})",
         frontier.len()
     );
