@@ -174,3 +174,94 @@ fn replay_us_death_exit_first_control() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// Plays `kind`'s own seed lines closed-loop from `save`, as a GA attempt does,
+/// and returns each line's best end: (frames, ETA, end state, inputs).
+fn play_seeds(
+    game: &mut sm64_binds::SM64Game,
+    save: &sm64_binds::SaveState,
+    from: &St,
+    objective: &dyn obrrt_core::Objective,
+    frames: usize,
+) -> anyhow::Result<Vec<(usize, f64, St, Vec<sm64_binds::GamePad>)>> {
+    let overlay = objective.pad_overlay().unwrap();
+    let mut ends = Vec::new();
+    for seed in objective.gen0_seeds(from) {
+        game.load_state(save)?;
+        let (mut traj, mut played) = (vec![from.clone()], Vec::new());
+        let mut mem = obrrt_core::Mem::default();
+        let mut best = (0, objective.eta(from, from, &mut mem).frames());
+        for i in 0..frames {
+            let genome = seed[i % seed.len()];
+            let pad = overlay.pad(&traj, &played, genome);
+            game.step_game(pad)?;
+            played.push(pad);
+            let s = obrrt_core::read_state(game, from.frame + i as u32 + 1, true);
+            let eta = objective.eta(&s, from, &mut mem);
+            traj.push(s);
+            if eta.frames() < best.1 {
+                best = (i + 1, eta.frames());
+            }
+            if matches!(eta, obrrt_core::Eta::Done | obrrt_core::Eta::Lost) {
+                break;
+            }
+        }
+        ends.push((best.0, best.1, traj[best.0].clone(), played[..best.0].to_vec()));
+    }
+    ends.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+    Ok(ends)
+}
+
+#[test]
+#[ignore = "requires the US ROM and VENTURI_DSG_FIXTURES containing v135"]
+fn v135_ssl_entry_grows_and_carries_the_bobomb() -> anyhow::Result<()> {
+    let dir = std::path::PathBuf::from(std::env::var("VENTURI_DSG_FIXTURES")?);
+    let generator = obrrt_core::version::generator_from_bytes(crate::run::rom()?)?;
+    let file = dir.join("us_v135_cf4_120star_128778_nosave_FRAMES_WR.m64");
+    let pads = crate::util::load_m64(file.to_str().unwrap())?;
+    let mut game = generator.create_game()?;
+    let start = 68577;
+    for &pad in &pads[..start] {
+        game.step_game(pad)?;
+    }
+    let mut s = obrrt_core::read_state(&game, start as u32, true);
+    let mut save = game.save_state();
+    let offered = |s: &St, kind: &str| {
+        use obrrt_core::Generator;
+        use rand::SeedableRng;
+        let mut rng = rand::rngs::SmallRng::seed_from_u64(1);
+        obrrt_objectives::Registry
+            .generate(s, &mut rng)
+            .into_iter()
+            .filter(|o| o.kind() == kind && o.base_criteria(s))
+            .collect::<Vec<_>>()
+    };
+    let grow = offered(&s, "Tech::GrowHeldBobomb");
+    assert!(!grow.is_empty());
+    let mut locked = None;
+    for o in &grow {
+        for (n, eta, end, inputs) in play_seeds(&mut game, &save, &s, o.as_ref(), 130)? {
+            println!("grow {} +{n} eta {eta:.1} r{} {:?} {:#x}", o.key(), end.held_radius, end.pos, end.action);
+            if eta == 0. && locked.as_ref().is_none_or(|(m, _, _)| n < *m) {
+                locked = Some((n, end, inputs));
+            }
+        }
+    }
+    let (n, _, inputs) = locked.expect("no seed line regrabs the enlarged Bob-omb");
+    game.load_state(&save)?;
+    for pad in inputs {
+        game.step_game(pad)?;
+    }
+    s = obrrt_core::read_state(&game, (start + n) as u32, true);
+    save = game.save_state();
+    assert!(s.held_radius >= 100.);
+    let mut moved = 0f32;
+    for o in offered(&s, "Tech::HeldCarryStar") {
+        for (k, eta, end, _) in play_seeds(&mut game, &save, &s, o.as_ref(), 180)? {
+            println!("carry {} +{k} eta {eta:.1} {:?} {:#x}", o.key(), end.pos, end.action);
+            moved = moved.max(s.hdist(end.pos));
+        }
+    }
+    assert!(moved > 1000., "carry moved {moved}");
+    Ok(())
+}
