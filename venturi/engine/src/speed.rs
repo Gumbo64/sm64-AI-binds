@@ -1994,6 +1994,19 @@ pub(crate) struct InverseCounters {
     pub dom_cutoffs: u64,
 }
 
+// At negative walking speeds the turn clamp also reduces stick magnitude.
+// Keep the original input on a matching trajectory (e.g. SL's igloo BLJ).
+fn matched_backward_walk(cur: &St, rp: &RoutePt) -> bool {
+    cur.action == ACT_WALKING
+        && cur.forward_vel <= -16.0
+        && rp.action == cur.action
+        && rp.phase == phase(cur)
+        && rp.pos == cur.pos
+        && rp.vel == cur.vel
+        && rp.cam_yaw == cur.cam_yaw
+        && rp.cam_selection == cur.cam_selection
+}
+
 /// Compute one closed-loop inverse-tracked `GamePad` step at route index `j`,
 /// looking up to 6 frames ahead within the same zone/controllable segment and
 /// locating the next landing target within 40 frames when Mario is airborne.
@@ -2007,6 +2020,9 @@ pub(crate) fn inverse_step_pad(
 ) -> GamePad {
     let rp = &route.pts[j];
     let ref_pad = route.inputs.get(j + 1).copied().unwrap_or_default();
+    if matched_backward_walk(cur, rp) {
+        return cfg.buttons.apply(ref_pad);
+    }
     let hi_la = (j + 6).min(last);
     let mut la_idx = j;
     for k in (j + 1)..=hi_la {
@@ -2296,7 +2312,7 @@ pub(crate) fn guide_transplant_step_pad(
 ) -> GamePad {
     let rp = &route.pts[j];
     let ref_pad = route.inputs.get(j + 1).copied().unwrap_or_default();
-    let rot = if cur.controllable() && !cur.modal() {
+    let rot = if cur.controllable() && !cur.modal() && !matched_backward_walk(cur, rp) {
         let r = turned_for_state(ref_pad, rp.cam_yaw, cur);
         let r = if cur.action == ACT_WALKING
             && cur.forward_vel < -16.0
@@ -7593,6 +7609,12 @@ mod tests {
 
         let mut cur = mk_st([7662.0, 4515.0, -1834.0], -31046); // ~6u east of guide rail
         let cfg = Config::unified(sm64_ai::noise::Variant::named("pink").unwrap());
+        // A matched backward walk must transplant the actual stick. Clamping
+        // even without drift changed the SL igloo line before the Spindrift.
+        let expected = GamePad::new(obrrt_core::buttons::A_BUTTON, 11, -12);
+        assert_eq!(guide_transplant_step_pad(&st0, &route, 0, false, &cfg), expected);
+        assert_eq!(inverse_step_pad(&st0, &route, 0, 1, &cfg), expected);
+
         let pad = guide_transplant_step_pad(&cur, &route, 0, false, &cfg);
         assert_eq!(pad.button & obrrt_core::buttons::A_BUTTON, obrrt_core::buttons::A_BUTTON);
         let (iyaw, imag) = obrrt_objectives::inverse::intended_yaw_for_stick(

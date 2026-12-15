@@ -5676,6 +5676,15 @@
           "stage_bonus": 64,
           "directive_rules": [
             {
+              "doc": "Prioritize the Chill Bully approach on the final SL visit after the head star.",
+              "has_stars": ["SL:7", "SL:5", "SL:6", "SL:1"],
+              "missing_stars": ["SL:2"],
+              "max_coins": 12,
+              "weights": {
+                "BigBully::PushOff": 32.0
+              }
+            },
+            {
               "doc": "v114: Speed::InverseFollow culled in SL (REPORT_v113_us_jp_sl100c_slshell_max79.md: 22 tried / 0 met, broken_directives).",
               "weights": {
                 "Speed::InverseFollow": 0.0
@@ -5877,9 +5886,9 @@
           {
             "kind": "BigBullyPushOff",
             "name": "SLChillBully",
-            "doc": "v111: explicit star gate [10, 1] (SL:2 Chill with the Bully, 0-based index 1) so the lens is 100% silent once the bully star is owned (it is collected before SL:100c on JP and US) and can never hijack the SL:7 -> SL:5 finish leg (US v110 run2: 790c / 14v at 3.7% guide adherence). v112: gate_max_coins 20 (generic LensGate coin window) -> 100% silent above 20 coins, so the SL:100c coin legs can never be hijacked into SL:2 (US v111 SL:7+SL:1 search at 64c: 36,590c / 14v, grabbed SL:2 at 79c).",
+            "doc": "Keep the close contact and knockback phases within 400 units. In v135 US the Bully follows SL:100c. Suppress this lens after SL:2 or above 12 coins.",
             "params": {
-              "max_dist": 900,
+              "max_dist": 400,
               "star": [
                 10,
                 1
@@ -5929,9 +5938,11 @@
           {
             "kind": "StarCollect",
             "name": "SLStar",
+            "doc": "Track the nearby star by spawn phase without subdividing the Chill Bully star flight.",
             "params": {
-              "step": 600,
-              "max_dist": 1200,
+              "step": 350,
+              "max_dist": 700,
+              "compact_spawn": true,
               "emit_pos": false,
               "bound_directives": [
                 {
@@ -6124,6 +6135,16 @@
           "key_coin_pareto": true,
           "stage_bonus": 65,
           "directive_rules": [
+            {
+              "doc": "Steer the backward walk after the capless BLJ toward the Spindrift before the igloo star.",
+              "has_stars": ["SL:7", "SL:5"],
+              "missing_stars": ["SL:6"],
+              "max_coins": 12,
+              "weights": {
+                "Tech::HyperWalk": 16.0,
+                "Enemy::Defeat": 10.0
+              }
+            },
             {
               "has_100c": false,
               "min_coins": 100,

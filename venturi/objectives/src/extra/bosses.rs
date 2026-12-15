@@ -56,7 +56,7 @@ use std::sync::Arc;
 
 use obrrt_core::buttons::{A_BUTTON, B_BUTTON, Z_TRIG};
 use obrrt_core::layout::{ACT_FLAG_AIR, LEVEL_BOWSER_1, LEVEL_BOWSER_2, LEVEL_BOWSER_3};
-use obrrt_core::{Eta, GaBudget, Mem, Obj, ObjId, Objective, St, dist, frames_for};
+use obrrt_core::{Eta, GaBudget, GamePad, Mem, Obj, ObjId, Objective, PadOverlay, St, dist, frames_for};
 
 // Mario actions (include/sm64.h).
 const ACT_PICKING_UP_BOWSER: u32 = 0x0000_0390;
@@ -64,6 +64,7 @@ const ACT_HOLDING_BOWSER: u32 = 0x0000_0391;
 const ACT_RELEASING_BOWSER: u32 = 0x0000_0392;
 const ACT_GROUND_POUND: u32 = 0x0080_08A9;
 const ACT_GROUND_POUND_LAND: u32 = 0x0080_023C;
+const ACT_BUTT_SLIDE: u32 = 0x0084_0452;
 const ACT_CROUCH_SLIDE: u32 = 0x0480_8459;
 const ACT_SLIDE_KICK: u32 = 0x0180_08AA;
 const ACT_SLIDE_KICK_SLIDE: u32 = 0x0080_045A;
@@ -72,6 +73,7 @@ const ACT_DIVE_SLIDE: u32 = 0x0088_0456;
 const ACT_JUMP_KICK: u32 = 0x0180_08AC;
 const ACT_MOVE_PUNCHING: u32 = 0x0080_0457;
 const ACT_PUNCHING: u32 = 0x0380_0320;
+const ACT_FLAG_ATTACKING: u32 = 0x0080_0000;
 const ACT_FLAG_INVULNERABLE: u32 = 0x0002_0000;
 
 // Whomp actions (whomp.inc.c, `sWhompActions`).
@@ -290,7 +292,11 @@ pub fn generate(b: &St, o: &Obj, out: &mut Vec<Arc<dyn Objective>>) {
         }
         "bhvEyerokBoss" if matches!(o.action, EYEROK_BOSS_ACT_SLEEP | EYEROK_BOSS_ACT_WAKE_UP) => out.push(Arc::new(EyerokWake { f: Fight::new(b, o, star) })),
         "bhvBigBully" | "bhvBigBullyWithMinions" | "bhvBigChillBully" if bully_fighting(o) => {
-            out.push(Arc::new(BullyPushOff { f: Fight::new(b, o, star) }))
+            let push = |transfer| BullyPushOff { f: Fight::new(b, o, star), transfer };
+            out.push(Arc::new(push(false)));
+            if BullyPushOff::can_transfer(b, o) {
+                out.push(Arc::new(push(true)));
+            }
         }
         "bhvBowser" if bowser_fighting(b, o) => {
             out.push(Arc::new(BowserGrabTail { f: Fight::new(b, o, None) }));
@@ -1295,9 +1301,53 @@ impl Objective for EyerokWake {
 /// its platform into the lava / water. Pushes away from its home.
 struct BullyPushOff {
     f: Fight,
+    transfer: bool,
 }
 
 impl BullyPushOff {
+    const CONTACT: f32 = 50.0 + 115.0; // Mario and Big Chill Bully hitbox radii
+
+    // transfer_bully_speed uses the component along the line of centers.
+    // 53 * v / radius beats the attack's 3392 / radius only above 64.
+    fn can_transfer(s: &St, o: &Obj) -> bool {
+        if o.bhv_name() != "bhvBigChillBully" || !matches!(o.action, 0 | 1)
+            || s.forward_vel <= 64.0 || s.hdist(o.pos) > 2200.0
+            || s.invinc_timer != 0 || s.action & ACT_FLAG_INVULNERABLE != 0
+        {
+            return false;
+        }
+        let d = s.hdist(o.pos);
+        // At overlap the interaction runs before this frame's movement.
+        if d <= Self::CONTACT && s.action & ACT_FLAG_ATTACKING != 0 {
+            return false;
+        }
+        let (dx, dz) = yaw_to_vec(s.yaw as i32);
+        let closing = s.forward_vel * ((o.pos[0] - s.pos[0]) * dx + (o.pos[2] - s.pos[2]) * dz) / d.max(1.0);
+        // determine_interaction treats a descending hit from above as an attack.
+        let falling = in_air(s) && s.vel[1] < 0.0 && s.pos[1] > o.pos[1];
+        closing > 64.0 && !(falling && d <= Self::CONTACT + closing)
+    }
+
+    fn transfer_pad(s: &St, o: &Obj, mut pad: GamePad) -> GamePad {
+        if !Self::can_transfer(s, o) {
+            return pad;
+        }
+        // Leave the stick free to control the impact normal. At speed even
+        // crouch slide and slide kick slide attack without B. Use A to roll
+        // out or jump just before contact, while still low and ascending.
+        pad.button &= !(A_BUTTON | B_BUTTON | Z_TRIG);
+        let can_exit = match s.action {
+            ACT_DIVE_SLIDE | ACT_SLIDE_KICK_SLIDE => true,
+            ACT_BUTT_SLIDE => s.action_timer == 5,
+            _ => false,
+        };
+        let d = s.hdist(o.pos);
+        if can_exit && d > Self::CONTACT && d <= Self::CONTACT + 2.0 * s.forward_vel {
+            pad.button |= A_BUTTON;
+        }
+        pad
+    }
+
     /// Unit vector (x, z) to push along: away from home, or (near home) away
     /// from Mario.
     fn push_dir(s: &St, o: &Obj) -> (f32, f32) {
@@ -1327,13 +1377,21 @@ impl Objective for BullyPushOff {
         "BigBully::PushOff"
     }
     fn key(&self) -> String {
-        self.f.key("BigBullyPushOff")
+        self.f.key(if self.transfer { "BigBullyTransfer" } else { "BigBullyPushOff" })
     }
     fn obj_weight(&self, _b: &St) -> f64 {
         30.0
     }
     fn base_criteria(&self, s: &St) -> bool {
-        self.f.base(s).is_some_and(bully_fighting)
+        self.f.base(s).is_some_and(|o| bully_fighting(o) && (!self.transfer || Self::can_transfer(s, o)))
+    }
+    fn pad_overlay(&self) -> Option<PadOverlay> {
+        let id = self.f.id;
+        self.transfer.then(|| PadOverlay::new(move |traj, _, pad| {
+            let Some(s) = traj.last() else { return pad };
+            let Some(o) = s.find(id) else { return pad };
+            Self::transfer_pad(s, o, pad)
+        }))
     }
     fn ga_budget(&self) -> Option<GaBudget> {
         Some(GaBudget { population: 24, generations: 6, horizon: 300 })
@@ -1362,6 +1420,9 @@ impl Objective for BullyPushOff {
     }
     fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
         let o = self.f.get(s)?;
+        if self.transfer && Self::can_transfer(s, o) {
+            return Some(o.pos);
+        }
         let (ux, uz) = Self::push_dir(s, o);
         let rel = (s.pos[0] - o.pos[0], s.pos[2] - o.pos[2]);
         let along = rel.0 * ux + rel.1 * uz;
@@ -1379,6 +1440,9 @@ impl Objective for BullyPushOff {
     }
     fn steer_button(&self, s: &St) -> u16 {
         let Some(o) = self.f.get(s) else { return 0 };
+        if self.transfer && Self::can_transfer(s, o) {
+            return 0;
+        }
         let (ux, uz) = Self::push_dir(s, o);
         let along = (s.pos[0] - o.pos[0]) * ux + (s.pos[2] - o.pos[2]) * uz;
         // Punch (or dive, at speed) into him from behind.
@@ -1860,6 +1924,51 @@ mod tests {
     // A Whomp King-like level (not a Bowser one, so the generator's level
     // checks don't matter here).
     const LEVEL: u32 = 24;
+
+    #[test]
+    fn chill_bully_transfer_keeps_stick_and_times_slide_exit() {
+        let bully = obj("bhvBigChillBully", 1, [0.0; 3], 1, 1);
+        let mut s = st(10, [0.0, 0.0, -210.0], vec![bully]);
+        s.action = 0x0400_0440; // ACT_WALKING
+        s.forward_vel = 100.0;
+        let mut choices = Vec::new();
+        generate(&s, &s.objects()[0], &mut choices);
+        assert_eq!(choices.len(), 2);
+        let (attack, transfer) = (&choices[0], &choices[1]);
+        assert_ne!(attack.key(), transfer.key());
+        assert_eq!(attack.steer_button(&s), B_BUTTON);
+        assert_eq!(transfer.steer_button(&s), 0);
+        assert_eq!(transfer.steer_target(&s), Some([0.0; 3]));
+        let overlay = transfer.pad_overlay().unwrap();
+        let input = GamePad::new(A_BUTTON | B_BUTTON | Z_TRIG, 24, -63);
+        let play = |s: &St| overlay.pad(std::slice::from_ref(s), &[], input);
+        let p = play(&s);
+        assert_eq!((p.button, p.stick_x, p.stick_y), (0, 24, -63));
+        s.action = ACT_BUTT_SLIDE;
+        s.action_timer = 4;
+        assert_eq!(play(&s).button, 0);
+        s.action_timer = 5;
+        assert_eq!(play(&s).button, A_BUTTON);
+        s.action = ACT_SLIDE_KICK_SLIDE;
+        assert_eq!(play(&s).button, A_BUTTON);
+        s.pos[2] = -150.0;
+        assert!(!transfer.base_criteria(&s));
+        s.pos[2] = -210.0;
+        s.action = 0x0300_088e; // ACT_BUTT_SLIDE_AIR
+        s.pos[1] = 16.0;
+        s.vel[1] = -1.0;
+        assert!(!transfer.base_criteria(&s));
+        s.vel[1] = 1.0;
+        assert!(transfer.base_criteria(&s));
+        s.yaw = 0x4000;
+        assert!(!transfer.base_criteria(&s));
+        s.yaw = 0;
+        s.forward_vel = 64.0;
+        choices.clear();
+        generate(&s, &s.objects()[0], &mut choices);
+        assert_eq!(choices.len(), 1);
+        assert!(choices[0].pad_overlay().is_none());
+    }
 
     fn king(action: i32, health: i32) -> Obj {
         obj("bhvWhompKingBoss", 5, [0.0; 3], action, health)
