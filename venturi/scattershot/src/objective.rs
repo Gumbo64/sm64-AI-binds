@@ -666,6 +666,10 @@ impl Tree {
             };
             self.insts[0].obj.eval(st, &mut cx);
         }
+        // A stage can offer cannon steering without bucketing aim angles.
+        let can_fire = st.action == obrrt_core::layout::ACT_IN_CANNON
+            && st.action_state == 2
+            && crate::objectives::warps::nearby_cannon_home(st).is_some();
         self.bindings
             .iter()
             .filter(move |(id, _)| {
@@ -686,7 +690,7 @@ impl Tree {
                             .any(|&(lens, _, _)| (*id..inst.end).contains(&(lens as usize))))
             })
             .flat_map(|(_, bindings)| bindings)
-            .filter(|b| b.weight > 0.0)
+            .filter(move |b| b.weight > 0.0 && (can_fire || !matches!(b.kind, obrrt_core::target::BoundKind::Cannon)))
     }
 
     /// Resolves the effective [`SpliceLevel`] for `st` given its evaluated bucket

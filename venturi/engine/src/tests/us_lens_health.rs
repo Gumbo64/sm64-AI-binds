@@ -78,6 +78,9 @@ fn wing_timer_keys_only_the_late_flight() {
     s.cap_timer = 950;
     assert!(!active(&s));
     s.mario_flags |= 8;
+    s.coins = 6;
+    assert!(!active(&s));
+    s.coins = 8;
     assert!(active(&s));
     s.cap_timer = 1700;
     assert!(!active(&s));

@@ -755,6 +755,13 @@ fn flight_step() -> f32 {
     500.0
 }
 
+/// Shared by the aim lens and stage-level inverse bindings.
+pub(crate) fn nearby_cannon_home(st: &St) -> Option<[f32; 3]> {
+    let bhv = bhv_addr("bhvCannon")?;
+    let homes = objs(st).iter().filter(|o| o.bhv == bhv).map(|o| o.home).filter(|&h| hdist(st.pos, h) < 250.0);
+    nearest(st, homes, |&h| h)
+}
+
 /// `Cannon::Fire` (aimed and far): inside a cannon (`ACT_IN_CANNON`, within
 /// 250 of a `bhvCannon`) keys the aim: `yaw`, `pitch` (sectors), and `miss`,
 /// the simulated flight's closest approach to the nearest known target whose
@@ -775,10 +782,8 @@ impl Objective for CannonFire {
     }
 
     fn eval(&self, st: &St, cx: &mut Cx) {
-        let Some(bhv) = bhv_addr("bhvCannon") else { return };
-        let cannon = objs(st).iter().filter(|o| o.bhv == bhv).map(|o| o.home).filter(|&h| hdist(st.pos, h) < 250.0);
-        let Some(home) = nearest(st, cannon, |&h| h) else { return };
         if st.action == ACT_IN_CANNON {
+            let Some(home) = nearby_cannon_home(st) else { return };
             cx.put(0, ((st.yaw as u16 as u32 * self.yaw_sectors) >> 16) as i32);
             let pitch = i32::from(st.pitch).clamp(0, 0x38E3);
             cx.put(1, pitch * self.pitch_sectors as i32 / 0x38E4);

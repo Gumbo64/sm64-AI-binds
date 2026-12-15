@@ -228,6 +228,9 @@ fn cannon_bindings_require_a_nearby_cannon_and_the_firing_action() {
                 .any(|b| matches!(b.kind, BoundKind::Cannon))
         };
         assert!(active(&st), "L{level}");
+        st.action_state = 1;
+        assert!(!active(&st));
+        st.action_state = 2;
         st.pos[0] = 300.;
         assert!(!active(&st));
         st.pos[0] = 0.;
