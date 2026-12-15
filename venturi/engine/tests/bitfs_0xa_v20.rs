@@ -185,43 +185,43 @@ fn v20_oob_battery_has_peak_tilt_dyngeo() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn v20_pu36_speed_matches_v21_corrected() {
+fn v20_pu24_speed_matches_v30_live_verified() {
     let fv = pu_lift_target_speed_for_pus(PU_LIFT_OPTIMAL_MULTIPLIER);
-    assert!((fv - 9_437_184.0).abs() < 1.0, "PU(0,+36) fv = {fv}");
+    assert!((fv - 6_291_456.0).abs() < 1.0, "PU(0,+24) fv = {fv}");
 }
 
 #[test]
-fn v20_pu36_cheaper_than_pu85() {
-    let fv36 = pu_lift_target_speed_for_pus(36);
+fn v20_pu24_cheaper_than_pu85() {
+    let fv24 = pu_lift_target_speed_for_pus(24);
     let fv85 = pu_lift_target_speed_for_pus(85);
-    let ratio = fv85 / fv36;
+    let ratio = fv85 / fv24;
     assert!(
-        (ratio - 85.0 / 36.0).abs() < 0.01,
-        "PU(0,+85)/PU(0,+36) = {ratio:.3}, expected ~{:.3}",
-        85.0 / 36.0
+        (ratio - 85.0 / 24.0).abs() < 0.01,
+        "PU(0,+85)/PU(0,+24) = {ratio:.3}, expected ~{:.3}",
+        85.0 / 24.0
     );
 }
 
 #[test]
-fn v20_pu36_fewer_rebounce_cycles() {
+fn v20_pu24_fewer_rebounce_cycles() {
     let v0 = 61.65f32;
-    let c36 = cycles_to_pu36_speed(v0);
+    let c24 = cycles_to_pu36_speed(v0);
     let target_85 = pu_lift_target_speed_for_pus(85) / bully_to_mario(SMALL_BULLY_RADIUS);
     let c85 = cycles_to_pu_speed(v0, target_85);
-    assert!(c36 < c85, "PU(0,+36) = {c36} cycles vs PU(0,+85) = {c85}");
-    let saved = c85 - c36;
+    assert!(c24 < c85, "PU(0,+24) = {c24} cycles vs PU(0,+85) = {c85}");
+    let saved = c85 - c24;
     assert!(saved >= 1, "should save at least 1 cycle, saved {saved}");
 }
 
 #[test]
-fn v20_pu36_dy_clears_upper_deck() {
+fn v20_pu24_dy_clears_upper_deck() {
     let dy = PU_LIFT_UP_PER_PU * PU_LIFT_OPTIMAL_MULTIPLIER as f32;
-    assert!(dy > 1600.0, "PU(0,+36) dy = {dy:.1}, must exceed 1600u");
-    let start_y: f32 = -2939.7;
+    assert!(dy > 1700.0, "PU(0,+24) dy = {dy:.1}, must exceed 1700u");
+    let start_y: f32 = -2939.4;
     let final_y = start_y + dy;
     assert!(
         final_y > UPPER_DECK_Y,
-        "PU(0,+36) from y={start_y} -> y={final_y:.1}, deck={UPPER_DECK_Y}"
+        "PU(0,+24) from y={start_y} -> y={final_y:.1}, deck={UPPER_DECK_Y}"
     );
 }
 
