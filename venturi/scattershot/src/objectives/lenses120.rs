@@ -3220,6 +3220,30 @@ mod koopa_and_big_boo_lens_tests {
     }
 }
 
+/// Preserve a live NULL-floor warp before and after pickup. The explicit
+/// zone list allows a single root lens to serve multiple course stages.
+/// Death-plane falls (op 19) and ordinary star exits (op 17) stay silent.
+#[derive(Debug, Deserialize)]
+pub struct DeathWarp {
+    pub zones: Vec<(u16, u8)>,
+}
+
+impl Objective for DeathWarp {
+    fn fields(&self) -> &[&'static str] {
+        &["phase"]
+    }
+
+    fn eval(&self, st: &St, cx: &mut Cx) {
+        if st.delayed_warp_op == obrrt_core::WARP_OP_DEATH
+            && st.alive()
+            && self.zones.contains(&st.zone())
+        {
+            cx.put(0, 1 + i32::from(st.death_warp_star_grabbed()));
+            cx.all_children();
+        }
+    }
+}
+
 /// Zero-bloat 1-bit death-warp / delayed-warp preservation lens (`sDelayedWarpOp != 0`).
 ///
 /// On death-warp stars (e.g. `TTM:S2`), unarmed states grab the star earlier and

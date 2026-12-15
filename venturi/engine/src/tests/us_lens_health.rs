@@ -91,3 +91,38 @@ fn wing_timer_keys_only_the_final_star_approach() {
     s.course_stars[22] = 1;
     assert!(!active(&s));
 }
+
+#[test]
+fn death_warp_has_only_two_live_phases_in_selected_course_areas() {
+    let tree = Tree::load(ATLAS).unwrap();
+    let id = tree
+        .insts
+        .iter()
+        .find(|i| i.kind == "DeathWarp")
+        .unwrap()
+        .id as u16;
+    let phase = |s: &obrrt_core::St| tree.key(s).into_iter().find(|e| e.0 == id).map(|e| e.2);
+    let mut s = st([0.; 3], 0., 8, 1, 2);
+    for op in [0, 1, 17, 19, 20, -1] {
+        s.delayed_warp_op = op;
+        assert_eq!(phase(&s), None);
+    }
+    s.delayed_warp_op = obrrt_core::WARP_OP_DEATH;
+    for (level, area) in [(6, 3), (16, 1), (26, 1), (8, 2), (8, 3), (12, 1)] {
+        s.level = level;
+        s.area = area;
+        assert_eq!(phase(&s), None);
+    }
+    for level in [4, 7, 8, 9, 36] {
+        s.level = level;
+        s.area = 1;
+        s.action = 0x0100_088c;
+        assert_eq!(phase(&s), Some(1));
+        for action in [0x1904, 0x1302, 0x1303] {
+            s.action = action;
+            assert_eq!(phase(&s), Some(2));
+        }
+    }
+    s.health = 0xff;
+    assert_eq!(phase(&s), None);
+}

@@ -3560,6 +3560,7 @@
             "kind": "CapState",
             "name": "SSLCap",
             "params": {
+              "expiring_below": 1350,
               "timer_step": 150
             }
           },
@@ -3593,6 +3594,8 @@
             "kind": "ObjectCount",
             "name": "SSLPillars",
             "params": {
+              "gate_near_bhv": "bhvPyramidPillarTouchDetector",
+              "gate_near_radius": 500,
               "bhv": [
                 "bhvPyramidPillarTouchDetector"
               ],
@@ -3670,7 +3673,7 @@
               "bhv": [
                 "bhvPyramidPillarTouchDetector"
               ],
-              "radius": 6500.0
+              "radius": 500.0
             },
             "children": [
               {
@@ -3689,6 +3692,9 @@
             "kind": "ObjectCount",
             "name": "SSLOasisEnemies",
             "params": {
+              "gate_near_bhv": "bhvPokey",
+              "gate_near_radius": 400,
+              "silent_if_star": ["SSL:7"],
               "bhv": [
                 "bhvPokey",
                 "bhvFlyGuy"
@@ -7823,6 +7829,14 @@
           "stage_bonus": 5000
         },
         "children": []
+      },
+      {
+        "kind": "DeathWarp",
+        "name": "DeathWarp",
+        "doc": "Live NULL-floor warp before/after a star pickup in BBH, HMC, SSL, BoB and TTM. Existing stage keys retain death-plane falls.",
+        "params": {
+          "zones": [[4, 1], [7, 1], [8, 1], [9, 1], [36, 1]]
+        }
       }
     ]
   }

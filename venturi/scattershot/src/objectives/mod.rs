@@ -73,6 +73,7 @@ fn build_kind(kind: &str, p: Value) -> Result<Box<dyn Objective>> {
         "SSLPokeyBlueCoinImmune" => Box::new(serde_json::from_value::<lenses120::SSLPokeyBlueCoinImmune>(p)?),
         "BOnlyStateLane" => Box::new(serde_json::from_value::<lenses120::BOnlyStateLane>(p)?),
         "TTMCoinOrder" => Box::new(serde_json::from_value::<lenses120::TTMCoinOrder>(p)?),
+        "DeathWarp" => Box::new(serde_json::from_value::<lenses120::DeathWarp>(p)?),
         "DelayedWarp" => Box::new(serde_json::from_value::<lenses120::DelayedWarp>(p)?),
         "ObjSlotLens" => Box::new(serde_json::from_value::<lenses120::ObjSlotLens>(p)?),
         "BitFSPyramidTilt" => Box::new(serde_json::from_value::<lenses120::BitFSPyramidTilt>(p)?),
