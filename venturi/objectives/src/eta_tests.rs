@@ -25,7 +25,7 @@ fn st(level: u32, area: u8, pos: [f32; 3]) -> St {
         mario_flags: 0,
         holding: false,
         invinc_timer: 0, holp: [0.; 3],
-        held_slot: None,
+        held_slot: None, held_radius: 0.0,
         red_coins: 0,
         level: level as u16,
         area,

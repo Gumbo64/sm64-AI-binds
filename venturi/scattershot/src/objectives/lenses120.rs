@@ -3220,9 +3220,8 @@ mod koopa_and_big_boo_lens_tests {
     }
 }
 
-/// Preserve a live NULL-floor warp before and after pickup. The explicit
-/// zone list allows a single root lens to serve multiple course stages.
-/// Death-plane falls (op 19) and ordinary star exits (op 17) stay silent.
+/// Live death warp before/after pickup (1/2). In SSL, preserve two approach
+/// milestones (3/4) only for an enlarged hold closing on an unowned exit star.
 #[derive(Debug, Deserialize)]
 pub struct DeathWarp {
     pub zones: Vec<(u16, u8)>,
@@ -3233,14 +3232,32 @@ impl Objective for DeathWarp {
         &["phase"]
     }
 
+    fn needs_objects(&self) -> bool {
+        self.zones.contains(&(8, 1))
+    }
+
     fn eval(&self, st: &St, cx: &mut Cx) {
-        if st.delayed_warp_op == obrrt_core::WARP_OP_DEATH
-            && st.alive()
-            && self.zones.contains(&st.zone())
-        {
-            cx.put(0, 1 + i32::from(st.death_warp_star_grabbed()));
-            cx.all_children();
+        let carry = st.zone() == (8, 1) && st.delayed_warp_op == 0
+            && st.holding && st.held_slot.is_some() && st.held_radius >= 100.0;
+        if !(st.death_warp_armed() || carry) || !st.alive() || !self.zones.contains(&st.zone()) {
+            return;
         }
+        let phase = if carry {
+            let nearest = st.objects().iter().filter(|o| {
+                let index = (o.beh_params >> 24) as u8;
+                o.interact_type == obrrt_core::layout::INTERACT_STAR_OR_KEY
+                    && o.intangible_timer == 0 && index < 6 && !st.has_star(8, index)
+                    && o.bhv_name() != "bhvSpawnedStarNoLevelExit"
+            }).map(|o| st.dist(o.pos)).fold(f32::INFINITY, f32::min);
+            if nearest > 4500.0 || !st.controllable() {
+                return;
+            }
+            3 + i32::from(nearest <= 1800.0)
+        } else {
+            1 + i32::from(st.death_warp_star_grabbed())
+        };
+        cx.put(0, phase);
+        cx.all_children();
     }
 }
 

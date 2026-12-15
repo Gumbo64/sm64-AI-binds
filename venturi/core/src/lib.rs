@@ -175,6 +175,8 @@ pub struct St {
     pub holp: [f32; 3],
     /// Pool slot of the held object.
     pub held_slot: Option<u16>,
+    /// Live hitbox radius of the held object, zero without a valid pool slot.
+    pub held_radius: f32,
     /// Red coins collected in this course.
     pub red_coins: i16,
     pub level: u16,
@@ -361,11 +363,15 @@ impl St {
             && !self.modal()
     }
 
+    pub fn death_warp_armed(&self) -> bool {
+        matches!(self.delayed_warp_op, WARP_OP_DEATH | WARP_OP_DEATH_FALL)
+    }
+
     /// A rollout can resume after the pickup, when its initial star count
     /// already includes the star that will pay for this death exit.
     pub fn death_warp_star_grabbed(&self) -> bool {
         use crate::layout::{ACT_FALL_AFTER_STAR_GRAB, ACT_STAR_DANCE_EXIT, ACT_STAR_DANCE_WATER};
-        matches!(self.delayed_warp_op, WARP_OP_DEATH | WARP_OP_DEATH_FALL)
+        self.death_warp_armed()
             && matches!(self.action, ACT_FALL_AFTER_STAR_GRAB | ACT_STAR_DANCE_EXIT | ACT_STAR_DANCE_WATER)
     }
 

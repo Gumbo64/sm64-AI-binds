@@ -131,6 +131,7 @@ pub fn read_state_for_version(game: &SM64Game, frame: u32, objects: bool, versio
         } else {
             0
         };
+        let held = m.pool_obj(mario + MARIO_heldObj);
         let st = St {
             frame,
             pos: m.vec3(mario + MARIO_pos),
@@ -149,10 +150,8 @@ pub fn read_state_for_version(game: &SM64Game, frame: u32, objects: bool, versio
             holding: m.u32(mario + MARIO_heldObj) != 0,
             invinc_timer: m.i16(mario + MARIO_invincTimer),
             holp,
-            held_slot: {
-                let h = m.u32(mario + MARIO_heldObj) as usize;
-                (h >= pool && h < pool + OBJECT_SIZE * OBJECT_POOL_CAPACITY as usize).then(|| ((h - pool) / OBJECT_SIZE) as u16)
-            },
+            held_slot: held.map(|h| ((h - pool) / OBJECT_SIZE) as u16),
+            held_radius: held.map_or(0.0, |h| m.f32(h + OBJ_hitboxRadius)),
             red_coins: m.i8(a.gRedCoinsCollected as usize) as i16,
             level: m.i16(a.gCurrLevelNum as usize) as u16,
             area: m.i16(a.gCurrAreaIndex as usize) as u8,

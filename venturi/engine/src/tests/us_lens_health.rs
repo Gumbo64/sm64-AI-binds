@@ -103,7 +103,7 @@ fn death_warp_has_only_two_live_phases_in_selected_course_areas() {
         .id as u16;
     let phase = |s: &obrrt_core::St| tree.key(s).into_iter().find(|e| e.0 == id).map(|e| e.2);
     let mut s = st([0.; 3], 0., 8, 1, 2);
-    for op in [0, 1, 17, 19, 20, -1] {
+    for op in [0, 1, 17, 20, -1] {
         s.delayed_warp_op = op;
         assert_eq!(phase(&s), None);
     }
@@ -113,16 +113,61 @@ fn death_warp_has_only_two_live_phases_in_selected_course_areas() {
         s.area = area;
         assert_eq!(phase(&s), None);
     }
-    for level in [4, 7, 8, 9, 36] {
-        s.level = level;
-        s.area = 1;
-        s.action = 0x0100_088c;
-        assert_eq!(phase(&s), Some(1));
-        for action in [0x1904, 0x1302, 0x1303] {
-            s.action = action;
-            assert_eq!(phase(&s), Some(2));
+    for op in [obrrt_core::WARP_OP_DEATH, obrrt_core::WARP_OP_DEATH_FALL] {
+        s.delayed_warp_op = op;
+        for level in [4, 7, 8, 9, 36] {
+            s.level = level;
+            s.area = 1;
+            s.action = 0x0100_088c;
+            assert_eq!(phase(&s), Some(1));
+            for action in [0x1904, 0x1302, 0x1303] {
+                s.action = action;
+                assert_eq!(phase(&s), Some(2));
+            }
         }
+        s.health = 0xff;
+        assert_eq!(phase(&s), None);
+        s.health = 0x100;
     }
-    s.health = 0xff;
+}
+
+#[test]
+fn ssl_carry_milestones_require_live_enlarged_hold_and_unowned_target() {
+    let tree = Tree::load(ATLAS).unwrap();
+    let id = tree
+        .insts
+        .iter()
+        .find(|i| i.kind == "DeathWarp")
+        .unwrap()
+        .id as u16;
+    let phase = |s: &obrrt_core::St| tree.key(s).into_iter().find(|e| e.0 == id).map(|e| e.2);
+    let mut star = obj("bhvStar", 2, [0.; 3]);
+    star.interact_type = obrrt_core::layout::INTERACT_STAR_OR_KEY;
+    let mut s = with_objects(
+        st([4501., 0., 0.], 0., 8, 1, 2),
+        vec![star, obj("bhvBobomb", 1, [0.; 3])],
+    );
+    s.holding = true;
+    s.held_slot = Some(1);
+    s.held_radius = 117.;
     assert_eq!(phase(&s), None);
+    s.pos[0] = 4500.;
+    assert_eq!(phase(&s), Some(3));
+    s.pos[0] = 1800.;
+    assert_eq!(phase(&s), Some(4));
+    s.delayed_warp_op = 18;
+    assert_eq!(phase(&s), Some(1));
+    s.delayed_warp_op = 0;
+    for i in 0..6 {
+        let mut t = s.clone();
+        match i {
+            0 => t.health = 0xff,
+            1 => t.holding = false,
+            2 => t.held_radius = 99.,
+            3 => t.course_stars[7] = 1,
+            4 => t.level = 9,
+            _ => t.delayed_warp_op = 17,
+        }
+        assert_eq!(phase(&t), None);
+    }
 }

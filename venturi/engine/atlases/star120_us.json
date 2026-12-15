@@ -7833,7 +7833,7 @@
       {
         "kind": "DeathWarp",
         "name": "DeathWarp",
-        "doc": "Live NULL-floor warp before/after a star pickup in BBH, HMC, SSL, BoB and TTM. Existing stage keys retain death-plane falls.",
+        "doc": "Live NULL-floor or death-plane warp before/after pickup in BBH, HMC, SSL, BoB and TTM (1/2). Enlarged SSL carry within 4500/1800 units of a live exit star (3/4).",
         "params": {
           "zones": [[4, 1], [7, 1], [8, 1], [9, 1], [36, 1]]
         }

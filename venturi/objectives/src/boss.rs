@@ -319,7 +319,7 @@ mod tests {
             action: 0x0C400201,
             mario_flags: 0,
             holding, invinc_timer: 0, holp: [0.; 3],
-            held_slot: holding.then_some(k.slot),
+            held_slot: holding.then_some(k.slot), held_radius: 0.0,
             red_coins: 0,
             level: LEVEL_BOB as u16,
             area: 1,
