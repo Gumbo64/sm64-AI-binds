@@ -439,13 +439,56 @@ struct Spiral {
 
 impl Spiral {
     fn new(scene: &Scene, via: [f32; 2]) -> Option<Self> {
-        if scene.rider.air || scene.need <= TOUR_MAX_NEED || scene.coins.len() < scene.need {
+        if scene.rider.air || scene.need == 0 || scene.coins.len() < scene.need {
             return None;
         }
         Some(Self { via, exit: scene.exit? })
     }
 
+    /// Coin-equivalents per forecast frame. The SL waypoint is at
+    /// (-2000, -4400). Pay for staying on its east approach from 65c,
+    /// then charge for every frame west of -2700 from 75c. Measure the
+    /// projected quota here, so crossing a threshold mid-arc counts.
+    fn approach(&self, r: &Rider, left: usize) -> f32 {
+        if left > 28 {
+            return 0.0;
+        }
+        let [x, z] = self.via;
+        let west = x - r.p[0];
+        let drift = if left <= 18 { ((west - 700.0) / 400.0).max(0.0) } else { 0.0 };
+        let to_red = (self.exit[0] - x, self.exit[2] - z);
+        let ahead = west * to_red.0 + (z - r.p[2]) * to_red.1 > 0.0;
+        let target = if ahead && left > 5 { self.via } else { [self.exit[0], self.exit[2]] };
+        let (dx, dz) = (target[0] - r.p[0], target[1] - r.p[2]);
+        let dir = r.dir();
+        let alignment = (dx * dir[0] + dz * dir[1]) / dx.hypot(dz).max(1.0);
+        let east = ((700.0 - west) / 200.0).clamp(0.0, 1.0);
+        (east * alignment.max(0.0) - drift) / SEG as f32
+    }
+
+    /// Value only untaken, reachable supply on the onward leg. An
+    /// uncollected coin is worth less than a forecast pickup, and the
+    /// total credit cannot exceed the number of yellows still owed.
+    fn onward(&self, r: &Rolled, coins: &[Mote], left: usize, reach: impl Fn(&Mote) -> bool) -> f32 {
+        let from = [r.end.p[0], r.end.p[2]];
+        let red = [self.exit[0], self.exit[2]];
+        let mut supply = 0.0_f32;
+        for (i, m) in coins.iter().enumerate() {
+            if !reach(m) || r.picks.iter().any(|p| p.0 == i) {
+                continue;
+            }
+            let p = [m.p[0], m.p[2]];
+            let off = seg_dist(p, from, red);
+            supply += (2.0 - off / PASS).clamp(0.0, 1.0);
+        }
+        0.5 * supply.min(left as f32)
+    }
+
     fn rate(&self, rates: [i32; SEGS], t: usize, r: &Rider, left: usize) -> i32 {
+        // Shorter control arcs at the handoff allow a correction before
+        // the last few pickups. Keep the full 48-frame lookahead.
+        let scale = if left <= TOUR_MAX_NEED { 2 } else { 1 };
+        let t = t * scale;
         if t < SEG {
             return rates[0];
         }
@@ -487,7 +530,7 @@ struct Rolled {
     astray: usize,
 }
 
-fn rollout(scene: &Scene, coins: &[Vec<Mote>], bags: &[Vec<Mote>], rate: impl Fn(usize, &Rider, usize) -> i32) -> Rolled {
+fn rollout(scene: &Scene, coins: &[Vec<Mote>], bags: &[Vec<Mote>], mut rate: impl FnMut(usize, &Rider, usize) -> i32) -> Rolled {
     let mut r = scene.rider;
     let mut taken = vec![false; scene.coins.len()];
     let mut hit = vec![false; scene.bags.len()];
@@ -600,8 +643,12 @@ pub(super) fn steer_via(scene: &Scene, via: Option<[f32; 2]>) -> Option<Steer> {
         for b in RATES {
             for c in RATES {
                 let rates = [a, b, c];
+                let mut approach = 0.0;
                 let r = rollout(scene, &coins, &bags, |t, rider, left| match &spiral {
-                    Some(plan) => plan.rate(rates, t, rider, left),
+                    Some(plan) => {
+                        approach += plan.approach(rider, left);
+                        plan.rate(rates, t, rider, left)
+                    }
                     None => rates[usize::from(t >= cuts[0]) + usize::from(t >= cuts[1])],
                 });
                 // A knock off the shell ends the sweep: later is less bad
@@ -634,7 +681,11 @@ pub(super) fn steer_via(scene: &Scene, via: Option<[f32; 2]>) -> Option<Steer> {
                             // inside the rollout. Budget one steering segment per
                             // speculative pickup, even on a straight return.
                             let reserve = owed as f32 * SEG as f32;
-                            -(HORIZON as f32 + reserve + (len - PASS).max(0.0) / v + turn_frames(&r.end, first))
+                            let corridor = spiral.as_ref().map_or(0.0, |plan| {
+                                approach + plan.onward(&r, last, owed, reach)
+                            });
+                            -(horizon as f32 + reserve + (len - PASS).max(0.0) / v + turn_frames(&r.end, first))
+                                + corridor
                         }
                     }
                     _ => {
@@ -677,7 +728,17 @@ pub(super) fn steer_via(scene: &Scene, via: Option<[f32; 2]>) -> Option<Steer> {
                             // for the risk of scattering beyond the turn.
                             proximity + 4.0 * r.bag_score
                         } else { 0.0 };
-                        capped + more + home + bag_value * r.bag_score + weight * density(&r.end, last, &r.picks) - return_cost
+                        let left = scene.need - r.picks.len();
+                        let supply = match &spiral {
+                            Some(plan) if left <= 28 => {
+                                // Fade out the radial pull as the quota approaches.
+                                let radial = (left as f32 / 28.0).min(1.0);
+                                approach + plan.onward(&r, last, left, reach)
+                                    + radial * weight * density(&r.end, last, &r.picks)
+                            }
+                            _ => weight * density(&r.end, last, &r.picks),
+                        };
+                        capped + more + home + bag_value * r.bag_score + supply - return_cost
                     }
                 };
                 let score = score - crash - ASTRAY_COST * r.astray as f32;
@@ -741,10 +802,38 @@ mod tests {
         assert_eq!(s.yaw, 0);
         assert_eq!(s.picks, 14);
         sc.need = TOUR_MAX_NEED;
-        assert!(Spiral::new(&sc, via).is_none());
+        assert!(steer_via(&sc, Some(via)).unwrap().tour);
         assert!(steer(&sc).unwrap().tour);
+        sc.need = 0;
+        assert!(Spiral::new(&sc, via).is_none());
         sc.need = 15;
         assert!(Spiral::new(&sc, via).is_none());
+    }
+
+    #[test]
+    fn northbound_turn_rewards_heading_and_charges_late_west_drift() {
+        let plan = Spiral { via: [-2000., -4400.], exit: [-529., 1050., -5329.] };
+        let mut rider = scene(55., vec![]).rider;
+        rider.p = [-2400., 1100., -3800.];
+        rider.yaw = 0x6800;
+        assert_eq!(plan.approach(&rider, 29), 0.);
+        assert!(plan.approach(&rider, 28) > 0.);
+        rider.yaw -= 0x8000;
+        assert_eq!(plan.approach(&rider, 18), 0.);
+        rider.p[0] = -3100.;
+        assert_eq!(plan.approach(&rider, 19), 0.);
+        assert!(plan.approach(&rider, 18) < 0.);
+    }
+
+    #[test]
+    fn onward_supply_excludes_taken_off_path_and_unreachable_coins() {
+        let plan = Spiral { via: [0., 0.], exit: [0., 0., 2000.] };
+        let sc = scene(50., vec![coin(0., 400.), coin(0., 500.), coin(900., 500.), coin(0., 700.)]);
+        let mut r = rollout(&sc, &[], &[], |_, _, _| 0);
+        r.picks.push((0, 1));
+        assert_eq!(plan.onward(&r, &sc.coins, 5, |m| m.p[2] < 600.), 0.5);
+        assert_eq!(plan.onward(&r, &sc.coins, 1, |_| true), 0.5);
+        assert_eq!(plan.onward(&r, &sc.coins, 0, |_| true), 0.);
     }
 
     #[test]

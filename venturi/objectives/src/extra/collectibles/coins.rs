@@ -1574,7 +1574,7 @@ impl Objective for ShellMeadowSweep {
         // Give the GA a second, sustained turn when the loose supply can
         // cover the return. Recheck supply on every frame of the policy.
         if start.zone() == (obrrt_core::layout::LEVEL_SL as u16, 1)
-            && (40..=84).contains(&start.coins) && start.red_coins == 5
+            && (40..=92).contains(&start.coins) && start.red_coins == 5
         {
             let scene = Self::scene(start, None, None);
             if scene.exit.is_some() && scene.coins.len() >= scene.need {
@@ -3029,8 +3029,14 @@ mod tests {
         s.objects = Some(std::sync::Arc::new(pool));
         let d = ShellMeadowSweep::new(&s).unwrap();
         assert_eq!(d.gen0_policies(&s).len(), 2);
-        s.coins = 79;
-        assert_eq!(d.gen0_policies(&s).len(), 1);
+        for count in [85, 88, 92] {
+            s.coins = count;
+            assert_eq!(d.gen0_policies(&s).len(), 2);
+        }
+        for count in [79, 93] {
+            s.coins = count;
+            assert_eq!(d.gen0_policies(&s).len(), 1);
+        }
         s.coins = 80;
         s.red_coins = 6;
         assert_eq!(d.gen0_policies(&s).len(), 1);
