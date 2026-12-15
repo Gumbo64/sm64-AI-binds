@@ -7063,6 +7063,14 @@
         "params": {
           "bound_directives": [
             {
+              "kind": "Inverse::RngSteer",
+              "weight": 4,
+              "target": {
+                "kind": "TtcFastDraw",
+                "slot": 11
+              }
+            },
+            {
               "kind": "Inverse::DynGeo",
               "weight": 3,
               "target": {
@@ -7268,27 +7276,19 @@
           {
             "kind": "TTCPendulumAccel",
             "name": "TTCPendulumOpening",
-            "doc": "v86/v136/v142: 2026 TTC IL opening dives onto pendulum obj[11] (accel 1=slow/2=fast, silent >1200u or coins>0). launch field (slot 11, launch_step=2, launch_base=117, launch_max_tier=3, launch_max_timer=130): 4 compact tiers separating +117/+118 fast-draw seeds (tier 0), +119..+120 (tier 1), +121..+122 IL speed (tier 2), and +123+ WR (tier 3) => <=10v total (down from 16v / 70.8k cells in v142 TTC:S2). Spawn d=1178.8u stays active for Inverse::RngSteer (TtcFastDraw).",
+            "doc": "Key the slot 11 draw and first return only (oTimer 64..130). The dive and BLJ setup stay within 850u. Course_TTC binds TtcFastDraw so steering can start before the first redraw without keying the spawn swing.",
             "params": {
               "level": 14,
               "area": 1,
-              "max_dist": 1200.0,
+              "max_dist": 850.0,
               "max_coins": 0,
               "slot": 11,
+              "opening_only": true,
               "launch_step": 2,
               "launch_base": 117,
               "launch_max_tier": 3,
-              "launch_max_timer": 130,
-              "bound_directives": [
-                {
-                  "kind": "Inverse::RngSteer",
-                  "weight": 4,
-                  "target": {
-                    "kind": "TtcFastDraw",
-                    "slot": 11
-                  }
-                }
-              ]
+              "launch_min_timer": 64,
+              "launch_max_timer": 130
             }
           },
           {
@@ -7553,6 +7553,7 @@
             "params": {
               "level": 14, "area": 1, "grid_log2": 0,
               "behavior": "bhvTTCElevator",
+              "gate_near_bhv": "bhvTTCElevator", "gate_near_radius": 1200,
               "dest": [200, -1400, -600], "dest_radius": 250, "max_dist": 1200,
               "silent_if_star": ["TTC:7"],
               "bound_directives": [

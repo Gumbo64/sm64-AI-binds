@@ -3509,6 +3509,10 @@ pub struct TTCPendulumAccel {
     /// keeps the lens off mid-level pendulum passes that graze `max_dist`).
     #[serde(default)]
     pub max_coins: Option<i16>,
+    /// Gate the entire lens (including children) to the launch timer window.
+    /// Leave false for acceleration tracking across multiple swings.
+    #[serde(default)]
+    pub opening_only: bool,
     /// Frames per `launch` tier (e.g. `1`). Unset: no `launch` field (the v86 2-value lens).
     #[serde(default)]
     pub launch_step: Option<u8>,
@@ -3616,13 +3620,17 @@ impl Objective for TTCPendulumAccel {
         else {
             return;
         };
+        let in_window = (self.launch_min_timer..=self.launch_max_timer).contains(&p.timer);
+        if self.opening_only && !in_window {
+            return;
+        }
         let accel = p.value.abs() % 100;
         if accel == 0 {
             return;
         }
         cx.put(0, if accel >= 28 { 2 } else { 1 });
         if let Some(step) = self.launch_step
-            && (self.launch_min_timer..=self.launch_max_timer).contains(&p.timer)
+            && in_window
             && let Some((launch, _)) = pendulum_launch_timer(p.timer, p.pitch_roll[1], p.value, self.reflect_roll)
         {
             let tier = (launch - self.launch_base).max(0) / i32::from(step.max(1));
@@ -3716,6 +3724,39 @@ mod ttc_pendulum_accel_tests {
         // far above `reflect_roll`: it must predict the *first* pass, which is before the opening (oTimer 17).
         assert_eq!(pendulum_launch_timer(1, 6487, pack(13, 0, -1), 4600.0), Some((17, true)));
         assert_eq!(pendulum_launch_timer(0, 0, 0, 4600.0), None, "stopped clock");
+    }
+
+    #[test]
+    fn opening_only_gates_both_fields_at_the_selected_bobs_timer_bounds() {
+        let tree = Tree::load(r#"{
+            "kind": "Root", "params": { "grid_log2": 10 },
+            "children": [
+                { "kind": "TTCPendulumAccel", "params": {
+                    "slot": 11, "max_dist": 850, "max_coins": 0, "opening_only": true,
+                    "launch_min_timer": 64, "launch_max_timer": 130, "launch_step": 2
+                } }
+            ]
+        }"#).unwrap();
+        let fields = |timer, distance, coins| {
+            let mut other = obj("bhvTTCPendulum", 10, [0.0; 3]);
+            other.timer = 100;
+            other.value = 42;
+            let mut bob = obj("bhvTTCPendulum", 11, [distance, 0.0, 0.0]);
+            bob.timer = timer;
+            bob.value = pack(13, 0, 0);
+            bob.pitch_roll = [0, 6796];
+            let mut s = with_objects(st([0.0; 3], 0.0, 14, 1, 0), vec![other, bob]);
+            s.coins = coins;
+            tree.key(&s).iter().filter(|e| e.0 == 1).count()
+        };
+        for t in [40, 63, 131, 200] {
+            assert_eq!(fields(t, 700.0, 0), 0);
+        }
+        for t in [64, 100, 130] {
+            assert_eq!(fields(t, 850.0, 0), 2);
+        }
+        assert_eq!(fields(100, 851.0, 0), 0);
+        assert_eq!(fields(100, 700.0, 1), 0);
     }
 
     #[test]
