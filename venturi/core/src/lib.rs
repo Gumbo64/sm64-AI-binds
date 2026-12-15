@@ -34,6 +34,10 @@ pub use sm64_binds::{GamePad, buttons};
 
 /// Mario has grabbed the Grand Star (`ACT_JUMBO_STAR_CUTSCENE`).
 pub const ACT_JUMBO_STAR_CUTSCENE: u32 = 0x1909;
+/// Forced landing after a death exit, despite being in the moving action group.
+pub const ACT_DEATH_EXIT_LAND: u32 = 0x0002_0467;
+pub const WARP_OP_DEATH: i16 = 18;
+pub const WARP_OP_DEATH_FALL: i16 = 19;
 /// Mario is squished under a dynamic ceiling/crusher (`ACT_SQUISHED`, `sm64.h`).
 pub const ACT_SQUISHED: u32 = 0x0002_0339;
 
@@ -348,7 +352,21 @@ impl St {
     /// dialog, menu or warp. Otherwise inputs mostly just advance text and menus.
     pub fn controllable(&self) -> bool {
         use crate::layout::{ACT_GROUP_CUTSCENE, ACT_GROUP_MASK};
-        self.play_mode == 0 && self.action != 0 && self.action & ACT_GROUP_MASK != ACT_GROUP_CUTSCENE && !self.modal()
+        self.play_mode == 0
+            && self.action != 0
+            && self.action & ACT_GROUP_MASK != ACT_GROUP_CUTSCENE
+            && self.action != ACT_DEATH_EXIT_LAND
+            // Falling exits force hard backward knockback through the recovery animation.
+            && !(self.action == 0x0002_0460 && self.prev_action == 0x192c)
+            && !self.modal()
+    }
+
+    /// A rollout can resume after the pickup, when its initial star count
+    /// already includes the star that will pay for this death exit.
+    pub fn death_warp_star_grabbed(&self) -> bool {
+        use crate::layout::{ACT_FALL_AFTER_STAR_GRAB, ACT_STAR_DANCE_EXIT, ACT_STAR_DANCE_WATER};
+        matches!(self.delayed_warp_op, WARP_OP_DEATH | WARP_OP_DEATH_FALL)
+            && matches!(self.action, ACT_FALL_AFTER_STAR_GRAB | ACT_STAR_DANCE_EXIT | ACT_STAR_DANCE_WATER)
     }
 
     /// Changes to the level that stay put and that the counts don't show:

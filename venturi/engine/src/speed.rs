@@ -1781,13 +1781,7 @@ impl Objective for ReachRoute<'_> {
         true
     }
     fn eta(&self, s: &St, start: &St, _mem: &mut Mem) -> Eta {
-        let cap_switch_gained = ((s.save_flags & 0x0E) & !(start.save_flags & 0x0E)) != 0;
-        let death_exit_ok = s.lives >= 1 && (s.stars > start.stars || cap_switch_gained);
-        if s.frame >= self.record
-            || (start.level != 1
-                && !death_exit_ok
-                && (!s.alive() || s.lives < start.lives || crate::search::is_death_action(s.action)))
-        {
+        if s.frame >= self.record || (start.level != 1 && crate::search::DeathGuard::new(start).route_failed(s)) {
             return Eta::Lost;
         }
         if self.guide_mode {
@@ -2547,9 +2541,7 @@ fn transplant_guide_slice(
     let start_st = cur_st.clone();
     let start_sig_init = coin_sig;
     let start_alive = cur_st.level != 1 && cur_st.alive() && !crate::search::is_death_action(cur_st.action);
-    let lives0 = cur_st.lives;
-    let stars0 = cur_st.stars;
-    let save_flags0 = cur_st.save_flags;
+    let death_guard = crate::search::DeathGuard::new(&cur_st);
     let mut prev_r_trig = false;
     let mut sync_hold = 0u32;
     let mut zone_streak = 0u32;
@@ -2614,11 +2606,7 @@ fn transplant_guide_slice(
         area_mask = namask;
         prev_level = cur_st.level;
 
-        let gained_star_or_cap = cur_st.stars > stars0 || ((cur_st.save_flags & 0x0E) & !(save_flags0 & 0x0E)) != 0;
-        let died = start_alive
-            && (!cur_st.alive()
-                || ((cur_st.lives < lives0 || crate::search::is_death_action(cur_st.action))
-                    && (cur_st.lives < 1 || !gained_star_or_cap)));
+        let died = start_alive && death_guard.failed(&cur_st);
         let coin_bad = cur_st.controllable()
             && !cur_st.act_select
             && tree.tracks_coins(&cur_st)
@@ -2699,9 +2687,8 @@ pub(crate) fn try_analytical_rejoin(
     let from_zone = crate::search::zone(&from_st);
     let from_alive =
         from_st.level != 1 && from_st.alive() && !crate::search::is_death_action(from_st.action);
-    let lives0 = from_st.lives;
+    let death_guard = crate::search::DeathGuard::new(&from_st);
     let stars0 = from_st.stars;
-    let save_flags0 = from_st.save_flags;
     let from_rc = from_st.red_coins.clamp(0, 8) as u8;
     let req_100c = enforce_stage_barriers
         && tree.require_100c_first(&from_st)
@@ -2865,14 +2852,7 @@ pub(crate) fn try_analytical_rejoin(
     };
 
     let check_abort = |cur_st: &St, cur_sig: u16| -> bool {
-        let cap_switch_gained = ((cur_st.save_flags & 0x0E) & !(save_flags0 & 0x0E)) != 0;
-        let death_exit_ok = cur_st.lives >= 1 && (cur_st.stars > stars0 || cap_switch_gained);
-        if from_alive
-            && !death_exit_ok
-            && (!cur_st.alive()
-                || cur_st.lives < lives0
-                || crate::search::is_death_action(cur_st.action))
-        {
+        if from_alive && death_guard.route_failed(cur_st) {
             return true;
         }
         if req_100c && cur_st.stars > stars0 && !cur_st.has_star(from_st.course, 6) {
@@ -3038,9 +3018,7 @@ fn carry_and_repair(
         coin_sig = nsig;
         area_mask = namask;
         prev_level = cur_st.level;
-        let lives0 = cur_st.lives;
-        let stars0 = cur_st.stars;
-        let save_flags0 = cur_st.save_flags;
+        let death_guard = crate::search::DeathGuard::new(&cur_st);
         let mut off = 0u32;
         let mut zone_off = 0u32;
         let mut good_j = j;
@@ -3173,11 +3151,7 @@ fn carry_and_repair(
                 }
             }
             let z = crate::search::zone(&cur_st);
-            let cap_switch_gained = ((cur_st.save_flags & 0x0E) & !(save_flags0 & 0x0E)) != 0;
-            let death_exit_ok = cur_st.lives >= 1 && (cur_st.stars > stars0 || cap_switch_gained);
-            if !death_exit_ok
-                && (!cur_st.alive() || cur_st.lives < lives0 || crate::search::is_death_action(cur_st.action))
-            {
+            if death_guard.route_failed(&cur_st) {
                 diverged = true;
                 break;
             }

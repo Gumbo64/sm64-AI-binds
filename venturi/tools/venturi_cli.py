@@ -124,7 +124,9 @@ ACT_NAMES = {
     0x00001302: "STAR_DANCE_EXIT", 0x00001307: "STAR_DANCE_NO_EXIT", 0x00001909: "JUMBO_STAR_CUTSCENE",
     0x20001306: "READING_NPC_DIALOG", 0x20001305: "READING_AUTOMATIC_DIALOG", 0x00001308: "READING_SIGN",
     0x00001300: "DISAPPEARED", 0x00001904: "FALL_AFTER_STAR_GRAB",
-    0x00001327: "EXIT_AIRBORNE", 0x00001305: "EXIT_LAND_SAVE_DIALOG",
+    0x0100088C: "FREEFALL", 0x00001926: "EXIT_AIRBORNE", 0x00001327: "EXIT_LAND_SAVE_DIALOG",
+    0x00001928: "DEATH_EXIT", 0x0000192A: "SPECIAL_DEATH_EXIT", 0x0000192C: "FALLING_DEATH_EXIT",
+    0x00020467: "DEATH_EXIT_LAND", 0x00020460: "HARD_BACKWARD_GROUND_KB",
     0x00001924: "SPAWN_NO_SPIN_AIRBORNE", 0x00001925: "SPAWN_SPIN_AIRBORNE",
     0x300024D0: "BREASTSTROKE", 0x300024D1: "SWIMMING_END",
     0x20810446: "RIDING_SHELL_GROUND", 0x0281089A: "RIDING_SHELL_JUMP", 0x0081089B: "RIDING_SHELL_FALL",
@@ -425,6 +427,9 @@ class Emu:
             "dialog": st.dialog,
             "in_save_menu": st.in_save_menu(),
             "busy": bool(st.busy()),
+            "trial_busy": _trial_busy(st),
+            "delayed_warp_op": jc.read_i16(self.b, self.A["sDelayedWarpOp"]),
+            "delayed_warp_timer": jc.read_i16(self.b, self.A["sDelayedWarpTimer"]),
             "time_stop": st.time_stop,
             "mario_time_stop": bool(st.time_stop & jc.TIME_STOP_MARIO_AND_DOORS),
         }
@@ -1116,6 +1121,7 @@ def cmd_inspect(args):
                      f"yaw={s['yaw']} c={s['coins']} st={s['stars']} rng={s['rng']} gt={s['gt']} "
                      f"cameraSelectionFlags={s['cameraSelectionFlags']:#x} camera_yaw={s['camera_yaw']} "
                      f"ttc_speed={s['ttc_speed']} time_stop={s['time_stop']:#x} "
+                     f"dw_op={s['delayed_warp_op']} dw_timer={s['delayed_warp_timer']} hp={s['health']:#x} trial_busy={int(s['trial_busy'])} "
                      f"mario_time_stop={int(s['mario_time_stop'])} next_in={s['next_input']}")
         if s["expected_next_star"] is not None:
             lines.append(f"    expected_next_star={s['expected_next_star']}")
@@ -2767,12 +2773,22 @@ def _trial_busy(st):
     >>> st.action = 0x1371
     >>> _trial_busy(st)
     False
+    >>> st.time_stop, st.action = 0, 0x20467
+    >>> _trial_busy(st)
+    True
+    >>> st.action, st.prev_action = 0x20460, 0x192c
+    >>> _trial_busy(st)
+    True
+    >>> st.action = 0x0c400201
+    >>> _trial_busy(st)
+    False
     """
     if st.in_save_menu() or st.act_select or st.in_blocking_dialog():
         return True
     if st.action == 0x1371:  # ACT_IN_CANNON
         return False
-    return (st.play_mode != 0 or st.action == 0
+    return (st.play_mode != 0 or st.action in (0, 0x20467)
+            or (st.action == 0x20460 and st.prev_action == 0x192c)
             or (st.action & jc.ACT_GROUP_MASK) == jc.ACT_GROUP_CUTSCENE
             or bool(getattr(st, "time_stop", 0) & 0x02))  # TIME_STOP_ENABLED
 

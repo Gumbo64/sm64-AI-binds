@@ -234,7 +234,7 @@ pub(crate) struct Worker {
 pub(crate) fn is_death_action(act: u32) -> bool {
     matches!(
         act,
-        0x0002_0467 // ACT_DEATH_EXIT_LAND
+        obrrt_core::ACT_DEATH_EXIT_LAND
             | 0x3000_32C4 // ACT_DROWNING
             | 0x3000_32C7 // ACT_WATER_DEATH
             | 0x0002_1311 // ACT_STANDING_DEATH
@@ -246,14 +246,55 @@ pub(crate) fn is_death_action(act: u32) -> bool {
             | 0x0002_1317 // ACT_EATEN_BY_BUBBA
             | 0x0000_1928 // ACT_DEATH_EXIT
             | 0x0000_1929 // ACT_UNUSED_DEATH_EXIT
-            | 0x0000_192A // ACT_FALLING_DEATH_EXIT
-            | 0x0000_192C // ACT_SPECIAL_DEATH_EXIT
+            | 0x0000_192A // ACT_SPECIAL_DEATH_EXIT
+            | 0x0000_192C // ACT_FALLING_DEATH_EXIT
     )
 }
 
+/// Preserve the original progress guard across rollout boundaries. A live
+/// pending death warp is playable. A pickup made just before the source
+/// checkpoint also counts, but only for that single return to a hub.
+#[derive(Clone, Copy)]
+pub(crate) struct DeathGuard {
+    lives: i8,
+    stars: i16,
+    flags: u32,
+    pending_star: bool,
+}
+
+impl DeathGuard {
+    pub(crate) fn new(start: &St) -> Self {
+        Self {
+            lives: start.lives,
+            stars: start.stars,
+            flags: start.save_flags,
+            pending_star: start.death_warp_star_grabbed(),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn failed(self, st: &St) -> bool {
+        !st.alive() || self.route_failed(st)
+    }
+
+    /// Route objectives may credit an already banked star or cap during
+    /// zero-HP transition frames. Archive admission still requires life.
+    #[inline]
+    pub(crate) fn route_failed(self, st: &St) -> bool {
+        if st.alive() && st.lives >= self.lives && !is_death_action(st.action) {
+            return false;
+        }
+        let resumed_exit = self.pending_star
+            && st.lives >= self.lives.saturating_sub(1)
+            && (st.death_warp_star_grabbed() || matches!(st.level, 6 | 16 | 26));
+        let progress = st.stars > self.stars || st.save_flags & !self.flags & 0x0e != 0;
+        st.lives < 1 || !(progress || resumed_exit)
+    }
+}
+
 /// Plays `inputs` on `game`, which holds cell `src`'s state, keeping each
-/// key's first state that is new or faster. Always stops immediately if Mario
-/// dies, loses a life, or enters a death-exit action. With `stay`, also stops
+/// key's first state that is new or faster. Stops on an unsuccessful
+/// death (see [`DeathGuard`]). With `stay`, also stops
 /// when Mario leaves the zone he started in. With `every` false only the last
 /// state is keyed (the frames before are just played).
 #[allow(clippy::too_many_arguments)]
@@ -569,7 +610,7 @@ pub(crate) fn play_on_loaded_from_view<V: RolloutView>(
         obrrt_core::version::current(),
     );
     let start_alive = deaths && start_st.level != 1 && start_st.alive() && !is_death_action(start_st.action);
-    let start_lives = start_st.lives;
+    let death_guard = DeathGuard::new(&start_st);
     let mut entry_frames = meta.entry_frames;
     let (mut prev_level, mut coin_sig, mut area_mask) = ((start_zone / 256) as u16, meta.coin_sig, meta.area_mask);
     let start_coin_sig = coin_sig;
@@ -633,12 +674,7 @@ pub(crate) fn play_on_loaded_from_view<V: RolloutView>(
         last_star_fall = st.action == obrrt_core::layout::ACT_FALL_AFTER_STAR_GRAB;
         cur_pure_ts = is_pure_time_stop_cutscene(&st);
         let z = zone(&st);
-        let gained_star_or_cap = st.stars > start_st.stars
-            || ((st.save_flags & 0x0E) & !(start_st.save_flags & 0x0E)) != 0;
-        let died = start_alive
-            && (!st.alive()
-                || ((st.lives < start_lives || is_death_action(st.action))
-                    && (st.lives < 1 || !gained_star_or_cap)));
+        let died = start_alive && death_guard.failed(&st);
         let early_non_100c = enforce_barriers
             && deaths
             && tree.require_100c_first(&start_st)
@@ -791,12 +827,7 @@ pub(crate) fn play_on_loaded_from_view<V: RolloutView>(
             inputs.push(pad);
             let st = crate::speed::read_phase_state(game, frames, tree.objects, obrrt_core::version::current());
             let z = zone(&st);
-            let gained_star_or_cap = st.stars > start_st.stars
-                || ((st.save_flags & 0x0E) & !(start_st.save_flags & 0x0E)) != 0;
-            let died = start_alive
-                && (!st.alive()
-                    || ((st.lives < start_lives || is_death_action(st.action))
-                        && (st.lives < 1 || !gained_star_or_cap)));
+            let died = start_alive && death_guard.failed(&st);
             if died || view.premature_exit(&start_st, &st) {
                 inputs.truncate(t);
                 break;
@@ -1303,7 +1334,7 @@ pub(crate) fn play_guide_graft_view<V: RolloutView>(
             version,
         );
         let start_alive = start_st.level != 1 && start_st.alive() && !is_death_action(start_st.action);
-        let start_lives = start_st.lives;
+        let death_guard = DeathGuard::new(&start_st);
         let mut inputs = Vec::with_capacity(wait.saturating_add(max_frames.min(last.saturating_sub(start_idx)).min(4096)));
         let (mut found, mut seen, mut prev, mut entered) = (Vec::<Found>::new(), HashSet::new(), start_zone, false);
         let min_j = start_idx.min(last);
@@ -1409,12 +1440,7 @@ pub(crate) fn play_guide_graft_view<V: RolloutView>(
             coin_sig = nsig;
             area_mask = namask;
             prev_level = st.level;
-            let gained_star_or_cap = st.stars > start_st.stars
-                || ((st.save_flags & 0x0E) & !(start_st.save_flags & 0x0E)) != 0;
-            let died = start_alive
-                && (!st.alive()
-                    || ((st.lives < start_lives || is_death_action(st.action))
-                        && (st.lives < 1 || !gained_star_or_cap)));
+            let died = start_alive && death_guard.failed(&st);
             if died || view.premature_exit(&start_st, &st) {
                 inputs.truncate(step_t);
                 wait_ok = false;
@@ -1598,12 +1624,7 @@ pub(crate) fn play_guide_graft_view<V: RolloutView>(
                 && tree.tracks_coins(&st)
                 && should_enforce_coin_feasibility(view.trial_goal(), &start_st, start_coin_sig, &st)
                 && !objective_scattershot::objectives::coin_clusters::is_coin_feasible(&st, coin_sig);
-            let gained_star_or_cap = st.stars > start_st.stars
-                || ((st.save_flags & 0x0E) & !(start_st.save_flags & 0x0E)) != 0;
-            let died = start_alive
-                && (!st.alive()
-                    || ((st.lives < start_lives || is_death_action(st.action))
-                        && (st.lives < 1 || !gained_star_or_cap)));
+            let died = start_alive && death_guard.failed(&st);
             let early_non_100c = view.enforce_stage_barriers()
                 && tree.require_100c_first(&start_st)
                 && (1..=15).contains(&start_st.course)
@@ -1857,7 +1878,7 @@ pub(crate) fn play_guide_transplant_view<V: RolloutView>(
             version,
         );
         let start_alive = start_st.level != 1 && start_st.alive() && !is_death_action(start_st.action);
-        let start_lives = start_st.lives;
+        let death_guard = DeathGuard::new(&start_st);
         let min_j = start_idx.min(last);
         let mut j = min_j;
         let mut resync_cd = 0u32;
@@ -2043,12 +2064,7 @@ pub(crate) fn play_guide_transplant_view<V: RolloutView>(
                 && tree.tracks_coins(&st)
                 && should_enforce_coin_feasibility(view.trial_goal(), &start_st, start_coin_sig, &st)
                 && !objective_scattershot::objectives::coin_clusters::is_coin_feasible(&st, coin_sig);
-            let gained_star_or_cap = st.stars > start_st.stars
-                || ((st.save_flags & 0x0E) & !(start_st.save_flags & 0x0E)) != 0;
-            let died = start_alive
-                && (!st.alive()
-                    || ((st.lives < start_lives || is_death_action(st.action))
-                        && (st.lives < 1 || !gained_star_or_cap)));
+            let died = start_alive && death_guard.failed(&st);
             let early_non_100c = view.enforce_stage_barriers()
                 && tree.require_100c_first(&start_st)
                 && (1..=15).contains(&start_st.course)
@@ -2278,7 +2294,7 @@ pub(crate) fn play_press_through_with_guide_view<V: RolloutView>(
         let version = obrrt_core::version::current();
         let start_st = read_state(game, cell_frames, false);
         let start_alive = start_st.level != 1 && start_st.alive() && !is_death_action(start_st.action);
-        let start_lives = start_st.lives;
+        let death_guard = DeathGuard::new(&start_st);
         let corr_lim = cfg.speed.corridor.unwrap_or(500.0).clamp(450.0, 900.0);
 
         let mut inputs = Vec::with_capacity(press_pads.len().max(512).min(4096));
@@ -2373,12 +2389,7 @@ pub(crate) fn play_press_through_with_guide_view<V: RolloutView>(
             area_mask = namask;
             prev_level = st.level;
 
-            let gained_star_or_cap = st.stars > start_st.stars
-                || ((st.save_flags & 0x0E) & !(start_st.save_flags & 0x0E)) != 0;
-            let died = start_alive
-                && (!st.alive()
-                    || ((st.lives < start_lives || is_death_action(st.action))
-                        && (st.lives < 1 || !gained_star_or_cap)));
+            let died = start_alive && death_guard.failed(&st);
             if died || view.premature_exit(&start_st, &st) {
                 inputs.truncate(step_t);
                 break;
@@ -2535,7 +2546,7 @@ pub(crate) fn play_suffix_on_route_view<V: RolloutView>(
             version,
         );
         let start_alive = start_st.level != 1 && start_st.alive() && !is_death_action(start_st.action);
-        let start_lives = start_st.lives;
+        let death_guard = DeathGuard::new(&start_st);
         let pre_len = prefix.len();
         let mut inputs = Vec::with_capacity((pre_len + suffix.len()).min(4096));
         let (mut found, mut seen, mut prev, mut entered) = (Vec::<Found>::new(), HashSet::new(), start_zone, false);
@@ -2643,12 +2654,7 @@ pub(crate) fn play_suffix_on_route_view<V: RolloutView>(
                 && tree.tracks_coins(&st)
                 && should_enforce_coin_feasibility(view.trial_goal(), &start_st, start_coin_sig, &st)
                 && !objective_scattershot::objectives::coin_clusters::is_coin_feasible(&st, coin_sig);
-            let gained_star_or_cap = st.stars > start_st.stars
-                || ((st.save_flags & 0x0E) & !(start_st.save_flags & 0x0E)) != 0;
-            let died = start_alive
-                && (!st.alive()
-                    || ((st.lives < start_lives || is_death_action(st.action))
-                        && (st.lives < 1 || !gained_star_or_cap)));
+            let died = start_alive && death_guard.failed(&st);
             let early_non_100c = view.enforce_stage_barriers()
                 && tree.require_100c_first(&start_st)
                 && (1..=15).contains(&start_st.course)
@@ -2763,12 +2769,7 @@ pub(crate) fn play_suffix_on_route_view<V: RolloutView>(
                 && tree.tracks_coins(&st)
                 && should_enforce_coin_feasibility(view.trial_goal(), &start_st, start_coin_sig, &st)
                 && !objective_scattershot::objectives::coin_clusters::is_coin_feasible(&st, coin_sig);
-            let gained_star_or_cap = st.stars > start_st.stars
-                || ((st.save_flags & 0x0E) & !(start_st.save_flags & 0x0E)) != 0;
-            let died = start_alive
-                && (!st.alive()
-                    || ((st.lives < start_lives || is_death_action(st.action))
-                        && (st.lives < 1 || !gained_star_or_cap)));
+            let died = start_alive && death_guard.failed(&st);
             let early_non_100c = view.enforce_stage_barriers()
                 && tree.require_100c_first(&start_st)
                 && (1..=15).contains(&start_st.course)

@@ -171,6 +171,7 @@ LAKITU_yaw = 124
 
 MARIO_flags = 4
 MARIO_action = 12
+MARIO_prevAction = 16
 MARIO_actionState = 24
 MARIO_actionTimer = 26
 MARIO_faceAngle = 44
@@ -327,6 +328,8 @@ class FastState:
     def flags(self): return read_u32(self.base, self.A["gMarioStates"] + 4)
     @property
     def action(self): return read_u32(self.base, self.A["gMarioStates"] + MARIO_action)
+    @property
+    def prev_action(self): return read_u32(self.base, self.A["gMarioStates"] + MARIO_prevAction)
     @property
     def action_state(self): return read_u16(self.base, self.A["gMarioStates"] + MARIO_actionState)
     @property
