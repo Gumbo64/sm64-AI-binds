@@ -251,6 +251,10 @@ pub struct Inst {
 /// Top-level run-type directive/tech config separated from the bucketing `atlas`.
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct RunConfig {
+    /// Store global modal state in the reserved root fields 251..255.
+    /// A local Busy lens still takes priority when present.
+    #[serde(default)]
+    pub root_busy: bool,
     #[serde(default)]
     pub tech: Option<String>,
     #[serde(default)]
@@ -398,7 +402,8 @@ impl Tree {
             self.insts.iter().any(|i| i.obj.busy(st)),
             "a lens overrides `busy` without `can_be_busy`"
         );
-        lens || crate::objectives::busy::is_pure_time_stop_cutscene(st)
+        lens || (self.config.root_busy && !matches!(crate::objectives::busy::busy_kind(st), 0 | 7))
+            || crate::objectives::busy::is_pure_time_stop_cutscene(st)
             || st.action == obrrt_core::layout::ACT_FALL_AFTER_STAR_GRAB
     }
 
@@ -860,7 +865,8 @@ impl Tree {
         // alias and permanently dominate a later controllable `!busy` state at the same
         // `(x, y, z)` bucket when the active Stage has no `Busy` child (e.g. `Busy` was
         // only placed on a later Stage or omitted).
-        if self.busy(st) && !cx.key.iter().any(|(id, _, _)| self.busy_ids.contains(id)) {
+        // A cannon is interactive (not busy) but needs its own firing lane.
+        if (self.config.root_busy || self.busy(st)) && !cx.key.iter().any(|(id, _, _)| self.busy_ids.contains(id)) {
             let bk = crate::objectives::busy::busy_kind(st);
             if bk != 0 {
                 cx.key.push((0, 251, bk));

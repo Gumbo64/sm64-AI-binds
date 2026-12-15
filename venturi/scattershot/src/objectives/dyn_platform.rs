@@ -66,16 +66,42 @@ impl DynPlatformRide {
             .iter()
             .filter(|o| self.slot.is_none_or(|n| n == o.slot) && o.bhv_name() == self.behavior)
             .min_by(|a, b| dist(s.pos, a.pos).total_cmp(&dist(s.pos, b.pos)))?;
-        if matches!(o.bhv_name(), "bhvWhompKingBoss" | "bhvSmallWhomp") && o.action >= 8
-            || o.bhv_name() == "bhvPlatformOnTrack" && matches!(o.action, 0 | 1 | 4)
-        {
-            return None;
-        }
-        if dist(s.pos, o.pos).min(dist(s.pos, self.dest)) > self.max_dist {
+        // A nearby destination alone says nothing about the phase of a
+        // remote lift. Keep elevator keys local to the moving object.
+        let lift = matches!(o.bhv_name(), "bhvTTCElevator" | "bhvHmcElevatorPlatform");
+        if dist(s.pos, o.pos) > self.max_dist && (lift || dist(s.pos, self.dest) > self.max_dist) {
             return None;
         }
         let [x, y, z] = sub(self.dest, s.pos);
         let arrived = x * x + z * z < self.dest_radius.powi(2) && y.abs() <= 350.;
+        if matches!(o.bhv_name(), "bhvWhompKingBoss" | "bhvSmallWhomp") && o.action >= 8 {
+            return None;
+        }
+        if o.bhv_name() == "bhvPlatformOnTrack" && matches!(o.action, 0 | 1 | 4) {
+            // A direct transfer can reach a second, live carpet without ever
+            // riding the source. Never credit empty space at the destination.
+            if o.action != 1 || dist(s.pos, self.dest) > 2. * self.dest_radius {
+                return None;
+            }
+            let live = s.objects().iter().any(|other| {
+                other.slot != o.slot
+                    && other.bhv_name() == "bhvPlatformOnTrack"
+                    && matches!(other.action, 1..=3)
+                    && dist(other.pos, self.dest) <= self.dest_radius
+            });
+            if !live {
+                return None;
+            }
+            return if arrived {
+                Some(8)
+            } else {
+                (s.action_has(ACT_FLAG_AIR) && s.vel[0] * x + s.vel[2] * z > 0.).then_some(7)
+            };
+        }
+        // The upper HMC maze crosses the lift shaft far above the landing.
+        if o.bhv_name() == "bhvHmcElevatorPlatform" && y < -self.max_dist {
+            return None;
+        }
         let air = s.action_has(ACT_FLAG_AIR);
         let aboard = !air && s.floor_obj == Some(o.slot) && (s.pos[1] - s.floor_y).abs() <= 5.;
         let toward = air && s.vel[0] * x + s.vel[2] * z > 0.;

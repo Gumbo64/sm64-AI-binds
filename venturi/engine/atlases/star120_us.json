@@ -3,6 +3,7 @@
   "version": "us",
   "doc": "Full 120-star US (NTSC-U / 7310M) atlas with US pre-painting RngLens target seeds and loop-hardened stages.",
   "config": {
+    "root_busy": true,
     "tech": "all",
     "tech_explore": "all,-movement,hyperwalk,blj,safeland,lllvolcano,fastexit,rnggrind,rngdustburn,bljany,thiblj,vcutmsblj",
     "exclude_directives": [
@@ -106,11 +107,6 @@
       "key_course_stars": true
     },
     "children": [
-      {
-        "kind": "Busy",
-        "name": "Busy",
-        "params": {}
-      },
       {
         "kind": "DialogOption",
         "name": "Dialog",
@@ -360,7 +356,7 @@
                 0,
                 1
               ],
-              "radius": 1600
+              "radius": 1050
             }
           },
           {
@@ -492,7 +488,7 @@
               "near_bhv": [
                 "bhvBooCage"
               ],
-              "near_radius": 500.0
+              "near_radius": 800.0
             }
           }
         ]
@@ -591,7 +587,7 @@
             "kind": "SnowmanFinish",
             "name": "CCMSnowmanFinish",
             "params": {
-              "max_dist": 1200,
+              "max_dist": 300,
               "max_bucket": 3
             }
           }
@@ -1436,14 +1432,6 @@
             }
           },
           {
-            "kind": "PostPound",
-            "name": "BoBChompPost",
-            "params": {
-              "level": 9,
-              "max_dist": 1400
-            }
-          },
-          {
             "kind": "KoopaRaceReachFlag",
             "name": "BoBKoopaRace",
             "params": {
@@ -1543,14 +1531,14 @@
               "bhv": [
                 "bhvHiddenStarTrigger"
               ],
-              "radius": 1400.0
+              "radius": 1900.0
             },
             "children": [
               {
                 "kind": "SecretTriggerTouch",
                 "name": "BoBSecretTouch",
                 "params": {
-                  "step": 600,
+                  "step": 800,
                   "emit_pos": false
                 }
               }
@@ -1945,16 +1933,22 @@
             "name": "BBHMovingPlats",
             "params": {
               "center": [
-                1900.0,
-                750.0,
-                1400.0
+                -205.0,
+                -2560.0,
+                205.0
               ],
-              "radius": 2100.0,
-              "phase_step": 30,
+              "radius": 1500.0,
+              "phase_step": 64,
               "phase_bins": 8,
               "level": 4,
-              "area": 1
-            }
+              "area": 1,
+              "gate_near_bhv": "bhvMerryGoRound",
+              "gate_near_radius": 1500.0,
+              "silent_if_star": [
+                "BBH:2"
+              ]
+            },
+            "doc": "Basement merry-go-round. Eight sectors of its 512-frame revolution while approaching the second star."
           },
           {
             "kind": "RngLens",
@@ -2347,13 +2341,6 @@
         },
         "children": [
           {
-            "kind": "CapState",
-            "name": "DDDCap",
-            "params": {
-              "timer_step": 150
-            }
-          },
-          {
             "kind": "StarCollect",
             "name": "DDDStarA1",
             "params": {
@@ -2507,25 +2494,6 @@
               {
                 "kind": "WaterRingSwimThrough",
                 "name": "DDDJetRings",
-                "params": {
-                  "step": 350
-                }
-              }
-            ]
-          },
-          {
-            "kind": "Near",
-            "name": "DDDPoleNear",
-            "params": {
-              "bhv": [
-                "bhvDDDPole"
-              ],
-              "radius": 900.0
-            },
-            "children": [
-              {
-                "kind": "PoleClimb",
-                "name": "DDDPoles",
                 "params": {
                   "step": 350
                 }
@@ -2916,21 +2884,6 @@
         },
         "children": [
           {
-            "kind": "CapState",
-            "name": "HMCCap",
-            "params": {
-              "timer_step": 150
-            }
-          },
-          {
-            "kind": "PurpleSwitchPress",
-            "name": "HMCPurpleSwitch",
-            "params": {
-              "step": 600,
-              "max_dist": 1200
-            }
-          },
-          {
             "kind": "BlueSwitchLens",
             "name": "HMCBlueSwitch",
             "params": {
@@ -2945,7 +2898,7 @@
             "name": "HMCStar",
             "params": {
               "step": 600,
-              "max_dist": 1200,
+              "max_dist": 800,
               "emit_pos": false
             }
           },
@@ -3025,7 +2978,8 @@
                     ]
                   }
                 }
-              ]
+              ],
+              "gate_max_coins": 0
             },
             "children": [
               {
@@ -3065,25 +3019,6 @@
             "kind": "MrICircle",
             "name": "HMCMrI",
             "params": {}
-          },
-          {
-            "kind": "Near",
-            "name": "HMCPoleNear",
-            "params": {
-              "bhv": [
-                "bhvPoleGrabbing"
-              ],
-              "radius": 800.0
-            },
-            "children": [
-              {
-                "kind": "PoleClimb",
-                "name": "HMCPoles",
-                "params": {
-                  "step": 350
-                }
-              }
-            ]
           },
           {
             "kind": "PhaseLens",
@@ -3762,33 +3697,6 @@
             }
           },
           {
-            "kind": "Near",
-            "name": "SSLShellNear",
-            "params": {
-              "bhv": [
-                "bhvKoopaShell"
-              ],
-              "radius": 1000.0
-            },
-            "children": [
-              {
-                "kind": "ShellRide",
-                "name": "SSLShell",
-                "params": {
-                  "step": 350
-                }
-              }
-            ]
-          },
-          {
-            "kind": "SquishState",
-            "name": "SSLSquish",
-            "params": {
-              "level": 8,
-              "area": 1
-            }
-          },
-          {
             "kind": "SSLPokeyBlueCoinImmune",
             "name": "SSLPokeyBlueCoinImmune",
             "doc": "v113: Pokey blue-coin loot (bhvBlueCoinJumping) is RNG-immune only while oAction==0 (<=15f after spawn). <=3v (0 aged/fragile, 1 fresh/immune, 2 dying Pokey part or fresh coin <=150u), zero grid; silent outside L8A1, after SSL:7, or with no dying Pokey part / live blue coin within 600u.",
@@ -3796,7 +3704,8 @@
               "level": 8,
               "area": 1,
               "radius": 600.0,
-              "grab_radius": 150.0
+              "grab_radius": 150.0,
+              "part_radius": 420.0
             }
           },
           {
@@ -4457,7 +4366,7 @@
             "params": {
               "bhv": "bhvToadMessage",
               "step": 350,
-              "max_dist": 900,
+              "max_dist": 600,
               "key_holding": false
             }
           },
@@ -4477,7 +4386,7 @@
             "params": {
               "min": [
                 -960.0,
-                1400.0,
+                1500.0,
                 -480.0
               ],
               "max": [
@@ -4840,7 +4749,7 @@
             "name": "TTMStar",
             "params": {
               "step": 600,
-              "max_dist": 1200,
+              "max_dist": 900,
               "emit_pos": false
             }
           },
@@ -5106,6 +5015,13 @@
         "params": {
           "bound_directives": [
             {
+              "kind": "Inverse::Cannon",
+              "weight": 4.0,
+              "target": {
+                "kind": "ActiveStar"
+              }
+            },
+            {
               "kind": "Inverse::GoTo",
               "weight": 3.0,
               "target": {
@@ -5193,13 +5109,15 @@
               ],
               "max_count": 5,
               "level": 13,
-              "area": 2,
+              "area": 1,
               "star_missing": [
                 13,
                 1
-              ]
+              ],
+              "gate_near_bhv": "bhvFirePiranhaPlant",
+              "gate_near_radius": 1400
             },
-            "doc": "THI S1 giant piranha plants (Huge Island L13A2 only); silent in Tiny Island and after S1 collected."
+            "doc": "Huge Island is L13A1. Count the plants only near the S1 fight before collection."
           },
           {
             "kind": "FirePiranhaHit",
@@ -5333,7 +5251,7 @@
             "name": "THIHyperWalk",
             "doc": "Preserves post-BLJ hyperspeed walking/air buckets (|fv|>=100) across THI Huge Island (<=12v).",
             "params": {
-              "min_speed": 100.0,
+              "min_speed": 300.0,
               "speed_step": 150.0,
               "grid_log2": 0,
               "yaw_sectors": 0
@@ -5382,23 +5300,6 @@
               "rng_buckets": 12,
               "gt_mod": 0,
               "target_seeds_file": "basins/us_thi100c_rel1635.json"
-            }
-          },
-          {
-            "kind": "CannonFire",
-            "name": "THICannonFire",
-            "params": {
-              "yaw_sectors": 0,
-              "pitch_sectors": 0,
-              "bound_directives": [
-                {
-                  "kind": "Inverse::Cannon",
-                  "weight": 4.0,
-                  "target": {
-                    "kind": "ActiveStar"
-                  }
-                }
-              ]
             }
           }
         ]
@@ -6366,27 +6267,6 @@
             }
           },
           {
-            "kind": "NpcTalk",
-            "name": "WDWCannonBuddy",
-            "params": {
-              "bhv": [
-                "bhvBobombBuddyOpensCannon"
-              ],
-              "max_dist": 1000,
-              "step": 350
-            }
-          },
-          {
-            "kind": "CannonFire",
-            "name": "WDWCannonFire",
-            "params": {}
-          },
-          {
-            "kind": "CannonFlight",
-            "name": "WDWCannonFlight",
-            "params": {}
-          },
-          {
             "kind": "ObjectCount",
             "name": "WDWCannonClosed",
             "params": {
@@ -6397,19 +6277,6 @@
               "silent_if_star": [
                 "WDW:3"
               ]
-            }
-          },
-          {
-            "kind": "CannonEnter",
-            "name": "WDWCannonEnter",
-            "params": {}
-          },
-          {
-            "kind": "SquishState",
-            "name": "WDWSquish",
-            "params": {
-              "level": 11,
-              "area": 1
             }
           },
           {
@@ -6518,23 +6385,6 @@
         },
         "children": [
           {
-            "kind": "BlueSwitchLens",
-            "name": "WDWTownBlueSwitch",
-            "params": {
-              "level": 11,
-              "area": 2,
-              "coin_tiers": 3,
-              "coin_step": 2
-            }
-          },
-          {
-            "kind": "CapState",
-            "name": "WDWTownCap",
-            "params": {
-              "timer_step": 150
-            }
-          },
-          {
             "kind": "ObjectCount",
             "name": "WDWTownBoxes",
             "params": {
@@ -6582,14 +6432,6 @@
             }
           },
           {
-            "kind": "SquishState",
-            "name": "WDWTownSquish",
-            "params": {
-              "level": 11,
-              "area": 2
-            }
-          },
-          {
             "kind": "RngLens",
             "name": "US_WDW100c_MidRel1200_Rng",
             "doc": "Mid-level RNG decomposition for US WDW:100c at rel=1200 (f=110807, L11A2, 75c): 1/2049 (0.05%) pass vs 1.54% at entry; 100% RNG-invariant from rel=1215.",
@@ -6620,6 +6462,13 @@
         "doc": "Phase 3 (Visits #94-99): Rainbow Ride (100c+S6, 8r, PhaseLens carpet boarding; S2 Carpet BLJ PU(-2,0) y>=2051 slot=161 gate + GP roof cancel; 100c/S4 17f ledge-skip pockets).",
         "params": {
           "bound_directives": [
+            {
+              "kind": "Inverse::Cannon",
+              "weight": 4.0,
+              "target": {
+                "kind": "ActiveStar"
+              }
+            },
             {
               "kind": "Inverse::Wallkick",
               "weight": 2,
@@ -6929,21 +6778,6 @@
             }
           },
           {
-            "kind": "CannonFire",
-            "name": "RRCannonFire",
-            "params": {
-              "bound_directives": [
-                {
-                  "kind": "Inverse::Cannon",
-                  "weight": 4.0,
-                  "target": {
-                    "kind": "ActiveStar"
-                  }
-                }
-              ]
-            }
-          },
-          {
             "kind": "Near",
             "name": "RRCarpetNear",
             "params": {
@@ -7007,7 +6841,7 @@
               "bhv": [
                 "bhvPoleGrabbing"
               ],
-              "radius": 750.0
+              "radius": 600.0
             },
             "children": [
               {
@@ -7020,27 +6854,12 @@
             ]
           },
           {
-            "kind": "CannonFlight",
-            "name": "RRCannonFlight",
-            "params": {
-              "flight_step": 500.0
-            }
-          },
-          {
             "kind": "NpcTalk",
             "name": "RRCannonBuddy",
             "params": {
               "bhv": "bhvBobombBuddyOpensCannon",
               "max_dist": 1000,
               "step": 350
-            }
-          },
-          {
-            "kind": "SquishState",
-            "name": "RRSquish",
-            "params": {
-              "level": 15,
-              "area": 1
             }
           },
           {
@@ -7553,7 +7372,6 @@
             "params": {
               "level": 14, "area": 1, "grid_log2": 0,
               "behavior": "bhvTTCElevator",
-              "gate_near_bhv": "bhvTTCElevator", "gate_near_radius": 1200,
               "dest": [200, -1400, -600], "dest_radius": 250, "max_dist": 1200,
               "silent_if_star": ["TTC:7"],
               "bound_directives": [
@@ -7701,11 +7519,14 @@
             "name": "WMotRCap",
             "params": {
               "level": 31,
-              "timer_step": 150,
-              "expiring_below": 450,
-              "max_tiers": 3
+              "timer_step": 500,
+              "expiring_below": 1100,
+              "max_tiers": 3,
+              "silent_if_star": [
+                "WMOTR:1"
+              ]
             },
-            "doc": "v90 debloat: was 219,448 cells / 12v (wing worn in every WMotR cell x 1800/150 timer bins). Now silent until the last 450f of wing time, <=3 tiers, WMotR only."
+            "doc": "Track the last third of the flight before the red star. The final spawn cutscene freezes the wing timer near 950."
           },
           {
             "kind": "StarCollect",

@@ -140,6 +140,7 @@ fn bench_lens_scans() -> Result<()> {
     let busy_all = ns_per(n, |i| {
         let st = state(i);
         tree.insts.iter().any(|x| x.obj.busy(st))
+            || (tree.config.root_busy && !matches!(objective_scattershot::objectives::busy::busy_kind(st), 0 | 7))
             || objective_scattershot::objectives::busy::is_pure_time_stop_cutscene(st)
             || st.action == obrrt_core::layout::ACT_FALL_AFTER_STAR_GRAB
     });
@@ -204,7 +205,8 @@ fn fast_lens_scans_match_asking_every_lens_in_every_atlas() -> Result<()> {
         let (mut busy, mut coins) = (0, 0);
         for s in &states {
             let lens_busy = tree.insts.iter().any(|i| i.obj.busy(s));
-            let extra = objective_scattershot::objectives::busy::is_pure_time_stop_cutscene(s)
+            let extra = (tree.config.root_busy && !matches!(objective_scattershot::objectives::busy::busy_kind(s), 0 | 7))
+                || objective_scattershot::objectives::busy::is_pure_time_stop_cutscene(s)
                 || s.action == obrrt_core::layout::ACT_FALL_AFTER_STAR_GRAB;
             assert_eq!(tree.busy(s), lens_busy || extra, "{} busy", path.display());
             let all = tree.insts.iter().any(|i| i.obj.tracks_coins(s));

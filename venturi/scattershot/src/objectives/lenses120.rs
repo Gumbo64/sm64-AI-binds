@@ -4704,6 +4704,9 @@ pub struct SSLPokeyBlueCoinImmune {
     /// Scope around Mario (default `600u`).
     #[serde(default = "default_pokey_coin_radius")]
     pub radius: f32,
+    /// Limit the transient dying body part independently of actual loot.
+    #[serde(default)]
+    pub part_radius: Option<f32>,
     /// "Immediate grab" distance for a fresh coin (default `150u`).
     #[serde(default = "default_pokey_coin_grab")]
     pub grab_radius: f32,
@@ -4788,7 +4791,7 @@ impl SSLPokeyBlueCoinImmune {
                 continue;
             }
             let v = if Some(o.bhv) == part {
-                if o.action != POKEY_PART_DYING {
+                if o.action != POKEY_PART_DYING || self.part_radius.is_some_and(|r| d > r) {
                     continue;
                 }
                 2

@@ -1249,7 +1249,9 @@ impl Archive {
             if fld == 10 && val > 0 && self.boss_ids.get(oid as usize).copied().unwrap_or(false) {
                 (oid, 98u8, 1i32).hash(&mut h);
             }
-            if fld == 0 && val == 7 && self.busy_ids.get(oid as usize).copied().unwrap_or(false) {
+            if val == 7 && ((oid == 0 && fld == 251)
+                || (fld == 0 && self.busy_ids.get(oid as usize).copied().unwrap_or(false)))
+            {
                 (oid, 97u8, 1i32).hash(&mut h);
             }
         }
@@ -2573,6 +2575,7 @@ impl Archive {
                     4 => rc = e.2,
                     5 => hold = hold.max(e.2),
                     6 => ddd = e.2,
+                    251 if e.2 == 7 => switch_bonus = switch_bonus.max(35),
                     _ => {}
                 }
             } else {
