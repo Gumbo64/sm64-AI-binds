@@ -786,8 +786,11 @@ const BITS_LIP_Z: f32 = -3096.0; // front wall at -3146, ground collision radius
 const BITS_RUNWAY_Y: f32 = 5018.0;
 const BITS_FAST_FALL_Y: f32 = BITS_WARP[1] + 75.0; // one terminal-velocity step left
 
-// At the lip a normal jump starts with vy = 42 + fv/4. A further long
-// jump starts with positive vy and sails over the opening instead.
+// A normal jump starts with vy = 42 + fv/4. To warp on the second
+// frame we must drop to 4888 on the first, requiring at least 688 speed.
+const BITS_FAST_SPEED: f32 = 4.0 * (BITS_RUNWAY_Y + 42.0 - BITS_FAST_FALL_Y);
+
+// A further long jump starts with positive vy and sails over the opening.
 fn bits_release(s: &St, genome: GamePad) -> Option<GamePad> {
     if s.stars < 70 || s.level as u32 != LEVEL_CASTLE || s.area != 2
         || s.forward_vel > -600.0 || s.pos[1] < 3900.0 || s.pos[2] > 1100.0
@@ -796,10 +799,11 @@ fn bits_release(s: &St, genome: GamePad) -> Option<GamePad> {
         return None;
     }
     if s.action == blj::ACT_LONG_JUMP_LAND {
-        // Neutral preserves speed. A nonzero stick costs 2% per landing
-        // frame, useful for fine adjustment before the last two turns.
+        // Each moving-stick landing costs 2%. Reserve another 1.1
+        // per walking turn so a fast chain can still clear the drop.
         if s.action_timer < 5 {
-            return Some(if genome.stick_y > 80 {
+            let can_brake = -s.forward_vel * 0.98 >= BITS_FAST_SPEED + 2.0 * 1.1;
+            return Some(if can_brake && genome.stick_y > 80 {
                 GamePad::new(Z_TRIG, genome.stick_x, genome.stick_y)
             } else {
                 GamePad::new(Z_TRIG, 0, 0)
@@ -813,7 +817,9 @@ fn bits_release(s: &St, genome: GamePad) -> Option<GamePad> {
     // lateral adjustment for quarter-step wall contacts on either side.
     let mut target = BITS_WARP;
     target[0] += genome.stick_x as f32 * 0.5;
-    let yaw = if jump { s.yaw as i32 } else { blj::yaw_to(target, s.pos) };
+    // On the jump the facing is fixed, but the air stick can still
+    // steer sideways. Aim the first quarter-step back into the shaft.
+    let yaw = if jump { blj::yaw_to(s.pos, target) } else { blj::yaw_to(target, s.pos) };
     let (x, y) = blj::stick_along(s, yaw);
     Some(GamePad::new(if jump { A_BUTTON | Z_TRIG } else { Z_TRIG }, x, y))
 }
@@ -958,6 +964,33 @@ mod endless_stairs_tests {
         assert_eq!(pad(&s).button, A_BUTTON | Z_TRIG);
         s.stars = 16;
         assert!(bits_release(&s, GamePad::new(0, 0, 0)).is_none());
+    }
+
+    #[test]
+    fn open_stairs_keep_two_turns_of_speed_in_reserve() {
+        let mut s = st(LEVEL_CASTLE, 2, [-359.0, 4019.0, 889.0], blj::ACT_LONG_JUMP_LAND);
+        s.stars = 119;
+        let brake = GamePad::new(0, 0, 127);
+        s.forward_vel = -690.4;
+        assert_eq!(bits_release(&s, brake).unwrap().stick_y, 0);
+        s.forward_vel = -710.0;
+        assert_eq!(bits_release(&s, brake).unwrap().stick_y, 127);
+    }
+
+    #[test]
+    fn slide_yaw_is_tunable_only_on_open_stairs() {
+        let mut s = st(LEVEL_CASTLE, 2, [-210.0, 3174.0, 2580.0], ACT_WALKING);
+        s.forward_vel = 11.0;
+        s.cam_yaw = 0;
+        s.yaw = 0;
+        let overlay = EndlessStairsBlj.pad_overlay().unwrap();
+        let launch = |s: &St, x| overlay.pad_keyed(std::slice::from_ref(s), &[], GamePad::new(0, x, 0));
+        s.stars = 119;
+        let (right, key) = launch(&s, 120);
+        assert!(key && right.button == Z_TRIG && right.stick_x > 0);
+        assert!(launch(&s, -120).0.stick_x < 0);
+        s.stars = 16;
+        assert_eq!(launch(&s, 120).0.stick_x, 0);
     }
 
     #[test]
@@ -1117,7 +1150,18 @@ impl Objective for EndlessStairsBlj {
             if let Some(pad) = bits_release(traj.last().unwrap(), genome) {
                 return (pad, true);
             }
-            chain.pad_keyed(traj, played, genome)
+            let (pad, key) = chain.pad_keyed(traj, played, genome);
+            let s = traj.last().unwrap();
+            // The initial slide sets yaw for the entire chain. Allow
+            // one walking turn either side of downhill on open stairs.
+            if s.stars >= 70 && s.action == super::hyperbuild::ACT_WALKING
+                && pad.button == Z_TRIG && s.forward_vel >= 10.5
+            {
+                let yaw = ENDLESS_YAW + i32::from(genome.stick_x) * 16;
+                let (x, y) = blj::stick_along(s, yaw);
+                return (GamePad::new(Z_TRIG, x, y), true);
+            }
+            (pad, key)
         }))
     }
     fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
