@@ -777,6 +777,64 @@ const ENDLESS_TARGET_FV: f32 = 670.0;
 const BITS_WARP: [f32; 3] = [-230.0, 4813.0, -3352.0];
 const ENDLESS_YAW: i32 = 0; // facing +Z downhill on the Endless Stairs
 
+// Area 2 collision: the warp floor is 205 units square, 205 below the runway.
+fn in_bits_shaft([x, _, z]: [f32; 3]) -> bool {
+    (-332.0..=-127.0).contains(&x) && (-3453.0..=-3248.0).contains(&z)
+}
+
+const BITS_LIP_Z: f32 = -3096.0; // front wall at -3146, ground collision radius 50
+const BITS_RUNWAY_Y: f32 = 5018.0;
+const BITS_FAST_FALL_Y: f32 = BITS_WARP[1] + 75.0; // one terminal-velocity step left
+
+// At the lip a normal jump starts with vy = 42 + fv/4. A further long
+// jump starts with positive vy and sails over the opening instead.
+fn bits_release(s: &St, genome: GamePad) -> Option<GamePad> {
+    if s.stars < 70 || s.level as u32 != LEVEL_CASTLE || s.area != 2
+        || s.forward_vel > -600.0 || s.pos[1] < 3900.0 || s.pos[2] > 1100.0
+        || s.pos[2] < BITS_LIP_Z - 5.0
+    {
+        return None;
+    }
+    if s.action == blj::ACT_LONG_JUMP_LAND {
+        // Neutral preserves speed. A nonzero stick costs 2% per landing
+        // frame, useful for fine adjustment before the last two turns.
+        if s.action_timer < 5 {
+            return Some(if genome.stick_y > 80 {
+                GamePad::new(Z_TRIG, genome.stick_x, genome.stick_y)
+            } else {
+                GamePad::new(Z_TRIG, 0, 0)
+            });
+        }
+    } else if s.action != super::hyperbuild::ACT_WALKING {
+        return None;
+    }
+    let jump = s.pos[2] <= BITS_LIP_Z + 24.0 && (s.pos[0] - BITS_WARP[0]).abs() <= 160.0;
+    // Face away from the shaft while walking backwards. Keep a small
+    // lateral adjustment for quarter-step wall contacts on either side.
+    let mut target = BITS_WARP;
+    target[0] += genome.stick_x as f32 * 0.5;
+    let yaw = if jump { s.yaw as i32 } else { blj::yaw_to(target, s.pos) };
+    let (x, y) = blj::stick_along(s, yaw);
+    Some(GamePad::new(if jump { A_BUTTON | Z_TRIG } else { Z_TRIG }, x, y))
+}
+
+fn bits_entry_eta(s: &St) -> Eta {
+    if in_bits_shaft(s.pos) && s.pos[1] < BITS_RUNWAY_Y {
+        if s.action == 0x0000_1300 { // ACT_DISAPPEARED on the warp floor
+            return Eta::Done;
+        }
+        let drop = (s.pos[1] - BITS_WARP[1]).max(0.0);
+        return Eta::Frames(1.0 + (drop / 75.0).ceil() as f64);
+    }
+    let speed = (-s.forward_vel).max(0.0);
+    let travel = (s.pos[2] - BITS_LIP_Z).abs() / speed.max(32.0);
+    let launch_y = BITS_RUNWAY_Y + 42.0 - speed * 0.25;
+    let miss = (s.pos[0] - BITS_WARP[0]).abs();
+    let penalty = (launch_y - BITS_FAST_FALL_Y).max(0.0) / 25.0
+        + (miss - 100.0).max(0.0) / 100.0 + (s.pos[1] - BITS_RUNWAY_Y).abs() / 50.0;
+    Eta::Frames(5.0 + (travel + penalty) as f64)
+}
+
 pub struct EndlessStairsBlj;
 
 impl EndlessStairsBlj {
@@ -784,11 +842,11 @@ impl EndlessStairsBlj {
         s.level as u32 == LEVEL_CASTLE
             && s.area == 2
             && s.has_key_2()
-            && !at_bits_top(s)
+            && (!at_bits_top(s) || (s.stars >= 70 && s.forward_vel < -100.0))
             && (-900.0..=500.0).contains(&s.pos[0])
             && s.pos[1] >= 3050.0
             && s.pos[2] < 3650.0
-            && s.pos[2] > -2400.0
+            && s.pos[2] > if s.stars >= 70 { BITS_LIP_Z - 5.0 } else { -2400.0 }
             && s.controllable()
     }
 }
@@ -855,6 +913,51 @@ mod endless_stairs_tests {
             e670 < e420 - 2.0,
             "pumping to fv=-670 ({e670:.2}) must strictly beat fv=-420 ({e420:.2})"
         );
+    }
+
+    #[test]
+    fn open_stairs_reward_the_drop_and_require_the_warp() {
+        let mut s = st(LEVEL_CASTLE, 2, [-324.0, 5018.0, -3096.0], ACT_WALKING);
+        s.stars = 119;
+        s.forward_vel = -657.0;
+        s.save_flags = obrrt_core::layout::SAVE_FLAG_UNLOCKED_UPSTAIRS_DOOR;
+        let eta = |p: &St| EndlessStairsBlj.eta(p, p, &mut Mem::default());
+        assert!(EndlessStairsBlj::applies(&s));
+        let lip = eta(&s).frames();
+        s.pos = [-267.0, 4895.7, -3403.0];
+        s.action = 0x0300_0880;
+        let slow = eta(&s).frames();
+        s.pos[1] = 4888.0;
+        let fast = eta(&s).frames();
+        assert!(lip > slow && slow > fast && fast > 0.0);
+        s.pos[0] = -640.0;
+        assert!(eta(&s).frames() > slow);
+        s.pos = [-267.0, 4813.0, -3403.0];
+        s.action = 0x0000_1300;
+        assert_eq!(eta(&s), Eta::Done);
+        s.pos = [-247.0, 5120.0, -3463.0];
+        assert!(!eta(&s).done());
+        s.stars = 16;
+        assert_eq!(eta(&s), Eta::Done);
+    }
+
+    #[test]
+    fn open_stairs_release_preserves_speed_then_turns_and_jumps() {
+        let mut s = st(LEVEL_CASTLE, 2, [-359.0, 4019.0, 890.0], blj::ACT_LONG_JUMP_LAND);
+        s.stars = 119;
+        s.forward_vel = -690.0;
+        let pad = |s: &St| bits_release(s, GamePad::new(0, 0, 0)).unwrap();
+        assert_eq!(pad(&s).button, Z_TRIG);
+        assert_eq!(pad(&s).stick_y, 0);
+        s.action_timer = 5;
+        s.pos = [-480.0, 5018.0, -1826.0];
+        s.cam_yaw = 0;
+        assert!(pad(&s).stick_x < 0);
+        s.action = ACT_WALKING;
+        s.pos = [-324.0, 5018.0, -3096.0];
+        assert_eq!(pad(&s).button, A_BUTTON | Z_TRIG);
+        s.stars = 16;
+        assert!(bits_release(&s, GamePad::new(0, 0, 0)).is_none());
     }
 
     #[test]
@@ -982,17 +1085,26 @@ impl Objective for EndlessStairsBlj {
     fn kinship(&self) -> u32 { 10 }
     fn success_value(&self) -> f64 { 20.0 }
     fn eta(&self, s: &St, _start: &St, mem: &mut Mem) -> Eta {
-        if s.level as u32 == LEVEL_BITS || (at_bits_top(s) && s.alive()) {
+        if s.level as u32 == LEVEL_BITS && s.alive() {
             return Eta::Done;
         }
         if s.level as u32 != LEVEL_CASTLE || s.area != 2 || !s.alive() {
             return Eta::Lost;
         }
+        // A skip only needs to beat the stairs loop. On open stairs
+        // continue through the runway until the actual pit warp.
+        if at_bits_top(s) && s.stars < 70 {
+            return Eta::Done;
+        }
+        if s.stars >= 70 && s.pos[1] >= 4600.0 && s.pos[2] < -1100.0 {
+            return bits_entry_eta(s);
+        }
         let sp = blj::chain_step(s, mem);
         if blj::long_jumping(s) {
-            if let Some(q_eta) = qstep_clip_eta(s.pos[2] - (-2500.0), s.yaw as i32, ENDLESS_YAW, s.forward_vel, ENDLESS_TARGET_FV) {
+            let end_z = if s.stars >= 70 { BITS_LIP_Z } else { -2500.0 };
+            if let Some(q_eta) = qstep_clip_eta(s.pos[2] - end_z, s.yaw as i32, ENDLESS_YAW, s.forward_vel, ENDLESS_TARGET_FV) {
                 let bonus = if sp >= 120.0 && s.pos[2] < 2600.0 { 0.0 } else { 12.0 };
-                return Eta::Frames(q_eta + bonus);
+                return Eta::Frames(q_eta + bonus + if s.stars >= 70 { 8.0 } else { 0.0 });
             }
         }
         let pre = pre_point(ENDLESS_START, ENDLESS_YAW, 40.0);
@@ -1000,7 +1112,13 @@ impl Objective for EndlessStairsBlj {
     }
     fn pad_overlay(&self) -> Option<PadOverlay> {
         // Continuous Endless Stairs: spot=None so every backwards long jump presses A+Z immediately on the next step!
-        Some(blj::staged_overlay_custom(ENDLESS_START, ENDLESS_YAW, 40.0, None, ENDLESS_TARGET_FV, true))
+        let chain = blj::staged_overlay_custom(ENDLESS_START, ENDLESS_YAW, 40.0, None, ENDLESS_TARGET_FV, true);
+        Some(PadOverlay::keyed(move |traj, played, genome| {
+            if let Some(pad) = bits_release(traj.last().unwrap(), genome) {
+                return (pad, true);
+            }
+            chain.pad_keyed(traj, played, genome)
+        }))
     }
     fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
         let pre = pre_point(ENDLESS_START, ENDLESS_YAW, 40.0);

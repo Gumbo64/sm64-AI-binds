@@ -350,7 +350,7 @@ pub(super) fn aligned_ok(s: &St, goal: [f32; 3]) -> bool {
 
 /// The full-tilt raw stick that points `intendedYaw` along `yaw` (s16
 /// units), camera-relative as in update_mario_joystick_inputs.
-fn stick_along(s: &St, yaw: i32) -> (i8, i8) {
+pub(super) fn stick_along(s: &St, yaw: i32) -> (i8, i8) {
     stick_tilt(s, yaw, 127.0)
 }
 
@@ -365,7 +365,7 @@ fn stick_tilt(s: &St, yaw: i32, tilt: f32) -> (i8, i8) {
 }
 
 /// SM64 yaw of the direction from `a` to `b`.
-fn yaw_to(a: [f32; 3], b: [f32; 3]) -> i32 {
+pub(super) fn yaw_to(a: [f32; 3], b: [f32; 3]) -> i32 {
     ((b[0] - a[0]).atan2(b[2] - a[2]) * 32768.0 / std::f32::consts::PI) as i32
 }
 

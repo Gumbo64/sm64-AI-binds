@@ -7590,6 +7590,24 @@
             "kind": "thresholds",
             "steps": [
               {
+                "min_x": -332,
+                "max_x": -127,
+                "min_y": 4813,
+                "max_y": 4888,
+                "min_z": -3453,
+                "max_z": -3248,
+                "bonus": 80
+              },
+              {
+                "min_x": -332,
+                "max_x": -127,
+                "min_y": 4813,
+                "max_y": 5017,
+                "min_z": -3453,
+                "max_z": -3248,
+                "bonus": 70
+              },
+              {
                 "min_y": 4600.0,
                 "max_z": -2200.0,
                 "bonus": 60
