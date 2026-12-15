@@ -3220,8 +3220,9 @@ mod koopa_and_big_boo_lens_tests {
     }
 }
 
-/// Live death warp before/after pickup (1/2). In SSL, preserve two approach
-/// milestones (3/4) only for an enlarged hold closing on an unowned exit star.
+/// Live death warp before/after pickup (1/2). In SSL, an enlarged hold with an
+/// unowned exit star out (3), and within 1800 of it (4). The hold is slower to
+/// any cell than running there bare, so without its own key it is replaced.
 #[derive(Debug, Deserialize)]
 pub struct DeathWarp {
     pub zones: Vec<(u16, u8)>,
@@ -3249,7 +3250,7 @@ impl Objective for DeathWarp {
                     && o.intangible_timer == 0 && index < 6 && !st.has_star(8, index)
                     && o.bhv_name() != "bhvSpawnedStarNoLevelExit"
             }).map(|o| st.dist(o.pos)).fold(f32::INFINITY, f32::min);
-            if nearest > 4500.0 || !st.controllable() {
+            if !nearest.is_finite() || !st.controllable() {
                 return;
             }
             3 + i32::from(nearest <= 1800.0)

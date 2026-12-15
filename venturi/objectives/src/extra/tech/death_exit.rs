@@ -207,6 +207,10 @@ impl Objective for DeathExit {
                 Mode::Grow => growable(s),
             }
     }
+    /// The Bob-omb rules and the bird milestone read the list on every frame.
+    fn needs_objects(&self) -> bool {
+        true
+    }
     fn ga_budget(&self) -> Option<GaBudget> {
         Some(GaBudget {
             population: 12,
@@ -427,6 +431,7 @@ mod tests {
         let mut out = Vec::new();
         generate_level(s, &mut out);
         for o in &out {
+            assert!(o.needs_objects(), "a GA state without objects is Lost");
             assert!(o.base_criteria(s) && start_eta(o.as_ref(), s).is_finite());
             assert_eq!(o.target_star(), Some((8, 2)));
             let cap = if o.kind() == "Tech::GrowHeldBobomb" { GROW_HORIZON } else { 45 };

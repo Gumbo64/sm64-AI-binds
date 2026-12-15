@@ -618,6 +618,10 @@ pub struct Route {
     /// Precomputed `RngLens` lens ids from the active atlas tree so `Speed::dominated`
     /// never wipes distinct `RngLens` buckets (alternate RNG states / `target_seeds`) at the same frame.
     pub rng_lens_ids: Vec<u16>,
+    /// The `DeathWarp` lens: its armed and grabbed cells (1/2) leave by a death
+    /// exit, which regains control sooner after arrival than the route's exit,
+    /// so the route's exit frame is no bound on them.
+    pub death_warp_lens: Option<u16>,
 }
 
 /// The inputs from power-on to `node` of obrrt run `dir` (default: the
@@ -1037,6 +1041,7 @@ impl Route {
             shell_frames,
             shell_landing_frames,
             rng_lens_ids: tree.rng_lens_ids.iter().map(|&id| id as u16).collect(),
+            death_warp_lens: tree.insts.iter().find(|i| i.kind == "DeathWarp").map(|i| i.id as u16),
         }
     }
 
@@ -1174,6 +1179,7 @@ impl Route {
             shell_frames: Vec::new(),
             shell_landing_frames: Vec::new(),
             rng_lens_ids: tree.rng_lens_ids.iter().map(|&id| id as u16).collect(),
+            death_warp_lens: tree.insts.iter().find(|i| i.kind == "DeathWarp").map(|i| i.id as u16),
         }
     }
 
@@ -4373,6 +4379,11 @@ impl Speed {
         {
             return false;
         }
+        if let Some(lens) = self.route.death_warp_lens
+            && c.key.iter().any(|&(id, _, v)| id == lens && matches!(v, 1 | 2))
+        {
+            return false;
+        }
         let (Some(keys), Some(stars)) = progress(c) else { return false };
         let z = a.nodes[c.node as usize].zone;
         let ddd = key_ddd_sub(&c.key);
@@ -7322,6 +7333,11 @@ mod tests {
                     "params": { "level": 6, "area": 1 },
                     "children": [
                         {
+                            "kind": "DeathWarp",
+                            "name": "DeathWarp",
+                            "params": { "zones": [[6, 1]] }
+                        },
+                        {
                             "kind": "RngLens",
                             "name": "PrePaintRng",
                             "params": {
@@ -7411,6 +7427,15 @@ mod tests {
             !sp.dominated(&a, &a.cells[c_rng]),
             "active RngLens cell at same frame f=10 must NEVER be wiped by exit domination"
         );
+
+        // 3. A live death warp outlasts the route's exit frame, before and after the pickup.
+        let mut s_dead = s_plain.clone();
+        s_dead.delayed_warp_op = obrrt_core::WARP_OP_DEATH;
+        for action in [0x0100_088c, obrrt_core::layout::ACT_FALL_AFTER_STAR_GRAB] {
+            s_dead.action = action;
+            let c_dead = add_at_10(&mut a, &s_dead);
+            assert!(!sp.dominated(&a, &a.cells[c_dead]), "armed cell on {action:#x}");
+        }
     }
 
     #[test]

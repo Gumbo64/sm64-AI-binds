@@ -144,14 +144,14 @@ fn ssl_carry_milestones_require_live_enlarged_hold_and_unowned_target() {
     let mut star = obj("bhvStar", 2, [0.; 3]);
     star.interact_type = obrrt_core::layout::INTERACT_STAR_OR_KEY;
     let mut s = with_objects(
-        st([4501., 0., 0.], 0., 8, 1, 2),
+        st([8000., 0., 0.], 0., 8, 1, 2),
         vec![star, obj("bhvBobomb", 1, [0.; 3])],
     );
     s.holding = true;
     s.held_slot = Some(1);
     s.held_radius = 117.;
-    assert_eq!(phase(&s), None);
-    s.pos[0] = 4500.;
+    assert_eq!(phase(&s), Some(3));
+    s.pos[0] = 1801.;
     assert_eq!(phase(&s), Some(3));
     s.pos[0] = 1800.;
     assert_eq!(phase(&s), Some(4));
