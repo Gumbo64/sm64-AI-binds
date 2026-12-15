@@ -64,6 +64,7 @@ pub mod vcutm_sblj;
 pub mod pausebuf;
 pub mod pause_dir;
 mod fastexit;
+mod death_exit;
 pub mod waterwarp;
 pub mod freesetup;
 pub mod safeland;
@@ -129,6 +130,7 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     if enabled("speedchain") { speedchain::SpeedChain::generate(b, out); }
     if enabled("bljany") { bljany::BljAny::generate(b, out); }
     if enabled("hyperwalk") { hyperwalk::generate(b, out); }
+    if enabled("deathexit") { death_exit::generate_level(b, out); }
     if enabled("bombclip") { bombclip::BombClip::generate(b, out); }
     if enabled("moatwarp") { moatwarp::MoatWarpBlj::generate(b, out); }
     if enabled("vcutmsblj") { vcutm_sblj::VcutmBasementSblj::generate(b, out); }
@@ -425,6 +427,11 @@ pub const TECHNIQUES: &[Technique] = &[Technique {
     name: "bombclip",
     description: "Tech::BombClip: at a wall with a floor seen 150-300 behind it, air-throw a bob-omb towards the wall, regrab it as it bloats (hitbox 65->117), carry it facing away (it pushes Mario back ~49/frame) to the wall and release it at the hand (push up to ~110) through the wall; keyed rule overlay (release/regrab windows); progress 0 until a bloated-bob-omb push frame, then depth through the plane; success past the plane on a floor (or a star) with the bob-omb/explosion near",
     tags: &[Tag::Movement],
+    course: None,
+}, Technique {
+    name: "deathexit",
+    description: "Tech::GrowHeldBobomb (SSL), Tech::HeldCarryStar and Tech::ArmDeathWarp: regrab a Bob-omb as it enlarges, carry it (49 a frame) to a NULL floor by an exit star, then touch the star with the death warp live",
+    tags: &[Tag::Location],
     course: None,
 }, Technique {
     name: "fastexit",

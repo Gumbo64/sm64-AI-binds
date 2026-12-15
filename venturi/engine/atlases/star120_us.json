@@ -1319,6 +1319,8 @@
           "key_coin_pareto": true,
           "stage_bonus": 18,
           "directive_weights": {
+            "Tech::HeldCarryStar": 18.0,
+            "Tech::ArmDeathWarp": 6.0,
             "Tech::FastExit": 18.0,
             "TwoStar::WingRing": 14.0,
             "Post::Pound": 16.0
@@ -1670,6 +1672,8 @@
           "key_coin_pareto": true,
           "stage_bonus": 20,
           "directive_weights": {
+            "Tech::HeldCarryStar": 18.0,
+            "Tech::ArmDeathWarp": 6.0,
             "BBH::Climb2FDuringFlight": 16.0
           },
           "directive_rules": [
@@ -2812,6 +2816,8 @@
           "key_supply_sig": true,
           "stage_bonus": 40,
           "directive_weights": {
+            "Tech::HeldCarryStar": 18.0,
+            "Tech::ArmDeathWarp": 6.0,
             "Tech::FastExit": 18.0,
             "Pole::Climb": 2.0,
             "Inverse::DynLaunch": 20.0
@@ -3552,6 +3558,9 @@
           ],
           "key_supply_sig": true,
           "directive_weights": {
+            "Tech::GrowHeldBobomb": 20.0,
+            "Tech::HeldCarryStar": 24.0,
+            "Tech::ArmDeathWarp": 8.0,
             "Tech::LedgeSkip": 6.0
           }
         },
@@ -4681,6 +4690,8 @@
           "key_supply_sig": true,
           "stage_bonus": 56,
           "directive_weights": {
+            "Tech::HeldCarryStar": 18.0,
+            "Tech::ArmDeathWarp": 6.0,
             "Tech::FastExit": 18.0,
             "Star::Collect": 24.0
           },

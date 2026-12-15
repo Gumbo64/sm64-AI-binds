@@ -486,7 +486,7 @@ fn rule_free(w: &Wall, traj: &[St], played: &[GamePad], g: GamePad) -> (GamePad,
     if press { (short(B_BUTTON), true) } else { (if air { g } else { no_b }, false) }
 }
 
-fn rule(w: &Wall, traj: &[St], played: &[GamePad], g: GamePad) -> (GamePad, bool) {
+pub(super) fn rule(w: &Wall, traj: &[St], played: &[GamePad], g: GamePad) -> (GamePad, bool) {
     let s = traj.last().unwrap();
     if !s.controllable() {
         return (g, false);

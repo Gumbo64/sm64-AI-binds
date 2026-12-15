@@ -1020,6 +1020,9 @@ fn is_snap_excluded(kind: &str) -> bool {
             | "Tech::BooOverlap"
             | obrrt_objectives::extra::tech::bitfs_pyramid::KIND
             | obrrt_objectives::extra::tech::bitfs_seesaw::KIND
+            | "Tech::ArmDeathWarp"
+            | "Tech::HeldCarryStar"
+            | "Tech::GrowHeldBobomb"
             | "Tech::ShellRejump"
             | "Swim::Breaststroke"
     )
@@ -2563,6 +2566,9 @@ mod speedbuild_ga_tests {
             "Tech::HyperHoldWalk",
             "Tech::HyperShell",
             "Tech::SlopeCarryRedirect",
+            "Tech::ArmDeathWarp",
+            "Tech::HeldCarryStar",
+            "Tech::GrowHeldBobomb",
         ] {
             assert!(is_snap_excluded(k), "{k} must be excluded from closest-bucket snap");
         }
