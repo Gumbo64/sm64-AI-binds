@@ -822,6 +822,7 @@ struct StackRide {
     /// Reserve enough forward speed for a short accelerating jump
     /// through the drops when the stack touches down.
     sync: bool,
+    waypoint: Option<[f32; 2]>,
 }
 
 impl StackRide {
@@ -832,12 +833,13 @@ impl StackRide {
         trail: [3.0, 5.0],
         early_sweep: false,
         sync: false,
+        waypoint: None,
         hop_height: shell_kin::MARIO_HEIGHT + 0.5 * shell_kin::BAG_HEIGHT,
     };
     const SYNC: Self = Self { sync: true, lead: 3.5, ..Self::TRAIL };
     const SWEEP: Self = Self { early_sweep: true, ..Self::TRAIL };
     // Launch early into the centre of a fast-moving pack.
-    const CENTRE: Self = Self { lead: 10.0, trail: [0.0; 2], hop_height: 0.0, early_sweep: false, sync: false };
+    const CENTRE: Self = Self { lead: 10.0, trail: [0.0; 2], hop_height: 0.0, ..Self::TRAIL };
 }
 /// A stack further than this is a coin-route matter, not a tracking one.
 const SHELL_STACK_REACH: f32 = 700.0;
@@ -1417,7 +1419,7 @@ impl ShellMeadowSweep {
                 (dx.atan2(dz), mag)
             }
             (None, true) => (a, SHELL_ROUTE_FULL_MAG),
-            (None, false) => (shell_route::steer(&scene)?.yaw as f32 * std::f32::consts::TAU / 65536.0, SHELL_ROUTE_FULL_MAG),
+            (None, false) => (shell_route::steer_via(&scene, ride.waypoint)?.yaw as f32 * std::f32::consts::TAU / 65536.0, SHELL_ROUTE_FULL_MAG),
         };
         let (x, y) = shell_kin::stick_towards(yaw, s.cam_yaw, mag);
         Some(GamePad::new(0, x, y))
@@ -1566,6 +1568,17 @@ impl Objective for ShellMeadowSweep {
                 if scene.coins.len() < scene.need && scene.coins.len() >= shell_route::CLOUD_MIN {
                     rides.push(StackRide::SWEEP);
                 }
+            }
+        }
+        // Preserve the short forecast for sparse or rapidly moving drops.
+        // Give the GA a second, sustained turn when the loose supply can
+        // cover the return. Recheck supply on every frame of the policy.
+        if start.zone() == (obrrt_core::layout::LEVEL_SL as u16, 1)
+            && (40..=84).contains(&start.coins) && start.red_coins == 5
+        {
+            let scene = Self::scene(start, None, None);
+            if scene.exit.is_some() && scene.coins.len() >= scene.need {
+                rides.push(StackRide { waypoint: Some([-2000.0, -4400.0]), ..StackRide::TRAIL });
             }
         }
         rides.into_iter().map(|ride| {
@@ -3002,6 +3015,24 @@ mod tests {
         let pad = |i: usize| policies[i].1.pad(std::slice::from_ref(&on), &[]);
         assert!(raw_mag(pad(0)) >= SHELL_FULL_MAG);
         assert_eq!(pad(1), g);
+        assert_eq!(d.gen0_policies(&s).len(), 1);
+    }
+
+    #[test]
+    fn spiral_policy_requires_enough_loose_supply_and_a_live_exit() {
+        let mut s = shell_state(50., RIDE_GROUND, &[]);
+        s.area = 1;
+        s.red_coins = 5;
+        s.coins = 80;
+        let mut pool = vec![obj("bhvRedCoin", 1, [1800., 40., -1200.], 0, 0)];
+        pool.extend((2..15).map(|i| loose(i, [0., 0., 400.])));
+        s.objects = Some(std::sync::Arc::new(pool));
+        let d = ShellMeadowSweep::new(&s).unwrap();
+        assert_eq!(d.gen0_policies(&s).len(), 2);
+        s.coins = 79;
+        assert_eq!(d.gen0_policies(&s).len(), 1);
+        s.coins = 80;
+        s.red_coins = 6;
         assert_eq!(d.gen0_policies(&s).len(), 1);
     }
 

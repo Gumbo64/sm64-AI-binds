@@ -1812,9 +1812,21 @@ fn us_meadow_handoff_keys_the_live_red_approach() {
     assert!(of(&t.key(&s), exit).is_empty());
     s.action = 0x20810446;
     s.pos[0] = -2000.;
-    assert!(of(&t.key(&s), exit).is_empty());
-    s.pos[0] = -1800.;
+    for c in 70..=93 {
+        s.coins = c;
+        s.yaw = 16384;
+        assert!(of(&t.key(&s), exit).is_empty());
+        assert_eq!(of(&t.key(&s), harvest), vec![(0, 5)]);
+        s.yaw = -16384;
+        assert_eq!(of(&t.key(&s), harvest), vec![(0, 4)]);
+    }
+    s.yaw = 16384;
+    s.coins = 94;
+    assert!(of(&t.key(&s), harvest).is_empty());
+    s.coins = 88;
     s.red_coins = 6;
+    assert!(of(&t.key(&s), harvest).is_empty());
+    s.pos[0] = -1800.;
     assert!(of(&t.key(&s), exit).is_empty());
     s.red_coins = 5;
     s.course_stars[9] = 1 << 6;
@@ -3806,8 +3818,8 @@ fn v113_wdw_debloat_purple_switch_sl_shell_handoff_and_ssl_pokey_coin() {
         assert_eq!(find(&v, "SLShell").unwrap()["params"]["max_coins"], serde_json::json!(84), "{rom}: SLShell max_coins");
         assert_eq!(
             find(&v, "SLShell").unwrap()["params"]["exclude_box"],
-            serde_json::json!([-3800.0, -5400.0, -800.0, -2400.0]),
-            "{rom}: SLShell meadow exclude_box"
+            serde_json::json!([-3800.0, -5400.0, -800.0, if rom == "us" { -3400.0 } else { -2400.0 }]),
+            "{rom}: SLShell central meadow exclude_box"
         );
         // v116: shell + Mario east of the meadow box (`x > -800`): SLShell's own turf.
         let shell = obj("bhvKoopaShell", 1, [-400.0, 1150.0, -3900.0]);
@@ -3829,7 +3841,11 @@ fn v113_wdw_debloat_purple_switch_sl_shell_handoff_and_ssl_pokey_coin() {
         assert_eq!(vals(&empty, sh).is_empty(), rom == "us", "{rom}: SLShell empty ride silent only on US (v142)");
         assert!(!vals(&ride(84), sh).is_empty(), "{rom}: SLShell live at 84c");
         assert!(vals(&ride(84), lc).is_empty(), "{rom}: SLMeadowLastCoin silent at 84c");
-        // v116: riding inside the meadow box -> SLShell silent at every coin count.
+        // The central meadow remains silent. US also covers the southern turn.
+        let mut south = ride_with(73, vec![obj("bhvKoopaShell", 1, [-2300., 1150., -3250.]),
+            obj("bhvMovingYellowCoin", 2, [-2260., 1150., -3200.])]);
+        south.pos = [-2300., 1150., -3250.];
+        assert_eq!(!vals(&south, sh).is_empty(), rom == "us");
         for c in [25, 60, 84] {
             let mut m = ride(c);
             m.pos = [-1100.0, 1177.0, -4200.0];

@@ -20,7 +20,8 @@
 //! supply covers what is owed and an exit is known (`tour`), a candidate is
 //! worth the frames it leaves to the exit: the horizon, then a
 //! cheapest-insertion path from its end through the coins still owed.
-//! Nothing here is a position, a seed or a recorded input.
+//! During a dense harvest the last turn opens into a second horizon,
+//! steering via a waypoint as the quota approaches.
 
 use super::shell_kin::{self, BAG_CONTACT, COIN_CONTACT, MAX_SPEED, OMEGA, TURN_RATE};
 use std::f32::consts::TAU;
@@ -38,7 +39,7 @@ const MARGIN: f32 = 1.0;
 /// Nominal frames per segment and segments per candidate.
 const SEG: usize = 8;
 const SEGS: usize = 3;
-/// Planning horizon in frames.
+/// Base planning horizon in frames.
 pub const HORIZON: usize = SEG * SEGS;
 /// Turn rates tried per segment (yaw units a frame).
 const RATES: [i32; 5] = [-TURN_RATE, -TURN_RATE / 2, 0, TURN_RATE / 2, TURN_RATE];
@@ -248,7 +249,8 @@ fn hd(a: [f32; 3], b: [f32; 3]) -> f32 {
 /// Heights above the local floor decide the vertical overlap: an error in
 /// the floor's own height then cancels for everything resting on it.
 fn touches(r: &Rider, floor: &Ground, m: &Mote, contact: f32, height: f32) -> bool {
-    if m.wait != 0 || hd(r.p, m.p) > contact - MARGIN {
+    let (dx, dz) = (r.p[0] - m.p[0], r.p[2] - m.p[2]);
+    if m.wait != 0 || dx * dx + dz * dz > (contact - MARGIN).powi(2) {
         return false;
     }
     let lift = |p: [f32; 3], resting: bool| if resting { 0.0 } else { (p[1] - floor.y(p[0], p[2])).max(0.0) };
@@ -426,6 +428,51 @@ fn turn_frames(r: &Rider, to: [f32; 2]) -> f32 {
     0.5 * da / OMEGA + if hole { 0.75 * TAU / OMEGA } else { 0.0 }
 }
 
+/// A second horizon covers a full turn (32 frames) plus the departure.
+/// Keep the same three independent rate choices. Hold the middle arc
+/// longer, then open the last arc as the shell accelerates. Only commit
+/// to the north leg when the rollout itself has banked enough pickups.
+struct Spiral {
+    via: [f32; 2],
+    exit: [f32; 3],
+}
+
+impl Spiral {
+    fn new(scene: &Scene, via: [f32; 2]) -> Option<Self> {
+        if scene.rider.air || scene.need <= TOUR_MAX_NEED || scene.coins.len() < scene.need {
+            return None;
+        }
+        Some(Self { via, exit: scene.exit? })
+    }
+
+    fn rate(&self, rates: [i32; SEGS], t: usize, r: &Rider, left: usize) -> i32 {
+        if t < SEG {
+            return rates[0];
+        }
+        if t < HORIZON {
+            return rates[1];
+        }
+        if t < HORIZON + SEG {
+            return rates[2];
+        }
+        if left > 2 * SEG {
+            return rates[2] / 2;
+        }
+        // Once through the waypoint, never turn back to it. At 88c
+        // the five remaining yellows can be gathered on the red leg.
+        let [x, z] = self.via;
+        let (dx, dz) = (x - r.p[0], z - r.p[2]);
+        let ahead = dx * (self.exit[0] - x) + dz * (self.exit[2] - z) > 0.0;
+        let (dx, dz) = if left > 5 && ahead && dx.hypot(dz) > shell_kin::r_min(r.v) {
+            (dx, dz)
+        } else {
+            (self.exit[0] - r.p[0], self.exit[2] - r.p[2])
+        };
+        let target = (dx.atan2(dz) * 65536.0 / TAU) as i32;
+        ((target - r.yaw) as i16 as i32).clamp(-TURN_RATE, TURN_RATE)
+    }
+}
+
 struct Rolled {
     end: Rider,
     /// Coin index and frame of each pickup.
@@ -440,7 +487,7 @@ struct Rolled {
     astray: usize,
 }
 
-fn rollout(scene: &Scene, coins: &[Vec<Mote>], bags: &[Vec<Mote>], rate: impl Fn(usize) -> i32) -> Rolled {
+fn rollout(scene: &Scene, coins: &[Vec<Mote>], bags: &[Vec<Mote>], rate: impl Fn(usize, &Rider, usize) -> i32) -> Rolled {
     let mut r = scene.rider;
     let mut taken = vec![false; scene.coins.len()];
     let mut hit = vec![false; scene.bags.len()];
@@ -449,7 +496,7 @@ fn rollout(scene: &Scene, coins: &[Vec<Mote>], bags: &[Vec<Mote>], rate: impl Fn
     let mut w = 1.0f32;
     let (lo, hi) = scene.bounds();
     for t in 1..coins.len() {
-        r.step(rate(t - 1), &scene.floor);
+        r.step(rate(t - 1, &r, scene.need.saturating_sub(out.picks.len())), &scene.floor);
         w *= DISCOUNT;
         if let Some(i) = (0..taken.len()).find(|&i| !taken[i] && touches(&r, &scene.floor, &coins[t][i], COIN_CONTACT, COIN_HEIGHT)) {
             taken[i] = true;
@@ -513,18 +560,25 @@ fn density(end: &Rider, coins: &[Mote], taken: &[(usize, usize)]) -> f32 {
 pub fn forecast(scene: &Scene, rates: &[i32]) -> (Vec<(usize, usize)>, [f32; 3]) {
     let coins = predict(&scene.coins, &scene.floor, rates.len());
     let bags = predict(&scene.bags, &scene.floor, rates.len());
-    let r = rollout(scene, &coins, &bags, |t| rates[t]);
+    let r = rollout(scene, &coins, &bags, |t, _, _| rates[t]);
     (r.picks, r.end.p)
 }
 
 /// The stick yaw for this frame, or `None` with nothing to plan for.
 pub fn steer(scene: &Scene) -> Option<Steer> {
+    steer_via(scene, None)
+}
+
+/// An optional xz waypoint opens a longer turn through a dense cloud.
+pub(super) fn steer_via(scene: &Scene, via: Option<[f32; 2]>) -> Option<Steer> {
     if scene.coins.is_empty() && scene.bags.is_empty() && scene.exit.is_none() {
         return None;
     }
-    let coins = predict(&scene.coins, &scene.floor, HORIZON);
-    let bags = predict(&scene.bags, &scene.floor, HORIZON);
-    let last = &coins[HORIZON];
+    let spiral = via.and_then(|p| Spiral::new(scene, p));
+    let horizon = if spiral.is_some() { 2 * HORIZON } else { HORIZON };
+    let coins = predict(&scene.coins, &scene.floor, horizon);
+    let bags = predict(&scene.bags, &scene.floor, horizon);
+    let last = &coins[horizon];
     // Coins a ground pass can take soon: the supply the exit tour may count on.
     let reach = |m: &Mote| m.wait <= 12 && (m.grounded || (m.p[1] - scene.floor.y(m.p[0], m.p[2])).abs() <= MARIO_HEIGHT - 20.0);
     let supply = last.iter().filter(|m| reach(m)).count();
@@ -546,10 +600,13 @@ pub fn steer(scene: &Scene) -> Option<Steer> {
         for b in RATES {
             for c in RATES {
                 let rates = [a, b, c];
-                let r = rollout(scene, &coins, &bags, |t| rates[usize::from(t >= cuts[0]) + usize::from(t >= cuts[1])]);
+                let r = rollout(scene, &coins, &bags, |t, rider, left| match &spiral {
+                    Some(plan) => plan.rate(rates, t, rider, left),
+                    None => rates[usize::from(t >= cuts[0]) + usize::from(t >= cuts[1])],
+                });
                 // A knock off the shell ends the sweep: later is less bad
                 // only so that an escape is still ranked when all arcs crash.
-                let crash = r.crash.map_or(0.0, |t| CRASH_COST * (2.0 - t as f32 / HORIZON as f32));
+                let crash = r.crash.map_or(0.0, |t| CRASH_COST * (2.0 - t as f32 / horizon as f32));
                 let score = match (touring, scene.exit) {
                     (true, Some(exit)) => {
                         let got = r.picks.len();
@@ -581,7 +638,17 @@ pub fn steer(scene: &Scene) -> Option<Steer> {
                         }
                     }
                     _ => {
-                        let capped = if r.picks.len() > scene.need { continue } else { r.pick_score };
+                        if r.picks.len() > scene.need {
+                            continue;
+                        }
+                        // A pure 0.97 discount values the last pickup at
+                        // only 0.23. Give a sustained sweep credit over
+                        // both horizons, retaining a bias to early gains.
+                        let capped = if spiral.is_some() {
+                            (r.pick_score + r.picks.len() as f32) * 0.5
+                        } else {
+                            r.pick_score
+                        };
                         let return_cost = if r.exit_at.is_some_and(|(_, n)| n != scene.need) { CRASH_COST } else { 0.0 };
                         // Within two horizons of the quota, gradually pay
                         // one pickup per segment of progress toward the exit.
@@ -604,7 +671,7 @@ pub fn steer(scene: &Scene) -> Option<Steer> {
                             ramp * approach + urgency * funnel * gain / SEG as f32
                         });
                         let more = if refill {
-                            let proximity = bags[HORIZON].iter()
+                            let proximity = bags[horizon].iter()
                                 .map(|m| (1.0 - hd(m.p, r.end.p) / DENSITY_RADIUS).max(0.0)).sum::<f32>();
                             // Five drops per contact, discounted by one
                             // for the risk of scattering beyond the turn.
@@ -664,6 +731,36 @@ mod tests {
     }
 
     #[test]
+    fn spiral_forecasts_second_pass_and_respects_quota() {
+        let mut sc = scene(50.0, (0..14).map(|i| coin(0.0, 1650.0 + i as f32 * 55.0)).collect());
+        sc.exit = Some([0.0, 0.0, 3900.0]);
+        sc.need = 14;
+        let via = [0.0, 2300.0];
+        assert!(forecast(&sc, &[0; HORIZON]).0.is_empty());
+        let s = steer_via(&sc, Some(via)).unwrap();
+        assert_eq!(s.yaw, 0);
+        assert_eq!(s.picks, 14);
+        sc.need = TOUR_MAX_NEED;
+        assert!(Spiral::new(&sc, via).is_none());
+        assert!(steer(&sc).unwrap().tour);
+        sc.need = 15;
+        assert!(Spiral::new(&sc, via).is_none());
+    }
+
+    #[test]
+    fn spiral_opens_towards_waypoint_then_live_red() {
+        let plan = Spiral { via: [-400., 900.], exit: [800., 0., 2500.] };
+        let mut r = scene(55., vec![]).rider;
+        let rates = [TURN_RATE, 0, -TURN_RATE];
+        let t = 2 * HORIZON - 1;
+        assert_eq!(plan.rate(rates, t, &r, 17), -TURN_RATE / 2);
+        assert_eq!(plan.rate(rates, t, &r, 9), -TURN_RATE);
+        assert_eq!(plan.rate(rates, t, &r, 5), TURN_RATE);
+        r.p = [0., 0., 1400.];
+        assert_eq!(plan.rate(rates, t, &r, 9), TURN_RATE);
+    }
+
+    #[test]
     fn steers_into_the_denser_side() {
         let right: Vec<Mote> = (0..6).map(|i| coin(500.0 + 60.0 * i as f32, 700.0)).collect();
         let s = steer(&scene(40.0, right)).unwrap();
@@ -678,7 +775,7 @@ mod tests {
         stack[3].wait = 200;
         let sc = scene(30.0, stack);
         let coins = predict(&sc.coins, &sc.floor, HORIZON);
-        let r = rollout(&sc, &coins, &vec![Vec::new(); HORIZON + 1], |_| 0);
+        let r = rollout(&sc, &coins, &vec![Vec::new(); HORIZON + 1], |_, _, _| 0);
         let frames: Vec<usize> = r.picks.iter().map(|p| p.1).collect();
         assert_eq!(r.picks.len(), 3, "the fresh coin stays: {frames:?}");
         assert!(frames.windows(2).all(|w| w[1] == w[0] + 1), "{frames:?}");

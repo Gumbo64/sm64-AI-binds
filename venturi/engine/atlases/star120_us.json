@@ -5947,7 +5947,7 @@
           {
             "kind": "SLMeadowHarvest",
             "name": "SLMeadowHarvest",
-            "doc": "West shell harvest 10..69c using compact 4-tier coins_potential (<60/60..109/110..139/>=140, <=4v total; zero 4x3=12v bloat).",
+            "doc": "West shell harvest uses four supply tiers at 10..69c and two return headings relative to the live red at 70..93c. East of x=-2000 SLMeadowRed6Exit owns the return.",
             "params": {
               "level": 10,
               "area": 1,
@@ -5961,7 +5961,8 @@
               ],
               "reach": 0.0,
               "min_coins": 10,
-              "gate_max_coins": 69,
+              "gate_max_coins": 93,
+              "west_return": true,
               "shell_only": true,
               "silent_if_star": [
                 "SL:7"
@@ -6070,7 +6071,7 @@
               {
                 "kind": "ShellRide",
                 "name": "SLShell",
-                "doc": "v115: 2v near-coin tier + `min_coins: 20` (silent through the low-coin Moneybag dupe phase, which SLMoneybagDupe/SLMeadowHarvest own). v114 run (sl_k40_corridor_off_v115_clean) held 76,758 cells / 60.3% of the whole tree at 4v. v142: `silent_empty_ride` drops the empty-neighbourhood ride key (no live yellow coin within 600u): us_k42_2stage_red6_95c_r2 held 50,335 SLShell cells (43.8% of Course_SL), 34,211 of them empty transit rides; the remaining harvest-capable rides were 16,124 (14.0%).",
+                "doc": "Keep the live yellow contact bit through the southern turn and the side approaches. Exclude the central cloud and empty rides.",
                 "params": {
                   "step": 1200,
                   "coin_count_tier": false,
@@ -6081,11 +6082,13 @@
                   ],
                   "min_coins": 20,
                   "max_coins": 84,
+                  "min_z": -5400.0,
+                  "max_z": -3000.0,
                   "exclude_box": [
                     -3800.0,
                     -5400.0,
                     -800.0,
-                    -2400.0
+                    -3400.0
                   ]
                 }
               }
@@ -6164,10 +6167,14 @@
         },
         "children": [
           {
-            "kind": "CapState",
-            "name": "SLIglooCap",
+            "kind": "Side",
+            "name": "SLIglooCage",
+            "doc": "Distinguish the two sides of T139 during a capless clip near the star.",
             "params": {
-              "timer_step": 150
+              "point": [0.0, 300.0, 1229.0],
+              "normal": [0.0, 0.0, -1.0],
+              "radius": 500.0,
+              "silent_if_star": ["SL:6"]
             }
           },
           {

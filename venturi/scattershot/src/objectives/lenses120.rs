@@ -1928,6 +1928,9 @@ pub struct SLMeadowHarvest {
     /// without multiplying by `harvest_tier` (`<= 4v` max, prevents `4*3=12v` bloat).
     #[serde(default)]
     pub compact_potential: bool,
+    /// Replace supply tiers after 69c with a west-side alignment bit.
+    #[serde(default)]
+    pub west_return: bool,
 }
 
 fn default_true_meadow() -> bool {
@@ -1982,6 +1985,14 @@ impl SLMeadowHarvest {
         let near = (dx * dx + dz * dz).sqrt() <= self.reach;
         if !self.in_meadow(st.pos) && !((bags >= 2 || coins >= 8) && near) {
             return None;
+        }
+        if self.west_return && st.coins >= 70 {
+            if st.pos[0] > MEADOW_HANDOFF_X || moving_in_meadow < SL_MEADOW_MIN_MOVING_COINS {
+                return None;
+            }
+            // Keep both states live across the turn. No yaw grid and no
+            // cross product with the earlier supply tiers.
+            return Some(4 + i32::from(aligned_with_red(st, st.sl_meadow_exit()?)));
         }
         let harvest = if self.pop_tiers {
             if st.coins >= 85 || (st.coins >= 70 && st.pos[0] > self.max_xz[0]) || coins >= 85 || st.coins >= 75 {
@@ -2061,6 +2072,14 @@ impl Objective for SLMeadowHarvest {
     }
 }
 
+const MEADOW_HANDOFF_X: f32 = -2000.0;
+
+fn aligned_with_red(st: &St, red: [f32; 3]) -> bool {
+    let (dx, dz) = (red[0] - st.pos[0], red[2] - st.pos[2]);
+    let (x, z) = (st.yaw as f32 * std::f32::consts::TAU / 65536.0).sin_cos();
+    st.forward_vel > 0.0 && dx * x + dz * z > 0.5 * dx.hypot(dz)
+}
+
 /// Separate a committed return from a crossing in the wrong direction.
 /// Position only gates the lens. The key has three pickup milestones and
 /// one approach bit relative to the live red, independent of world yaw.
@@ -2086,13 +2105,11 @@ impl Objective for SLMeadowRed6Exit {
     }
 
     fn eval(&self, st: &St, cx: &mut Cx) {
-        if st.coins < 70 || st.pos[0] <= -2000.0 {
+        if st.coins < 70 || st.pos[0] <= MEADOW_HANDOFF_X {
             return;
         }
         let Some(red) = st.sl_meadow_exit() else { return };
-        let (dx, dz) = (red[0] - st.pos[0], red[2] - st.pos[2]);
-        let (x, z) = (st.yaw as f32 * std::f32::consts::TAU / 65536.0).sin_cos();
-        let aligned = st.forward_vel > 0.0 && dx * x + dz * z > 0.5 * dx.hypot(dz);
+        let aligned = aligned_with_red(st, red);
         let tier = i32::from(st.coins >= 85) + i32::from(st.coins >= 93);
         let second = if self.parity_above.is_some_and(|t| st.coins >= t) {
             (st.coins & 1) as i32
