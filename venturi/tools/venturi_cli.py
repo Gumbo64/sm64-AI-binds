@@ -2991,15 +2991,14 @@ def replay_summary(path, rom=None, trial_goal=None, trial_from=0, trial_atlas=No
             trial_cf = getattr(emu.st, "camera_selection_flags", None)
             trial_masks = {k: v for k, v in (masks if masks is not None else emu.course_masks()).items() if v}
             trial_save_flags = emu.save_flags() if hasattr(emu, "save_flags") else None
-            if tg["kind"] == "stars" and emu.st.action != ACT_FALL_AFTER_STAR_GRAB:
+        if tg["kind"] == "stars" and trial_star_dance_frame is None:
+            # A zoned star trial can finish long after its dance, e.g. after
+            # the castle save menu. Only attribute a dance to the required stars.
+            if progress is not None:
+                if "progress" in milestones and emu.st.action in STAR_DANCE_ACTIONS:
+                    trial_star_dance_frame = emu.frame
+            elif trial_hit is not None and emu.st.action != ACT_FALL_AFTER_STAR_GRAB:
                 trial_star_dance_frame = emu.frame
-        elif (
-            trial_hit is not None
-            and tg["kind"] == "stars"
-            and trial_star_dance_frame is None
-            and emu.st.action != ACT_FALL_AFTER_STAR_GRAB
-        ):
-            trial_star_dance_frame = emu.frame
 
     end_stars = emu.st.stars
     end_save_flags = emu.save_flags() if hasattr(emu, "save_flags") else None
@@ -3011,6 +3010,7 @@ def replay_summary(path, rom=None, trial_goal=None, trial_from=0, trial_atlas=No
     if (
         tg is not None
         and tg["kind"] == "stars"
+        and progress is None
         and trial_hit is not None
         and trial_star_dance_frame is None
         and end_action == ACT_FALL_AFTER_STAR_GRAB
