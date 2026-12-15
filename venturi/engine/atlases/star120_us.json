@@ -4738,10 +4738,10 @@
           {
             "kind": "CloneHoldLens",
             "name": "TTMCloneHold",
+            "doc": "TTM has five native Bob-ombs. Omit bhv to key only real holds and count copies of the held behavior.",
             "params": {
               "level": 36,
-              "area": 1,
-              "bhv": "bhvBobomb"
+              "area": 1
             }
           },
           {
