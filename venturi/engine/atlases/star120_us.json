@@ -7276,7 +7276,7 @@
           {
             "kind": "TTCPendulumAccel",
             "name": "TTCPendulumOpening",
-            "doc": "Key the slot 11 draw and first return only (oTimer 64..130). The dive and BLJ setup stay within 850u. Course_TTC binds TtcFastDraw so steering can start before the first redraw without keying the spawn swing.",
+            "doc": "Key slot 11 from the first draw (64) through the fast return redraw (64 + 36 + 0 or 5). Leave the remaining ladder to the BLJ speed lenses. Course_TTC binds TtcFastDraw so steering can start before the redraw without keying the spawn swing.",
             "params": {
               "level": 14,
               "area": 1,
@@ -7288,7 +7288,7 @@
               "launch_base": 117,
               "launch_max_tier": 3,
               "launch_min_timer": 64,
-              "launch_max_timer": 130
+              "launch_max_timer": 105
             }
           },
           {
