@@ -7521,13 +7521,13 @@
               "level": 31,
               "timer_step": 500,
               "expiring_below": 1100,
-              "gate_min_coins": 8,
+              "gate_min_coins": 16,
               "max_tiers": 3,
               "silent_if_star": [
                 "WMOTR:1"
               ]
             },
-            "doc": "Track the late flight after four reds. Ignore long detours early in the collection. The final spawn cutscene freezes the wing timer near 950."
+            "doc": "Track the wing timer on the final approach after all eight reds. The star spawn freezes the timer near 950."
           },
           {
             "kind": "StarCollect",

@@ -65,7 +65,7 @@ fn transfer_requires_a_live_destination_and_hmc_excludes_the_upper_maze() {
 }
 
 #[test]
-fn wing_timer_keys_only_the_late_flight() {
+fn wing_timer_keys_only_the_final_star_approach() {
     let tree = Tree::load(ATLAS).unwrap();
     let id = tree
         .insts
@@ -76,11 +76,14 @@ fn wing_timer_keys_only_the_late_flight() {
     let mut s = st([0.; 3], 0., 31, 1, 2);
     let active = |s: &obrrt_core::St| tree.key(s).iter().any(|e| e.0 == id);
     s.cap_timer = 950;
+    s.coins = 16;
     assert!(!active(&s));
     s.mario_flags |= 8;
-    s.coins = 6;
-    assert!(!active(&s));
-    s.coins = 8;
+    for coins in (0..16).step_by(2) {
+        s.coins = coins;
+        assert!(!active(&s), "cap lane opened at {coins} coins");
+    }
+    s.coins = 16;
     assert!(active(&s));
     s.cap_timer = 1700;
     assert!(!active(&s));
