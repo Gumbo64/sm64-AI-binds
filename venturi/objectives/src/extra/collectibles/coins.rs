@@ -889,8 +889,8 @@ const SHELL_HOLD_MARGIN: f32 = 50.0;
 /// works for any RNG / `gt` / route.
 ///
 /// On the SL return with five reds, keep the sweep available even through
-/// sparse patches. Steer through the remaining supply toward the live red,
-/// then aim directly at it at 93 coins.
+/// sparse patches. A ten-coin pass starting toward the red must recover any
+/// extra travel and turn time. From 85 coins the goal is the red itself at 95.
 ///
 /// v136 Dubins brake-turn axis (physics in [`shell_kin`]). The shell turns
 /// `0x800` a frame at any speed, so its turn radius is `v / 0.19635`, and a
@@ -1482,13 +1482,32 @@ impl Objective for ShellMeadowSweep {
         if s.level != self.level || !s.alive() {
             return Eta::Lost;
         }
-        // In the final pass a wrong-side yellow pickup cannot substitute
-        // for the red. Keep earlier passes on the usual ten-coin cadence.
-        let finish = start.coins >= 85 && start.sl_meadow_exit().is_some();
-        if finish && s.red_coins == 5 && s.coins > 93 {
+        // Leave outward harvest loops on the usual ten-coin cadence.
+        let return_red = start.sl_meadow_exit().filter(|red| {
+            if start.coins >= 85 {
+                return true;
+            }
+            let (x, z) = (start.yaw as f32 * std::f32::consts::TAU / 65536.).sin_cos();
+            (red[0] - start.pos[0]) * x + (red[2] - start.pos[2]) * z > 0.
+        });
+        let finish = start.coins >= 85 && return_red.is_some();
+        if return_red.is_some() && s.red_coins == 5 && s.coins > 93 {
             return Eta::Lost;
         }
         let goal = if finish { 95 } else { (start.coins + SHELL_SWEEP_GAIN).min(100) };
+        // Ten yellows in a tight loop can leave the rider facing away
+        // from the exit. Continue through the turn until it costs no
+        // more to reach the same red than it did at the start of the pass.
+        if s.coins >= goal && s.red_coins == 5 && let Some(red) = return_red {
+            if !Self::riding(s) {
+                return Eta::Lost;
+            }
+            let extra = shell_route::projected_exit_frames(s.pos, s.yaw, red)
+                - shell_route::projected_exit_frames(start.pos, start.yaw, red);
+            if extra > 0.0 {
+                return Eta::Frames(extra as f64);
+            }
+        }
         if s.coins >= goal || s.has_star(self.course, 6) {
             return Eta::Done;
         }
@@ -2716,6 +2735,33 @@ mod tests {
         std::sync::Arc::make_mut(s.objects.as_mut().unwrap())[0].interact_status = INT_STATUS_INTERACTED;
         assert!(!sweep.base_criteria(&s));
         assert_eq!(sweep.steer_target(&s), None);
+    }
+
+    #[test]
+    fn meadow_pass_must_recover_the_turn_to_the_red() {
+        let red = obj("bhvRedCoin", 1, [-529., 1050., -5329.], 0, 0);
+        let mut start = st(10, [-2222., 1119., -3330.], vec![red]);
+        start.action = RIDE_GROUND;
+        start.red_coins = 5;
+        start.coins = 60;
+        start.yaw = -32265;
+        let sweep = ShellMeadowSweep::new(&start).unwrap();
+        let eta = |s: &St| sweep.eta(s, &start, &mut Mem::default());
+        let mut s = start.clone();
+        s.coins = 70;
+        s.pos = [-2856., 1129., -3552.];
+        s.yaw = -8713;
+        let away = eta(&s).frames();
+        assert!(away.is_finite() && away > 0.);
+        let mut outward = start.clone();
+        outward.yaw = s.yaw;
+        assert!(matches!(sweep.eta(&s, &outward, &mut Mem::default()), Eta::Done));
+        s.yaw = 23183;
+        assert!(matches!(eta(&s), Eta::Frames(t) if t > 0. && t < away));
+        s.pos = [-2100., 1129., -4000.];
+        assert!(matches!(eta(&s), Eta::Done));
+        s.coins = 94;
+        assert!(matches!(eta(&s), Eta::Lost));
     }
 
     /// Shell harvest: silent off-shell / without a cluster, targets the dense
