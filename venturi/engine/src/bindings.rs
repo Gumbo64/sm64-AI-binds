@@ -509,6 +509,7 @@ mod tests {
     fn guide_lookahead_uses_source_zone_and_absolute_guide_frame_deltas() {
         fn pt(frame: u32, zone: u32, pos: f32, airborne: bool) -> RoutePt {
             RoutePt {
+                zone_frames: 0,
                 frame,
                 phase: (zone, 1, 0, 1),
                 airborne,

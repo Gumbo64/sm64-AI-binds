@@ -409,6 +409,8 @@ pub struct RoutePt {
     pub swimming: bool,
     pub action: u32,
     pub frame: u32,
+    /// Frames since the route entered this zone (0 in guides, whose keys are never compared).
+    pub zone_frames: u32,
     pub phase: Phase,
     pub fight_phase: Option<FightPhase>,
     pub red_coins: u8,
@@ -719,6 +721,7 @@ impl Route {
         let mut prev_level = sts.first().map_or(0, |s| s.level);
         let mut coin_sig = 0u16;
         let mut area_mask = 0u8;
+        let mut clock = crate::search::ZoneClock::default();
         let mut shell_frames = Vec::new();
         let mut shell_landing_frames = Vec::new();
         for (t, s) in sts.iter().enumerate() {
@@ -744,7 +747,8 @@ impl Route {
             coin_sig = nsig;
             area_mask = namask;
             prev_level = s.level;
-            let mut raw_key = tree.key(s);
+            let zone_frames = clock.tick(s);
+            let mut raw_key = tree.key_with_zone_frames(s, Some(zone_frames));
             if coin_sig != 0 && tree.tracks_coins(s) {
                 crate::search::or_supply_sig_in_key(&mut raw_key, tree, coin_sig);
             }
@@ -890,6 +894,7 @@ impl Route {
                 swimming: obrrt_objectives::extra::tech::swim::is_swimming_unarmored(s),
                 action: s.action,
                 frame: s.frame,
+                zone_frames,
                 phase: ph,
                 fight_phase: None,
                 red_coins: s.red_coins.clamp(0, 8) as u8,
@@ -1095,6 +1100,7 @@ impl Route {
                 swimming: obrrt_objectives::extra::tech::swim::is_swimming_unarmored(s),
                 action: s.action,
                 frame: s.frame,
+                zone_frames: 0,
                 phase: ph,
                 fight_phase: FightPhase::read(s, version),
                 red_coins: s.red_coins.clamp(0, 8) as u8,
@@ -1601,6 +1607,10 @@ pub struct ReachRoute<'a> {
     suffix_cluster_coins: [u8; 16],
     target_final_coins: i16,
     key: &'a [Entry],
+    /// When the start state entered its zone; unset, it is taken to be as old in its
+    /// zone as the route's anchor (a carry that tracked the route up to there).
+    start_entry: Option<u32>,
+    anchor_zone_frames: u32,
     /// Earlier phases (or earlier red-coin counts): where the route leaves each, and when.
     legs: Vec<(Phase, u8, [f32; 3], u32)>,
     /// Cross-ROM guide legs: `(zone, act, gained_bits_in_zone, red_coins, pos, frame)`.
@@ -1683,11 +1693,34 @@ impl<'a> ReachRoute<'a> {
             suffix_cluster_coins: t.suffix_cluster_coins,
             target_final_coins,
             key: &t.key,
+            start_entry: None,
+            anchor_zone_frames: a_pt.zone_frames,
             legs,
             guide_legs,
             underwater,
             budget: GaBudget { population: pop, generations: gens, horizon: h },
         }
+    }
+
+    /// The start state's exact zone entry ([`Archive::entry_frames`]).
+    pub fn entered_at(mut self, frame: u32) -> Self {
+        self.start_entry = Some(frame);
+        self
+    }
+
+    /// The zone age of `s`, following the rollout's zone changes in `mem`.
+    fn zone_frames(&self, s: &St, start: &St, mem: &mut Mem) -> u32 {
+        let z = crate::search::zone(s);
+        if mem.flags != z + 1 {
+            let started_here = mem.flags == 0 && z == crate::search::zone(start);
+            let entry = if started_here {
+                self.start_entry.unwrap_or_else(|| start.frame.saturating_sub(self.anchor_zone_frames))
+            } else {
+                s.frame
+            };
+            (mem.flags, mem.f[0]) = (z + 1, entry as f64);
+        }
+        s.frame.saturating_sub(mem.f[0] as u32)
     }
 
     /// Tighten the GA horizon for spatial loop-skips (where the straight-line
@@ -1764,12 +1797,13 @@ impl<'a> ReachRoute<'a> {
 /// Rewards arriving at or above `target_vel` in the downstream direction (`0.0`)
 /// and penalizes brake/bonk/misaligned rejoins that would bleed time downstream.
 pub(crate) fn velocity_match_done_frames(s_vel: [f32; 3], target_vel: [f32; 3]) -> f64 {
-    let tv = (target_vel[0].hypot(target_vel[2]) as f64).min(200.0);
-    if tv < 16.0 {
+    let norm = target_vel[0].hypot(target_vel[2]) as f64;
+    if norm < 16.0 {
         return 0.0;
     }
-    let proj = ((s_vel[0] * target_vel[0] + s_vel[2] * target_vel[2]) as f64) / tv;
-    let deficit = (tv - proj).max(0.0);
+    let proj = ((s_vel[0] * target_vel[0] + s_vel[2] * target_vel[2]) as f64) / norm;
+    // Only the speed asked for is capped: the direction keeps its true length.
+    let deficit = (norm.min(200.0) - proj).max(0.0);
     (deficit / 10.0).min(8.0)
 }
 
@@ -1786,7 +1820,8 @@ impl Objective for ReachRoute<'_> {
     fn base_criteria(&self, _: &St) -> bool {
         true
     }
-    fn eta(&self, s: &St, start: &St, _mem: &mut Mem) -> Eta {
+    fn eta(&self, s: &St, start: &St, mem: &mut Mem) -> Eta {
+        let zone_frames = self.zone_frames(s, start, mem);
         if s.frame >= self.record || (start.level != 1 && crate::search::DeathGuard::new(start).route_failed(s)) {
             return Eta::Lost;
         }
@@ -1845,7 +1880,7 @@ impl Objective for ReachRoute<'_> {
             && coins_ok
         {
             let d = dist(s.pos, self.pos);
-            if d <= DONE_DIST || (d <= KEY_DIST && *self.tree.key(s) == *self.key) {
+            if d <= DONE_DIST || (d <= KEY_DIST && *self.tree.key_with_zone_frames(s, Some(zone_frames)) == *self.key) {
                 return Eta::Done;
             }
         }
@@ -3566,7 +3601,7 @@ pub(crate) fn expand_route(
     }
     archive.restore(&mut w.ga.base, cell.node as usize)?;
     let st = read_state(&w.ga.base, cell.frames, true);
-    let obj = ReachRoute::new(tree, route, a, t, record);
+    let obj = ReachRoute::new(tree, route, a, t, record).entered_at(archive.entry_frames(cell.node as usize));
     if st.modal() || !obj.eta(&st, &st, &mut Mem::default()).frames().is_finite() {
         return fallback(w, &mut rng);
     }
@@ -3918,6 +3953,7 @@ pub(crate) fn run_route_job(
     route: &Route,
     save: &SaveState,
     cell_frames: u32,
+    entry_frames: u32,
     start_coin_sig: u16,
     start_area_mask: u8,
     plan: RoutePlan,
@@ -4001,7 +4037,7 @@ pub(crate) fn run_route_job(
         RoutePlan::Reach { anchor: a, target: t, record, long_shortcut, horizon_cap, carry_end } => {
             w.ga.base.load_state(save)?;
             let st = read_state(&w.ga.base, cell_frames, true);
-            let mut obj = ReachRoute::new(tree, route, a, t, record);
+            let mut obj = ReachRoute::new(tree, route, a, t, record).entered_at(entry_frames);
             if let Some(h) = horizon_cap {
                 obj = obj.with_horizon(h);
             }
@@ -5521,6 +5557,50 @@ mod tests {
     }
 
     #[test]
+    fn route_rollout_and_reach_route_keys_share_the_zone_clock() {
+        let tree = Tree::load(r#"{"kind": "Root", "params": {"grid_log2": 14}, "children": [
+            {"kind": "Lens", "params": {"center": [0, 0, 0], "radius": 1e6, "grid_log2": 14, "phase_step": 4, "phase_bins": 8}}]}"#).unwrap();
+        // Control from frame 3, BoB entered at frame 13: its phase counts from there.
+        let r = route(&tree);
+        let save = crate::archive::tests::dummy_save();
+        let a = Archive::new(&save, &save, vec![(0, 0, 0)], 16 * 256 + 1);
+        let meta = crate::search::StartMeta { entry_frames: 0, start_replay: 0, coin_sig: 0, area_mask: 0 };
+        let mut phases = HashSet::new();
+        let mut rec = crate::search::Recorder::new(16 * 256 + 1, meta);
+        for pt in &r.pts {
+            let s = at(pt.frame, pt.pos[0], (pt.phase.0 / 256) as u16, pt.phase.1);
+            rec.observe(&s, s.frame);
+            let key = rec.key(&a, &tree, &s, s.frame);
+            let phase = |key: &[Entry]| key.iter().find(|e| (e.0, e.1) == (1, 7)).unwrap().2;
+            assert_eq!(phase(&key), phase(&pt.key), "frame {}", s.frame);
+            if s.level == 9 {
+                phases.insert(phase(&key));
+            }
+        }
+        assert_eq!(phases.len(), 4, "13 frames in BoB: {phases:?}");
+        assert_ne!(*tree.key(&at(20, 700.0, 9, 1)), *r.pts[19].key, "setup: the absolute frame is another phase");
+
+        // ReachRoute follows the same clock through a zone change mid-rollout, and from
+        // a start that entered its zone off the route's schedule.
+        let near = at(22, r.pts[21].pos[0] + DONE_DIST + 1.0, 9, 1);
+        let o = ReachRoute::new(&tree, &r, 5, 21, 40);
+        let mut mem = Mem::default();
+        let (start, entry) = (at(6, 600.0, 16, 0), at(13, 0.0, 9, 0));
+        o.eta(&start, &start, &mut mem);
+        o.eta(&entry, &start, &mut mem);
+        assert!(o.eta(&near, &start, &mut mem).done());
+        let o = ReachRoute::new(&tree, &r, 12, 21, 40);
+        let start = at(13, 0.0, 9, 0);
+        for (entered, done) in [(13, true), (2, false)] {
+            let o = ReachRoute::new(&tree, &r, 12, 21, 40).entered_at(entered);
+            let mut mem = Mem::default();
+            o.eta(&start, &start, &mut mem);
+            assert_eq!(o.eta(&near, &start, &mut mem).done(), done, "entered at {entered}");
+        }
+        assert_eq!(o.zone_frames(&start, &start, &mut Mem::default()), 0, "unset: the anchor's own age");
+    }
+
+    #[test]
     fn a_zone_reentered_with_a_star_got_there_is_no_milestone() {
         let tree = Tree::load(ROOT).unwrap();
         // Grounds, BoB, a star in BoB, grounds, BoB again.
@@ -5561,6 +5641,16 @@ mod tests {
         // Reversed arrival (-40 u/f vs +60 u/f) -> capped at +8.0f penalty.
         let rev_pen = velocity_match_done_frames([-40.0, 0.0, 0.0], [60.0, 0.0, 0.0]);
         assert_eq!(rev_pen, 8.0);
+        // Above the 200 u/f cap the projection still uses the true direction length:
+        // 100 u/f towards a 400 u/f target is 100 u/f short of the cap, not on it.
+        let pen = |v: [f32; 2], t: [f32; 2]| velocity_match_done_frames([v[0], 0.0, v[1]], [t[0], 0.0, t[1]]);
+        assert_eq!(pen([100.0, 0.0], [400.0, 0.0]), 8.0);
+        assert!((pen([150.0, 0.0], [400.0, 0.0]) - 5.0).abs() < 1e-6);
+        assert_eq!(pen([200.0, 0.0], [400.0, 0.0]), 0.0);
+        assert!((pen([90.0, 120.0], [240.0, 320.0]) - pen([150.0, 0.0], [400.0, 0.0])).abs() < 1e-5, "rotation");
+        for v in [[0.0, 0.0], [0.0, 300.0], [-400.0, 0.0]] {
+            assert_eq!(pen(v, [400.0, 0.0]), 8.0, "stopped, perpendicular or reversed: {v:?}");
+        }
         // Half-speed aligned arrival (+30 vs +60) strictly beats dead-stop (+3.0 < +6.0).
         let half_pen = velocity_match_done_frames([30.0, 0.0, 0.0], [60.0, 0.0, 0.0]);
         assert!(half_pen > 0.0 && half_pen < stop_pen);
@@ -5857,6 +5947,7 @@ mod tests {
             found: vec![f_low],
         });
         let rp_need_60 = RoutePt {
+                zone_frames: 0,
             airborne: false,
             swimming: false,
             action: 0x0400_0440,

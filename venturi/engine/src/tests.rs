@@ -124,10 +124,10 @@ fn rollout(src: usize, a: &Archive, keys: &[i32]) -> Rollout {
 #[test]
 fn bayes() {
     let mut a = archive();
-    // A new cell: success, and the new cell's prior comes from the source.
+    // A new cell beside the source: sideways credit.
     (a.cells[0].visits, a.cells[0].succ) = (10.0, 8.0);
     assert!(a.merge(rollout(0, &a, &[1])).changed > 0);
-    assert_eq!((a.cells[0].visits, a.cells[0].succ), (11.0, 9.0));
+    assert_eq!((a.cells[0].visits, a.cells[0].succ), (11.0, 8.0 + crate::archive::SIDEWAYS_CREDIT));
     // v145: prior comes from lane base rate (default 0.25 for cold lane), not parent.p()
     assert_eq!((a.cells[1].a0, a.cells[1].b0), (0.5, 1.5));
     // A faster source earns credit without changing any other cell.
@@ -163,7 +163,7 @@ fn replacement_resets_evidence() {
     let (v0, s0) = (a.cells[0].visits, a.cells[0].succ);
     // Creation shrinks nothing: the source keeps its evidence (plus this visit).
     a.merge(rollout(0, &a, &[2]));
-    assert_eq!((a.cells[0].visits, a.cells[0].succ), (v0 + 1.0, s0 + 1.0));
+    assert_eq!((a.cells[0].visits, a.cells[0].succ), (v0 + 1.0, s0 + crate::archive::SIDEWAYS_CREDIT));
     // Cell 1 gathers evidence, then cell 2 finds a faster path to it.
     (a.cells[1].visits, a.cells[1].succ, a.cells[1].frames) = (8.0, 4.0, 100);
     (a.cells[2].visits, a.cells[2].succ) = (6.0, 6.0);
@@ -354,7 +354,7 @@ fn two_groups(n: usize, m: usize, grouped: bool) -> Archive {
     for (group, count) in [(1u16, n), (2, m)] {
         for _ in 0..count {
             let i = a.cells.len();
-            a.cells.push(crate::archive::Cell { key: vec![(0, 1, i as i32)].into(), node: 0, frames: 10, visits: 0.0, succ: 0.0, a0: 1.0, b0: 1.0, group, busy: false, pos: [0; 3], lane: 0, wedges: 8, lava_boost: false, damaged: false, dominated: false, coins: 0, star_set: 0, caps: 0, ttc_speed: 0, act: 0, rng_seed: 0, gt_mod64: 0, fight_phase: None, stage_prog: 0, pressed: false, thinned: false, snaps: 0.0 });
+            a.cells.push(crate::archive::Cell { key: vec![(0, 1, i as i32)].into(), node: 0, frames: 10, visits: 0.0, succ: 0.0, a0: 1.0, b0: 1.0, group, busy: false, pos: [0; 3], lane: 0, wedges: 8, lava_boost: false, damaged: false, dominated: false, coins: 0, pareto_coins: 0, star_set: 0, caps: 0, ttc_speed: 0, act: 0, rng_seed: 0, gt_mod64: 0, fight_phase: None, stage_prog: 0, pressed: false, thinned: false, snaps: 0.0 });
             a.groups[group as usize].cells.push(i as u32);
         }
     }
@@ -396,14 +396,14 @@ fn group_reward_needs_new_ground() {
     a.merge(r);
     assert_eq!((a.groups[0].visits, a.groups[0].succ), (1.0, 1.0));
     assert_eq!(a.groups[1].cells, vec![1]);
-    // From that cell (group 1): a new cell in its own group counts.
+    // From that cell (group 1): a new cell in its own group is only sideways.
     let r = roll(&a, 1, vec![found(11, 1, 0)]);
     a.merge(r);
-    assert_eq!((a.groups[1].visits, a.groups[1].succ), (1.0, 1.0));
+    assert_eq!((a.groups[1].visits, a.groups[1].succ), (1.0, 0.0));
     // A new cell in an earlier group does not.
     let r = roll(&a, 1, vec![found(12, 0, 0)]);
     a.merge(r);
-    assert_eq!((a.groups[1].visits, a.groups[1].succ), (2.0, 1.0));
+    assert_eq!((a.groups[1].visits, a.groups[1].succ), (2.0, 0.0));
     // Nor does only improving a known cell, though the cell itself counts that as a success.
     let (cell, frames) = (a.find(&[(0, 0, 11)]).unwrap(), 1);
     a.cells[cell].frames = 1000;
@@ -412,7 +412,7 @@ fn group_reward_needs_new_ground() {
     let before = a.cells[1].succ;
     a.merge(r);
     assert!(a.cells[cell].frames <= frames + 1);
-    assert_eq!((a.groups[1].visits, a.groups[1].succ), (3.0, 1.0));
+    assert_eq!((a.groups[1].visits, a.groups[1].succ), (3.0, 0.0));
     assert_eq!(a.cells[1].succ, before + 1.0);
     // best_frames tracks the fewest in the group.
     assert_eq!(a.groups[1].best_frames, a.cells.iter().filter(|c| c.group == 1).map(|c| c.frames).min().unwrap());

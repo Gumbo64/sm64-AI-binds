@@ -137,7 +137,7 @@ impl KindStats {
     /// loop alone earns no archive yield.
     pub(crate) fn archive_yield(&self) -> f64 {
         let e = self.recent();
-        (e.improved + 0.35 * e.added) / e.frames.max(1.0)
+        (e.improved + crate::archive::SIDEWAYS_CREDIT as f64 * e.added) / e.frames.max(1.0)
     }
 
     fn loses_explicit_floor(&self) -> bool {
@@ -1197,7 +1197,6 @@ fn eligible_with_bindings_opts(
     let bonly = tree.filter(|t| ["BOnly::PunchAdvance", "BOnly::WaitAndTap"].iter()
         .any(|k| t.config.directive_weights.get(*k).is_some_and(|&w| w > 0.0)))
         .map(|_| obrrt_objectives::bonly::generate(rng));
-    let bonly_enabled = bonly.is_some();
     let scored: Vec<(Arc<dyn Objective>, f64, Option<f64>)> = (obrrt_objectives::Registry
         .generate(st, rng)
         .into_iter()
@@ -1308,16 +1307,10 @@ fn eligible_with_bindings_opts(
             };
             // Declarative per-Stage directive weights declared in the Atlas JSON take precedence
             // (0.0 cleanly disables a directive in that Stage; works in both explore and speedup).
-            // Never let a generic `Star::Collect: 0.0` rule accidentally suppress the spawned 100c star itself!
-            let raw_atlas_w = tree.and_then(|t| {
+            let atlas_w = tree.and_then(|t| {
                 t.directive_weight(st, okind)
                     .or_else(|| kind_alias(okind).and_then(|a| t.directive_weight(st, a)))
             });
-            let atlas_w = if !bonly_enabled && pre_100c_course && is_100c_star && raw_atlas_w.is_some_and(|w| w <= 0.0) {
-                Some(40.0)
-            } else {
-                raw_atlas_w
-            };
             if matches!(okind, obrrt_objectives::extra::tech::bitfs_pyramid::KIND
                 | obrrt_objectives::extra::tech::bitfs_seesaw::KIND) && atlas_w.is_none() {
                 return None;
@@ -3319,7 +3312,7 @@ mod speedbuild_ga_tests {
         star.interact_type = obrrt_core::layout::INTERACT_STAR_OR_KEY;
         let st = St {
             level: 14, area: 1, course: 14, action: 0x0400_0440, health: 0x880,
-            lives: 4, dialog: -1, menu_mode: -1, objects: Some(Arc::new(vec![star])),
+            lives: 4, dialog: -1, menu_mode: -1, objects: Some(Arc::new(vec![mk_star(1, [0.0; 3], 6)])),
             ..Default::default()
         };
         let local = BTreeMap::from([("Star::Collect", measured(500, 5)), ("fast", measured(25, 2))]);
@@ -3513,34 +3506,63 @@ mod speedbuild_ga_tests {
         assert!(!star_target_gated_off(2, 0, &wf, tgwf));
     }
 
+    fn mk_star(slot: u16, pos: [f32; 3], idx: u32) -> obrrt_core::Obj {
+        let bhv = obrrt_core::bhv_addr("bhvStar").unwrap_or(1);
+        obrrt_core::Obj {
+            id: obrrt_core::ObjId { bhv, home: [pos[0] as i32, pos[1] as i32, pos[2] as i32] },
+            slot,
+            bhv,
+            pos,
+            home: pos,
+            interact_type: obrrt_core::layout::INTERACT_STAR_OR_KEY,
+            interact_status: 0,
+            action: 0,
+            health: 0,
+            value: 0,
+            loot_coins: 0,
+            beh_params: idx << 24,
+            held_state: 0,
+            intangible_timer: 0, timer: 0,
+            yaw: 0,
+            pitch_roll: [0; 2],
+            pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0, forward_vel: 0.,
+            raw_1ac: [0; 4],
+        }
+    }
+
+    #[test]
+    fn an_explicit_zero_weight_disables_the_100_coin_star_too() {
+        let st = St {
+            level: obrrt_core::layout::LEVEL_BOB as u16,
+            area: 1,
+            course: 1,
+            coins: 100,
+            pos: [300.0, 0.0, 0.0],
+            action: 0x0400_0440,
+            health: 0x880,
+            lives: 4,
+            dialog: -1,
+            menu_mode: -1,
+            objects: Some(Arc::new(vec![mk_star(1, [0.0; 3], 6)])),
+            ..Default::default()
+        };
+        let offered = |w: &str| {
+            let tree = Tree::load(&format!(
+                r#"{{"kind":"Root","params":{{"directive_weights":{{{w}}}}},"children":[{{"kind":"Stage","params":{{"level":9,"coins":true}}}}]}}"#
+            )).unwrap();
+            let mut rng = SmallRng::seed_from_u64(7);
+            eligible_with_bindings(&st, &mut rng, None, None, Some(&tree), None, true, false, true, Vec::new())
+                .iter()
+                .any(|(o, _)| o.key().starts_with("Star100c "))
+        };
+        assert!(offered(""), "setup: the 100-coin star is a target by default");
+        assert!(offered(r#""Star::Collect": 2.0"#));
+        assert!(!offered(r#""Star::Collect": 0.0"#));
+    }
+
     #[test]
     fn star_collect_gated_off_when_trial_goal_requires_different_course_star() {
-        use obrrt_core::layout::{INTERACT_STAR_OR_KEY, LEVEL_DDD};
-        use obrrt_core::{Obj, ObjId};
-
-        let mk_star = |slot: u16, pos: [f32; 3], idx: u32| -> Obj {
-            let bhv = obrrt_core::bhv_addr("bhvStar").unwrap_or(1);
-            Obj {
-                id: ObjId { bhv, home: [pos[0] as i32, pos[1] as i32, pos[2] as i32] },
-                slot,
-                bhv,
-                pos,
-                home: pos,
-                interact_type: INTERACT_STAR_OR_KEY,
-                interact_status: 0,
-                action: 0,
-                health: 0,
-                value: 0,
-                loot_coins: 0,
-                beh_params: idx << 24,
-                held_state: 0,
-                intangible_timer: 0, timer: 0,
-                yaw: 0,
-                pitch_roll: [0; 2],
-                pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0, forward_vel: 0.,
-                raw_1ac: [0; 4],
-            }
-        };
+        use obrrt_core::layout::LEVEL_DDD;
 
         // DDD A2 with closer uncollected DDD:S1 (bit 0x01) AND target DDD:S6 (bit 0x20).
         let ddd_s1 = mk_star(1, [2700.0, -300.0, -3900.0], 0);
@@ -4173,7 +4195,7 @@ mod speedbuild_ga_tests {
             menu_mode: -1,
             ..Default::default()
         };
-        st.objects = Some(Arc::new(vec![star]));
+        st.objects = Some(Arc::new(vec![mk_star(1, [0.0; 3], 6)]));
         const KIND: &str = "Star::Collect";
         // The weight of the kind when the run-wide table is `global` and the cell's stage
         // reads `stage` (same RNG each time: only the statistics differ).

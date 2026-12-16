@@ -50,6 +50,11 @@ fn resolve_stage_spline(name: &str, pos: [f32; 3]) -> Option<(f32, f32)> {
 /// towards the prior, so the improved cell is re-expanded soon and the speedup
 /// cascades to the cells after it.
 const RESET: f32 = 0.25;
+/// Credit for an expansion that only added cells (same progress, new positions); real
+/// progress and faster replacements earn 1. `KindStats::archive_yield` uses it too.
+pub(crate) const SIDEWAYS_CREDIT: f32 = 0.35;
+/// [`SIDEWAYS_CREDIT`] for the source's lane, whose rate must not saturate on sprawl.
+const LANE_SIDEWAYS_CREDIT: f32 = 0.25;
 
 /// Minimum health wedges required for the healthy Pareto tier (`>= 6`, not in `ACT_LAVA_BOOST`).
 pub const HEALTHY_MIN_WEDGES: u8 = 6;
@@ -96,8 +101,11 @@ pub struct Cell {
     /// True once a healthy cell with the same `key` arrives at `<= frames`,
     /// strictly Pareto-dominating this damaged cell (skipped in selection).
     pub dominated: bool,
-    /// Coin count (exact for `key_coin_pareto`, or `Stage.coins` bucket when present, else 0).
+    /// The simulated coin count ([`Found::coins`]), whatever the Stage's `coin_step` keys.
     pub coins: i16,
+    /// The coins keyed by a `key_coin_pareto` Stage (else 0): what the coin-Pareto
+    /// frontier compares. A cell keeps it for life, like its key.
+    pub pareto_coins: i16,
     /// Interned index into `Archive::star_sets` (exact 120-star bitmask `[u8; 26]`).
     pub star_set: u32,
     /// Cap switch unlock bits (`save_flags & 0x0E`: Wing/Metal/Vanish).
@@ -276,6 +284,32 @@ pub struct Found {
     pub riding_harvest: bool,
 }
 
+impl Found {
+    /// The exact facts of `st`, filed under `key`. The replay's own facts (`t`, `save`,
+    /// `entered`, the coin supply) keep their defaults for the caller to set.
+    pub(crate) fn endpoint(tree: &crate::objective::Tree, st: &obrrt_core::St, key: Vec<Entry>) -> Self {
+        Found {
+            key,
+            group: tree.group(st),
+            busy: tree.busy(st),
+            zone: crate::search::zone(st),
+            pos: st.pos.map(|v| v.clamp(i16::MIN as f32, i16::MAX as f32) as i16),
+            wedges: st.wedges().clamp(0, 8) as u8,
+            lava_boost: st.action == obrrt_core::ACT_LAVA_BOOST,
+            coins: st.coins,
+            star_bits: st.collected(),
+            caps: (st.save_flags & 0x0E) as u8,
+            ttc_speed: st.ttc_speed,
+            act: st.act,
+            rng_seed: st.rng_seed,
+            gt_mod64: (st.global_timer & 63) as u8,
+            fight_phase: crate::speed::FightPhase::read(st, obrrt_core::version::current()),
+            riding_harvest: riding_harvest(st),
+            ..Default::default()
+        }
+    }
+}
+
 /// v98: minimum live `bhvMovingYellowCoin` objects for the riding-harvest boost.
 pub const RIDING_HARVEST_MIN_COINS: usize = 8;
 /// v98: prior-mean multiplier for riding-harvest cells (capped at 0.95).
@@ -330,11 +364,10 @@ pub struct Rollout {
     pub found: Vec<Found>,
 }
 
-/// Indexed by atlas objective ID. Only opt-in stages change sideways credit.
+/// Indexed by atlas objective ID: how a lens's tier adds to `sub_prog`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LaneRole {
     Ordinary,
-    RareStage,
     SpeedTier,
     SquishSite,
     DryExit,
@@ -1099,7 +1132,7 @@ impl Archive {
         a.put_save(0, save);
         a.nodes.push(Node { parent: -1, start: 0, len: 0, base: 0, replay: 0, users: 0, zone, entry: 0, frames: 0, coin_sig: 0, area_mask: 0, coins_at_end: 0, rng_seed: 0 });
         a.entries.entry(zone).or_default().push(0);
-        a.add_cell(key.into(), 0, 0, 1.0, 1.0, 0, false, [0; 3], 8, false, 0, 0, 0, 0, 0, 0, None);
+        a.add_cell(key, &Found { wedges: 8, ..Default::default() }, 0, 0);
         a
     }
 
@@ -1198,7 +1231,6 @@ impl Archive {
 
     pub(crate) fn with_lane_roles(mut self, tree: &crate::objective::Tree) -> Self {
         self.lane_roles = tree.insts.iter().map(|inst| match inst.kind.as_str() {
-            "Stage" if !inst.obj.rare_directives().is_empty() => LaneRole::RareStage,
             "BitFSBullySpeedTier" | "BljSpeedTier" => LaneRole::SpeedTier,
             "BitFSSquishSite" => LaneRole::SquishSite,
             "BitFSDryTiltExit" => LaneRole::DryExit,
@@ -1273,15 +1305,6 @@ impl Archive {
         key.iter()
             .find(|&&e| self.is_coin_pareto_entry(e))
             .map(|e| e.2.clamp(0, i16::MAX as i32) as i16)
-    }
-
-    fn key_coins(&self, key: &[Entry]) -> i16 {
-        if let Some(c) = self.coin_pareto_val(key) {
-            return c;
-        }
-        key.iter()
-            .find(|&&e| e.1 == 5 && self.stage_ids.get(e.0 as usize).copied().unwrap_or(false))
-            .map_or(0, |e| e.2.clamp(0, i16::MAX as i32) as i16)
     }
 
     fn base_key_eq(&self, a: &[Entry], b: &[Entry]) -> bool {
@@ -2240,27 +2263,11 @@ impl Archive {
                 crate::search::or_supply_sig_in_key(&mut key, tree, coin_sig);
             }
             let mut found = Found {
-                key,
                 t: pads.len() - 1,
-                group,
-                busy: tree.busy(&state),
-                zone: live_zone,
                 entered: entry_state.is_some(),
-                pos: state.pos.map(|v| v.clamp(i16::MIN as f32, i16::MAX as f32) as i16),
-                wedges: state.wedges().clamp(0, 8) as u8,
-                lava_boost: state.action == obrrt_core::ACT_LAVA_BOOST,
                 coin_sig,
                 area_mask,
-                coins: state.coins,
-                star_bits: state.collected(),
-                caps: (state.save_flags & 0x0E) as u8,
-                ttc_speed: state.ttc_speed,
-                act: state.act,
-                rng_seed: state.rng_seed,
-                gt_mod64: (state.global_timer & 63) as u8,
-                fight_phase: crate::speed::FightPhase::read(&state, version),
-                riding_harvest: crate::archive::riding_harvest(&state),
-                save: None,
+                ..Found::endpoint(tree, &state, key)
             };
             let next = if exited { &[] } else { kids(child) };
             let damaged = is_damaged_tier(found.busy, found.wedges, found.lava_boost);
@@ -2408,7 +2415,7 @@ impl Archive {
 
     /// The cell with `key` in the requested Pareto tier (`damaged = false` healthy, `true` damaged).
     /// Fastest non-dominated cell in `key`'s coin-Pareto bucket that has at least `min_coins`.
-    /// Unlike `find`, ignores `key`'s `coin_pareto` entry (if any) and enforces `c.coins >= min_coins`
+    /// Unlike `find`, ignores `key`'s `coin_pareto` entry (if any) and enforces `c.pareto_coins >= min_coins`
     /// even when `key` has field 9 stripped.
     pub fn find_pareto_min_coins(&self, key: &[Entry], min_coins: i16) -> Option<usize> {
         let bucket = self.find_pareto_bucket(key);
@@ -2417,7 +2424,7 @@ impl Archive {
             .copied()
             .filter(|&ci| {
                 let c = &self.cells[ci];
-                !c.dominated && !c.damaged && c.coins >= min_coins
+                !c.dominated && !c.damaged && c.pareto_coins >= min_coins
             })
             .min_by_key(|&ci| self.cells[ci].frames);
         healthy.or_else(|| {
@@ -2426,7 +2433,7 @@ impl Archive {
                 .copied()
                 .filter(|&ci| {
                     let c = &self.cells[ci];
-                    !c.dominated && c.coins >= min_coins
+                    !c.dominated && c.pareto_coins >= min_coins
                 })
                 .min_by_key(|&ci| self.cells[ci].frames)
         })
@@ -2437,8 +2444,8 @@ impl Archive {
             return self
                 .find_pareto_bucket(key)
                 .into_iter()
-                .filter(|&i| self.cells[i].damaged == damaged && !self.cells[i].dominated && self.cells[i].coins >= req_coins)
-                .min_by_key(|&i| (self.cells[i].frames, -self.cells[i].coins));
+                .filter(|&i| self.cells[i].damaged == damaged && !self.cells[i].dominated && self.cells[i].pareto_coins >= req_coins)
+                .min_by_key(|&i| (self.cells[i].frames, -self.cells[i].pareto_coins));
         }
         let (h, d) = self.find_tiers(key);
         if damaged { d } else { h }
@@ -2451,15 +2458,15 @@ impl Archive {
             if let Some(best) = bucket
                 .iter()
                 .copied()
-                .filter(|&i| !self.cells[i].dominated && self.cells[i].coins >= req_coins)
-                .min_by_key(|&i| (self.cells[i].frames, self.cells[i].damaged, -self.cells[i].coins))
+                .filter(|&i| !self.cells[i].dominated && self.cells[i].pareto_coins >= req_coins)
+                .min_by_key(|&i| (self.cells[i].frames, self.cells[i].damaged, -self.cells[i].pareto_coins))
             {
                 return Some(best);
             }
             return bucket
                 .into_iter()
                 .filter(|&i| !self.cells[i].dominated)
-                .min_by_key(|&i| (self.cells[i].frames, self.cells[i].damaged, -self.cells[i].coins));
+                .min_by_key(|&i| (self.cells[i].frames, self.cells[i].damaged, -self.cells[i].pareto_coins));
         }
         match self.find_tiers(key) {
             (Some(h), Some(d)) => {
@@ -2487,18 +2494,18 @@ impl Archive {
             if !damaged {
                 return !bucket.iter().any(|&i| {
                     let c = &self.cells[i];
-                    !c.damaged && bounds(c) && c.coins >= coins && c.frames <= frames
+                    !c.damaged && bounds(c) && c.pareto_coins >= coins && c.frames <= frames
                 });
             } else {
                 if bucket.iter().any(|&i| {
                     let c = &self.cells[i];
-                    !c.damaged && bounds(c) && c.coins >= coins && c.frames <= frames
+                    !c.damaged && bounds(c) && c.pareto_coins >= coins && c.frames <= frames
                 }) {
                     return false;
                 }
                 return !bucket.iter().any(|&i| {
                     let c = &self.cells[i];
-                    c.damaged && bounds(c) && c.coins >= coins && c.frames <= frames
+                    c.damaged && bounds(c) && c.pareto_coins >= coins && c.frames <= frames
                 });
             }
         }
@@ -2514,20 +2521,21 @@ impl Archive {
     }
 
     /// Enforces the bounded Pareto frontier width (`COIN_PARETO_MAX`) among active
-    /// cells of `tier` (`damaged`) in `key`'s base bucket, always preserving the
+    /// cells of the tier and base bucket of cell `changed`, always preserving the
     /// `min_frames` and `max_coins` endpoints and thinning interior points with the
     /// smallest coin gap. Victims stay as tombstones (`Cell::thinned`). Never thins
     /// `trial_best`, which no remaining cell dominates.
-    fn thin_coin_pareto(&mut self, key: &[Entry], damaged: bool) {
+    fn thin_coin_pareto(&mut self, changed: usize) {
+        let damaged = self.cells[changed].damaged;
         let mut active: Vec<usize> = self
-            .find_pareto_bucket(key)
+            .find_pareto_bucket(&self.cells[changed].key)
             .into_iter()
             .filter(|&i| self.cells[i].damaged == damaged && !self.cells[i].dominated)
             .collect();
         if active.len() <= COIN_PARETO_MAX {
             return;
         }
-        active.sort_by_key(|&i| (self.cells[i].coins, self.cells[i].frames));
+        active.sort_by_key(|&i| (self.cells[i].pareto_coins, self.cells[i].frames));
         while active.len() > COIN_PARETO_MAX {
             let mut drop_pos = 1usize;
             let mut min_gap = i32::MAX;
@@ -2535,8 +2543,8 @@ impl Archive {
                 if self.trial_best == Some(active[pos]) {
                     continue;
                 }
-                let prev_c = self.cells[active[pos - 1]].coins as i32;
-                let next_c = self.cells[active[pos + 1]].coins as i32;
+                let prev_c = self.cells[active[pos - 1]].pareto_coins as i32;
+                let next_c = self.cells[active[pos + 1]].pareto_coins as i32;
                 let gap = next_c - prev_c;
                 if gap < min_gap {
                     min_gap = gap;
@@ -2545,14 +2553,12 @@ impl Archive {
             }
             let victim = active.remove(drop_pos);
             let c = &mut self.cells[victim];
-            c.dominated = true;
             c.thinned = true;
-            self.pending_free.push(c.node);
-            self.dirty_gpu.push(victim as u32);
+            self.dominate(victim);
             // The workers' index keeps the point as a bound, like `wanted_tier` here.
             if let Some(sb) = &self.striped {
                 let c = &self.cells[victim];
-                sb.record_cell(&c.key, c.frames, c.coins, c.damaged);
+                sb.record_cell(&c.key, c.frames, c.pareto_coins, c.damaged);
             }
         }
     }
@@ -2577,39 +2583,22 @@ impl Archive {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn add_cell(
-        &mut self,
-        key: Box<[Entry]>,
-        node: u32,
-        frames: u32,
-        a0: f32,
-        b0: f32,
-        group: u16,
-        busy: bool,
-        pos: [i16; 3],
-        wedges: u8,
-        lava_boost: bool,
-        star_set: u32,
-        caps: u8,
-        ttc_speed: u8,
-        act: u8,
-        rng_seed: u16,
-        gt_mod64: u8,
-        fight_phase: Option<crate::speed::FightPhase>,
-    ) -> usize {
+    /// Appends the cell of `f` (its key moved out to `key`) at `node`.
+    fn add_cell(&mut self, key: Vec<Entry>, f: &Found, node: u32, frames: u32) -> usize {
+        let key: Box<[Entry]> = key.into();
+        let (pos, busy) = (f.pos, f.busy);
         let i = self.cells.len();
         let h = self.key_hash_bucket(&key);
-        let coins = self.key_coins(&key);
-        let damaged = is_damaged_tier(busy, wedges, lava_boost);
-        let group = group.min(self.groups.len() as u16 - 1);
+        let pareto_coins = self.coin_pareto_val(&key).unwrap_or(0);
+        let star_set = self.intern_star_bits(f.star_bits);
+        let group = f.group.min(self.groups.len() as u16 - 1);
         let pos_f = [pos[0] as f32, pos[1] as f32, pos[2] as f32];
         let keys_u8 = key.iter().find(|e| e.0 == 0 && e.1 == 1).map_or(0, |e| e.2.clamp(0, 255) as u8);
         let (alt_bonus, progress_lane_bin) = self
             .stage_progresses
             .get(group as usize)
             .and_then(|p| p.as_ref())
-            .map_or((0, None), |p| p.eval_with_spline(pos_f, keys_u8, lava_boost, resolve_stage_spline));
+            .map_or((0, None), |p| p.eval_with_spline(pos_f, keys_u8, f.lava_boost, resolve_stage_spline));
         let mut sig = self.lane_sig(&key);
         if let Some(bin) = progress_lane_bin {
             sig ^= (bin as u64).wrapping_add(1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
@@ -2627,24 +2616,25 @@ impl Archive {
             frames,
             visits: 0.0,
             succ: 0.0,
-            a0,
-            b0,
+            a0: 1.0,
+            b0: 1.0,
             group,
             busy,
             pos,
             lane: 0,
-            wedges,
-            lava_boost,
-            damaged,
+            wedges: f.wedges,
+            lava_boost: f.lava_boost,
+            damaged: is_damaged_tier(busy, f.wedges, f.lava_boost),
             dominated: false,
-            coins,
+            coins: f.coins,
+            pareto_coins,
             star_set,
-            caps,
-            ttc_speed,
-            act,
-            rng_seed,
-            gt_mod64,
-            fight_phase,
+            caps: f.caps,
+            ttc_speed: f.ttc_speed,
+            act: f.act,
+            rng_seed: f.rng_seed,
+            gt_mod64: f.gt_mod64,
+            fight_phase: f.fight_phase,
             stage_prog: 0,
             pressed: false,
             thinned: false,
@@ -3252,131 +3242,82 @@ impl Archive {
             return None;
         }
         let node = self.push_node(&mut f, frames, parent, inputs, entered);
-        let riding = f.riding_harvest;
-        // Unknown lane until the cell is in it: see `set_lane_prior`.
-        let (a0, b0) = cell_prior(LANE_RATE_UNKNOWN, riding);
-        if let Some(coins) = self.coin_pareto_val(&f.key) {
-            let bucket = self.find_pareto_bucket(&f.key);
-            let mut same_coin_idx = None;
-            for &bi in &bucket {
-                let c = &mut self.cells[bi];
-                if !damaged && c.damaged && c.coins <= coins && c.frames >= frames {
-                    if !c.dominated {
-                        c.dominated = true;
-                        self.pending_free.push(c.node);
-                        self.dirty_gpu.push(bi as u32);
-                    }
-                } else if c.damaged == damaged {
-                    if c.coins == coins {
-                        same_coin_idx = Some(bi);
-                    } else if c.coins <= coins && c.frames >= frames && !c.dominated {
-                        c.dominated = true;
-                        self.pending_free.push(c.node);
-                        self.dirty_gpu.push(bi as u32);
-                    }
+        let key = std::mem::take(&mut f.key);
+        let pareto = self.coin_pareto_val(&key);
+        let existing = if let Some(coins) = pareto {
+            let mut same_coins = None;
+            for i in self.find_pareto_bucket(&key) {
+                let c = &self.cells[i];
+                if c.damaged == damaged && c.pareto_coins == coins {
+                    same_coins = Some(i);
+                } else if (c.damaged == damaged || !damaged) && c.pareto_coins <= coins && c.frames >= frames {
+                    self.dominate(i);
                 }
             }
-            if let Some(i) = same_coin_idx {
-                self.record_backup(i, node);
-                let star_set = self.intern_star_bits(f.star_bits);
-                let c = &mut self.cells[i];
-                debug_assert!(frames < c.frames, "a replacement must be faster: {frames} vs {}", c.frames);
-                let old = std::mem::replace(&mut c.node, node);
-                (c.frames, c.pos, c.busy) = (frames, f.pos, f.busy);
-                (c.wedges, c.lava_boost, c.dominated, c.coins) = (f.wedges, f.lava_boost, false, coins);
-                (c.thinned, c.pressed) = (false, false);
-                (c.star_set, c.caps, c.ttc_speed, c.act, c.rng_seed, c.gt_mod64) = (star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_mod64);
-                c.fight_phase = f.fight_phase;
-                c.visits *= RESET;
-                c.succ *= RESET;
-                c.snaps *= RESET;
-                self.set_lane_prior(i, riding);
-                self.queue_busy(i);
-                self.dirty_gpu.push(i as u32);
-                self.pending_free.push(old);
-                self.replaced += 1;
-                if self.track {
-                    self.log.push((i as u32, old));
-                }
-                let g = &mut self.groups[self.cells[i].group as usize];
-                g.best_frames = g.best_frames.min(frames);
-                self.note_best(i);
-                // Before thinning, which spares `trial_best`.
-                self.maybe_update_trial_best(i);
-                self.thin_coin_pareto(&f.key, damaged);
-                if let Some(sb) = &self.striped {
-                    sb.record_cell(&self.cells[i].key, frames, coins, damaged);
-                }
-                return Some((i, false));
-            }
-            let key_copy = f.key.clone();
-            let star_set = self.intern_star_bits(f.star_bits);
-            let added = self.add_cell(f.key.into(), node, frames, a0, b0, f.group, f.busy, f.pos, f.wedges, f.lava_boost, star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_mod64, f.fight_phase);
-            self.set_lane_prior(added, riding);
-            self.maybe_update_trial_best(added);
-            self.thin_coin_pareto(&key_copy, damaged);
-            if let Some(sb) = &self.striped {
-                sb.record_cell(&self.cells[added].key, frames, coins, damaged);
-            }
-            if self.track {
-                self.log.push((added as u32, u32::MAX));
-            }
-            return Some((added, true));
-        }
-        let (healthy_idx, damaged_idx) = self.find_tiers(&f.key);
-        if !damaged
-            && let Some(d) = damaged_idx
-            && self.cells[d].frames >= frames
-            && !self.cells[d].dominated
-        {
+            same_coins
+        } else {
+            let (healthy, dam) = self.find_tiers(&key);
             // A healthy state at `<= damaged.frames` strictly Pareto-dominates the damaged tier.
-            self.cells[d].dominated = true;
-            self.pending_free.push(self.cells[d].node);
-            self.dirty_gpu.push(d as u32);
-        }
-        let existing = if damaged { damaged_idx } else { healthy_idx };
-        if let Some(i) = existing {
-            self.record_backup(i, node);
-            let star_set = self.intern_star_bits(f.star_bits);
-            let c = &mut self.cells[i];
-            debug_assert!(frames < c.frames, "a replacement must be faster: {frames} vs {}", c.frames);
-            let old = std::mem::replace(&mut c.node, node);
-            (c.frames, c.pos, c.busy) = (frames, f.pos, f.busy);
-            (c.wedges, c.lava_boost, c.dominated) = (f.wedges, f.lava_boost, false);
-            (c.thinned, c.pressed) = (false, false);
-            (c.star_set, c.caps, c.ttc_speed, c.act, c.rng_seed, c.gt_mod64) = (star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_mod64);
-            c.fight_phase = f.fight_phase;
-            c.visits *= RESET;
-            c.succ *= RESET;
-            c.snaps *= RESET;
-            self.set_lane_prior(i, riding);
-            self.queue_busy(i);
-            self.dirty_gpu.push(i as u32);
-            self.pending_free.push(old);
-            self.replaced += 1;
-            if self.track {
-                self.log.push((i as u32, old));
+            if !damaged && let Some(d) = dam && self.cells[d].frames >= frames {
+                self.dominate(d);
             }
-            let g = &mut self.groups[self.cells[i].group as usize];
-            g.best_frames = g.best_frames.min(frames);
-            self.note_best(i);
-            self.maybe_update_trial_best(i);
-            if let Some(sb) = &self.striped {
-                sb.record_cell(&self.cells[i].key, frames, self.cells[i].coins, damaged);
+            if damaged { dam } else { healthy }
+        };
+        let (i, old) = match existing {
+            Some(i) => {
+                self.record_backup(i, node);
+                (i, self.replace_cell(i, &f, node, frames))
             }
-            return Some((i, false));
+            None => (self.add_cell(key, &f, node, frames), u32::MAX),
+        };
+        self.set_lane_prior(i, f.riding_harvest);
+        // Before thinning, which spares `trial_best`.
+        self.maybe_update_trial_best(i);
+        if pareto.is_some() {
+            self.thin_coin_pareto(i);
         }
-        let star_set = self.intern_star_bits(f.star_bits);
-        let added = self.add_cell(f.key.into(), node, frames, a0, b0, f.group, f.busy, f.pos, f.wedges, f.lava_boost, star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_mod64, f.fight_phase);
-        self.set_lane_prior(added, riding);
-        self.maybe_update_trial_best(added);
         if let Some(sb) = &self.striped {
-            sb.record_cell(&self.cells[added].key, frames, self.cells[added].coins, damaged);
+            let c = &self.cells[i];
+            sb.record_cell(&c.key, frames, c.coins, damaged);
         }
         if self.track {
-            self.log.push((added as u32, u32::MAX));
+            self.log.push((i as u32, old));
         }
-        Some((added, true))
+        Some((i, existing.is_none()))
+    }
+
+    /// Takes cell `i` off the frontier: a state at least as good in every way exists.
+    fn dominate(&mut self, i: usize) {
+        let c = &mut self.cells[i];
+        if !c.dominated {
+            c.dominated = true;
+            self.pending_free.push(c.node);
+            self.dirty_gpu.push(i as u32);
+        }
+    }
+
+    /// Moves cell `i` to the faster state `f` at `node`; returns its old node.
+    fn replace_cell(&mut self, i: usize, f: &Found, node: u32, frames: u32) -> u32 {
+        let star_set = self.intern_star_bits(f.star_bits);
+        let c = &mut self.cells[i];
+        debug_assert!(frames < c.frames, "a replacement must be faster: {frames} vs {}", c.frames);
+        let old = std::mem::replace(&mut c.node, node);
+        (c.frames, c.pos, c.busy, c.coins) = (frames, f.pos, f.busy, f.coins);
+        (c.wedges, c.lava_boost, c.dominated) = (f.wedges, f.lava_boost, false);
+        (c.thinned, c.pressed) = (false, false);
+        (c.star_set, c.caps, c.ttc_speed, c.act) = (star_set, f.caps, f.ttc_speed, f.act);
+        (c.rng_seed, c.gt_mod64, c.fight_phase) = (f.rng_seed, f.gt_mod64, f.fight_phase);
+        c.visits *= RESET;
+        c.succ *= RESET;
+        c.snaps *= RESET;
+        let g = &mut self.groups[c.group as usize];
+        g.best_frames = g.best_frames.min(frames);
+        self.queue_busy(i);
+        self.dirty_gpu.push(i as u32);
+        self.pending_free.push(old);
+        self.replaced += 1;
+        self.note_best(i);
+        old
     }
 
     /// Adds a rollout's states, each node chained under the previous one kept,
@@ -3470,7 +3411,6 @@ impl Archive {
         let (mut parent, mut start, mut entered) = (r.node, 0, false);
         let mut entry_frames = self.entry_frames(r.node);
         let src_group = self.cells[r.src].group as usize;
-        let strict = self.lane_roles.get(src_group) == Some(&LaneRole::RareStage);
         // Snapshot before insertion can update the source lane's high water mark.
         let src_lane = self.cells[r.src].lane as usize;
         let src_sub = self.groups[src_group].lanes.get(src_lane).map_or(0, |l| l.sub_prog);
@@ -3497,15 +3437,17 @@ impl Archive {
                 if !took_fresh_damage || !added {
                     m.changed += (i != r.src) as usize;
                     let g = dst_cell.group as usize;
-                    if strict && g == src_group {
-                        // credit_inner awards full cell, lane and group credit
-                        // for either a new or improved higher milestone.
-                        m.advanced |= !dst_cell.busy && !took_fresh_damage
-                            && self.groups[g].lanes[dst_cell.lane as usize].sub_prog > src_sub;
-                    }
+                    // Advancement is a later group, or more progress inside this one. The
+                    // latter also counts when a faster state replaces a higher milestone.
+                    m.advanced |= if g == src_group {
+                        !took_fresh_damage
+                            && (dst_cell.stage_prog > src_cell.stage_prog
+                                || (!dst_cell.busy && self.groups[g].lanes[dst_cell.lane as usize].sub_prog > src_sub))
+                    } else {
+                        added && self.rank[g] > self.rank[src_group]
+                    };
                     if added {
                         m.added += 1;
-                        m.advanced |= (!strict && g == src_group) || self.rank[g] > self.rank[src_group];
                     } else {
                         m.improved += 1;
                     }
@@ -3532,7 +3474,7 @@ impl Archive {
         let cell_hit: f32 = if m.improved > 0 || m.advanced {
             1.0
         } else if m.changed > 0 {
-            0.35
+            SIDEWAYS_CREDIT
         } else {
             0.0
         };
@@ -3543,7 +3485,7 @@ impl Archive {
         } else if m.improved > 0 {
             1.0
         } else if m.changed > 0 {
-            0.25
+            LANE_SIDEWAYS_CREDIT
         } else {
             0.0
         };
@@ -4268,12 +4210,12 @@ pub fn write_grid(path: &str, jsonl_bytes: u64, zones: &[u32], cells: &[Cell]) -
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use rand::SeedableRng;
     use rand::rngs::SmallRng;
 
-    pub(super) fn dummy_save() -> SaveState {
+    pub(crate) fn dummy_save() -> SaveState {
         let mut b = b"SM64SAVE".to_vec();
         b.extend(1u32.to_le_bytes());
         b.extend([0u8; 20]);
@@ -4283,13 +4225,18 @@ mod tests {
         SaveState::from_bytes(b).unwrap()
     }
 
+    /// The coins of a state whose obj 1 Stage keys them exactly (field 9).
+    pub(crate) fn keyed_coins(key: &[Entry]) -> i16 {
+        key.iter().find(|e| (e.0, e.1) == (1, 9)).map_or(0, |e| e.2 as i16)
+    }
+
     fn mk_archive() -> Archive {
         let s = dummy_save();
         Archive::new(&s, &s, vec![(0, 0, 0)], 0).with_groups(vec![0, 1], true)
     }
 
     fn mk_found(key: Vec<Entry>, t: usize, group: u16, pos: [i16; 3], wedges: u8, lava_boost: bool) -> Found {
-        Found { key, t, group, pos, wedges, lava_boost, ..Default::default() }
+        Found { coins: keyed_coins(&key), key, t, group, pos, wedges, lava_boost, ..Default::default() }
     }
 
     fn merge_one(a: &mut Archive, f: Found) -> Merged {
@@ -4645,14 +4592,14 @@ mod tests {
             (1, 4, 6),
             (1, 5, 7),
         ];
-        merge_one(&mut a, mk_found(k.clone(), 10, 1, [0; 3], 8, false));
+        merge_one(&mut a, Found { coins: 70, ..mk_found(k.clone(), 10, 1, [0; 3], 8, false) });
         let ci = a.find(&k).unwrap();
         let li = a.cells[ci].lane as usize;
         // eff_stars must NOT be capped at 15.
         assert_eq!(a.groups[1].lanes[li].prog, pack_stage_prog(1, 40, 0, 25));
         // rc_bonus (6*5=30) + coins_bonus (7*4=28) = 58.
         assert_eq!(a.groups[1].lanes[li].sub_prog, 58);
-        assert_eq!(a.cells[ci].coins, 7);
+        assert_eq!(a.cells[ci].coins, 70);
     }
 
     #[test]
@@ -4977,8 +4924,8 @@ mod tests {
         let m_next5 = merge_from(&mut a, d5, mk_found(k_next5.clone(), 10, 1, [0; 3], 5, false));
         assert_eq!(
             (m_next5.added, m_next5.changed, m_next5.improved, m_next5.advanced),
-            (1, 1, 0, true),
-            "non-degrading progress from already-damaged state must earn full Thompson/group credit"
+            (1, 1, 0, false),
+            "a non-degrading new cell from an already-damaged state is credited (as sideways novelty)"
         );
 
         // Taking ADDITIONAL damage from wedges=5 -> wedges=2 on a new bucket (`added=true`)
@@ -5113,8 +5060,8 @@ mod v98_riding_harvest_tests {
     fn v129_discounted_lens_thompson_and_median_warm_condensation() {
         let dummy = super::tests::dummy_save();
         let mut a = Archive::new(&dummy, &dummy, vec![(0, 0, 0)], 0);
-        let c_imp = a.add_cell(vec![(0, 0, 1)].into(), 0, 10, 1.0, 1.0, 0, false, [0, 0, 0], 8, false, 0, 0, 0, 0, 0, 0, None);
-        let c_sprawl = a.add_cell(vec![(0, 0, 2)].into(), 0, 10, 1.0, 1.0, 0, false, [100, 0, 0], 8, false, 0, 0, 0, 0, 0, 0, None);
+        let c_imp = a.add_cell(vec![(0, 0, 1)], &Found { pos: [0, 0, 0], wedges: 8, ..Default::default() }, 0, 10);
+        let c_sprawl = a.add_cell(vec![(0, 0, 2)], &Found { pos: [100, 0, 0], wedges: 8, ..Default::default() }, 0, 10);
 
         // 1. Improvement-weighted credit: real frame improvement (1.0) strictly outranks sideways sprawl (0.35).
         let imp = Merged { changed: 1, added: 0, improved: 1, advanced: false };
@@ -5138,7 +5085,7 @@ mod v98_riding_harvest_tests {
         assert!(lane.succ / lane.visits < 0.30, "discounted lane must cool down, got {}/{}", lane.succ, lane.visits);
 
         // 3. Median many-to-one warm-start: outlier (visits=500, p=0.99) cannot hijack median of 5 cells!
-        let c_warm = a.add_cell(vec![(0, 0, 3)].into(), 0, 10, 1.0, 1.0, 0, false, [200, 0, 0], 8, false, 0, 0, 0, 0, 0, 0, None);
+        let c_warm = a.add_cell(vec![(0, 0, 3)], &Found { pos: [200, 0, 0], wedges: 8, ..Default::default() }, 0, 10);
         let mut samples = HashMap::new();
         samples.insert(c_warm, vec![(4.0, 0.10), (6.0, 0.20), (8.0, 0.25), (10.0, 0.30), (500.0, 0.99)]);
         let n = a.apply_median_warm_posteriors(&samples);
@@ -5151,7 +5098,7 @@ mod v98_riding_harvest_tests {
     fn ga_fallback_does_not_inflate_lane_succ() {
         let dummy = super::tests::dummy_save();
         let mut a = Archive::new(&dummy, &dummy, vec![(0, 0, 0)], 0);
-        let c0 = a.add_cell(vec![(0, 0, 1)].into(), 0, 10, 1.0, 1.0, 0, false, [0, 0, 0], 8, false, 0, 0, 0, 0, 0, 0, None);
+        let c0 = a.add_cell(vec![(0, 0, 1)], &Found { pos: [0, 0, 0], wedges: 8, ..Default::default() }, 0, 10);
         let lane_idx = a.cells[c0].lane as usize;
         // Empty-space novelty/improvement from a GA-fallback pellet does NOT inflate lane.succ.
         let m_sprawl = Merged { changed: 2, added: 1, improved: 1, advanced: false };
@@ -5169,10 +5116,7 @@ mod v98_riding_harvest_tests {
     fn v145_lane_calibrated_prior_replaces_parent_chain() {
         let dummy = super::tests::dummy_save();
         let mut a = Archive::new(&dummy, &dummy, vec![(0, 0, 0)], 0);
-        let src = a.add_cell(
-            vec![(0, 0, 0)].into(), 0, 100, 1.0, 1.0, 0, false,
-            [0, 0, 0], 8, false, 0, 0, 0, 0, 0, 0, None,
-        );
+        let src = a.add_cell(vec![(0, 0, 0)], &Found { wedges: 8, ..Default::default() }, 0, 100);
         a.cells[src].visits = 10.0;
         a.cells[src].succ = 8.0;
         a.cells[src].a0 = 1.0;
@@ -5217,13 +5161,13 @@ mod v98_riding_harvest_tests {
 /// Regression tests of the core audit's P0 findings.
 #[cfg(test)]
 mod p0_tests {
-    use super::tests::dummy_save;
+    use super::tests::{dummy_save, keyed_coins};
     use super::*;
     use rand::SeedableRng;
     use rand::rngs::SmallRng;
 
     fn found(key: Vec<Entry>, group: u16) -> Found {
-        Found { key, group, wedges: 8, ..Default::default() }
+        Found { coins: keyed_coins(&key), key, group, wedges: 8, ..Default::default() }
     }
 
     fn busy(key: Vec<Entry>, group: u16) -> Found {
@@ -5270,6 +5214,43 @@ mod p0_tests {
         assert!(p(2, 50, 1, 0) > p(2, 50, 0, i32::MAX));
         assert!(p(2, 50, 0, 5000) > p(2, 50, 0, 1000) && p(2, 50, 0, 77) > p(2, 50, 0, 76));
         assert!(p(0, 0, 0, -5) == p(0, 0, 0, 0) && p(0, 0, 0, 0) > BUSY_PROG);
+    }
+
+    #[test]
+    fn cells_hold_the_exact_coins_whatever_the_stage_keys() {
+        // Field 5 is `coins / coin_step`: 95 coins are bucket 9 at step 10.
+        let mut a = two_stages([0, 0]);
+        let at = |coins: i16| Found { coins, ..found(vec![(1, 0, 7), (1, 5, coins as i32 / 10)], 1) };
+        let c = put(&mut a, at(95), 100);
+        assert_eq!(a.cells[c].coins, 95);
+        assert_eq!(put(&mut a, at(97), 90), c, "the same bucket, faster");
+        assert_eq!(a.cells[c].coins, 97);
+        // A coin-Pareto cell is replaced at equal keyed coins, and keeps both counts.
+        let mut a = coin_stage();
+        let c = put(&mut a, Found { coins: 95, ..found(coins(95), 1) }, 100);
+        assert_eq!(put(&mut a, Found { coins: 95, ..found(coins(95), 1) }, 90), c);
+        assert_eq!((a.cells[c].coins, a.cells[c].pareto_coins), (95, 95));
+    }
+
+    #[test]
+    fn same_lane_novelty_earns_sideways_credit_and_milestones_earn_full_credit() {
+        let mut a = two_stages([10, 20]);
+        let at = |x, stars| vec![found(vec![(0, 2, stars), (1, 0, x)], 1)];
+        let src = put(&mut a, at(0, 5).remove(0), 10);
+        let expand = |a: &mut Archive, f| {
+            let (c, g) = (&a.cells[src], &a.groups[1]);
+            let before = (c.succ, g.lanes[c.lane as usize].succ, g.succ);
+            let m = a.merge_batch(src, vec![rollout(a, src, a.cells[src].node as usize, f)]).unwrap();
+            let (c, g) = (&a.cells[src], &a.groups[1]);
+            let gain = (c.succ - before.0, g.lanes[c.lane as usize].succ - before.1);
+            (m.added, m.advanced, gain)
+        };
+        assert_eq!(expand(&mut a, at(1, 5)), (1, false, (SIDEWAYS_CREDIT, LANE_SIDEWAYS_CREDIT)));
+        assert_eq!(expand(&mut a, at(2, 6)), (1, true, (1.0, 1.0)), "a star");
+        let next = vec![found(vec![(0, 2, 5), (2, 0, 1)], 2)];
+        assert_eq!(expand(&mut a, next).1, true, "a later group");
+        let yields = crate::ga::KindStats { tried: 1, added: 100, frames: 100, ..Default::default() };
+        assert!((yields.archive_yield() - SIDEWAYS_CREDIT as f64).abs() < 1e-6, "both tables use one credit");
     }
 
     #[test]
@@ -5535,7 +5516,7 @@ mod p0_tests {
         }
         let visits: f32 = selected.iter().map(|&i| a.cells[i].visits).sum();
         assert_eq!(visits, 100.0, "one visit per job, all on sampled arms");
-        assert_eq!(a.cells[selected[0]].succ, 25.0, "with the outcome of the snapped run");
+        assert!((a.cells[selected[0]].succ - 25.0 * SIDEWAYS_CREDIT).abs() < 1e-3, "with the outcome of the snapped run");
         assert_eq!(a.cells[selected[1]].succ, 0.0);
         assert_eq!((a.cells[near].visits, a.cells[near].succ), (0.0, 0.0), "it won no draw");
         assert_eq!(a.cells[near].snaps, 100.0, "but the next snaps spread away from it");

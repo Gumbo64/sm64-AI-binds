@@ -539,6 +539,161 @@ impl RolloutView for crate::archive::StripedBuckets {
     #[inline] fn next_terminal_tag(&self) -> i32 { crate::archive::StripedBuckets::next_terminal_tag(self) }
 }
 
+/// Whether `st` belongs to its bucket's damaged tier (see [`crate::archive::is_damaged_tier`]).
+fn damaged_tier(st: &St, busy: bool) -> bool {
+    crate::archive::is_damaged_tier(busy, st.wedges().clamp(0, 8) as u8, st.action == obrrt_core::ACT_LAVA_BOOST)
+}
+
+/// The key of `st`, `age` frames after its zone was entered: the only builder the
+/// replay loops use, so a state has one key in every execution mode.
+fn state_key<V: RolloutView>(view: &V, tree: &Tree, st: &St, coin_sig: u16, age: u32) -> Vec<crate::archive::Entry> {
+    let mut key = tree.key_with_zone_frames(st, Some(age));
+    view.tag_trial_req_key(&mut key, &st.collected());
+    if coin_sig != 0 && tree.tracks_coins(st) {
+        or_supply_sig_in_key(&mut key, tree, coin_sig);
+    }
+    key
+}
+
+/// Frames since the current zone was entered, counted like [`Archive::entry_frames`].
+#[derive(Default)]
+pub struct ZoneClock {
+    zone: Option<u32>,
+    entry: u32,
+}
+
+impl ZoneClock {
+    /// The zone age of `st`. Call once per frame, starting at power-on.
+    pub fn tick(&mut self, st: &St) -> u32 {
+        let z = zone(st);
+        if self.zone != Some(z) {
+            // The first state already lies in the zone of the frame before it.
+            self.entry = if self.zone.is_none() { st.frame.saturating_sub(1) } else { st.frame };
+            self.zone = Some(z);
+        }
+        st.frame.saturating_sub(self.entry)
+    }
+}
+
+/// The per-frame part of a [`Recorder`], which a rollback restores.
+#[derive(Clone, Copy)]
+struct Track {
+    coin_sig: u16,
+    area_mask: u8,
+    level: u16,
+    zone: u32,
+    /// The zone changed since the last kept state.
+    entered: bool,
+    entry_frames: u32,
+    /// Frames a state found now would need replayed from its saved ancestor.
+    replay: u32,
+    chained: usize,
+}
+
+/// Collects the [`Found`] states of a replay. Every replay loop steps the game, calls
+/// [`observe`](Self::observe) on each state and [`offer`](Self::offer)s those it accepts.
+pub(crate) struct Recorder {
+    track: Track,
+    found: Vec<Found>,
+    seen: HashSet<(Vec<crate::archive::Entry>, bool)>,
+}
+
+/// A point of a replay to roll back to.
+struct PropCheckpoint {
+    save: SaveState,
+    /// Route index.
+    j: usize,
+    inputs_len: usize,
+    found_len: usize,
+    track: Track,
+    prev_r_trig: bool,
+}
+
+impl Recorder {
+    pub(crate) fn new(start_zone: u32, meta: StartMeta) -> Self {
+        let track = Track {
+            coin_sig: meta.coin_sig,
+            area_mask: meta.area_mask,
+            level: (start_zone / 256) as u16,
+            zone: start_zone,
+            entered: false,
+            entry_frames: meta.entry_frames,
+            replay: meta.start_replay,
+            chained: 0,
+        };
+        Self { track, found: Vec::new(), seen: HashSet::new() }
+    }
+
+    /// Advances the coin supply and the zone clock to `st`.
+    pub(crate) fn observe(&mut self, st: &St, frames: u32) {
+        let k = &mut self.track;
+        (k.coin_sig, k.area_mask) =
+            objective_scattershot::objectives::coin_clusters::merge_coin_sig(k.level, k.coin_sig, k.area_mask, st);
+        k.level = st.level;
+        let z = zone(st);
+        if z != k.zone {
+            (k.zone, k.entered, k.entry_frames) = (z, true, frames);
+        }
+    }
+
+    pub(crate) fn key<V: RolloutView>(&self, view: &V, tree: &Tree, st: &St, frames: u32) -> Vec<crate::archive::Entry> {
+        state_key(view, tree, st, self.track.coin_sig, frames.saturating_sub(self.track.entry_frames))
+    }
+
+    /// Keeps the observed `st` if the archive wants it; returns whether it did.
+    #[allow(clippy::too_many_arguments)]
+    fn offer<V: RolloutView>(&mut self, game: &SM64Game, view: &V, tree: &Tree, cfg: &Config, st: &St, t: usize, frames: u32) -> bool {
+        self.offer_with(game, view, tree, cfg, st, t, frames, false)
+    }
+
+    /// [`offer`](Self::offer) for a state a cutscene settled into, saved on a zone entry.
+    #[allow(clippy::too_many_arguments)]
+    fn offer_settled<V: RolloutView>(&mut self, game: &SM64Game, view: &V, tree: &Tree, cfg: &Config, st: &St, t: usize, frames: u32) -> bool {
+        self.offer_with(game, view, tree, cfg, st, t, frames, self.track.entered)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn offer_with<V: RolloutView>(&mut self, game: &SM64Game, view: &V, tree: &Tree, cfg: &Config, st: &St, t: usize, frames: u32, force_save: bool) -> bool {
+        let key = self.key(view, tree, st, frames);
+        let damaged = damaged_tier(st, tree.busy(st));
+        let keep = view.wanted_tier(&key, frames, damaged)
+            && view.admits(st)
+            && view.admits_time(tree.group(st), frames, self.track.entry_frames)
+            && self.seen.insert((key.clone(), damaged));
+        if keep {
+            self.keep(game, view, tree, cfg, st, key, t, force_save);
+        }
+        keep
+    }
+
+    /// Appends `st` under `key`, with a save when `force_save` or the replay got long.
+    #[allow(clippy::too_many_arguments)]
+    fn keep<V: RolloutView>(&mut self, game: &SM64Game, view: &V, tree: &Tree, cfg: &Config, st: &St, key: Vec<crate::archive::Entry>, t: usize, force_save: bool) {
+        let k = &mut self.track;
+        k.replay += (t + 1 - k.chained) as u32;
+        k.chained = t + 1;
+        let save = (force_save || k.replay > cfg.replay_max).then(|| view.pack_game(game, k.zone));
+        if save.is_some() {
+            k.replay = 0;
+        }
+        let entered = std::mem::take(&mut k.entered);
+        let (coin_sig, area_mask) = (k.coin_sig, k.area_mask);
+        self.found.push(Found { t, save, entered, coin_sig, area_mask, ..Found::endpoint(tree, st, key) });
+    }
+
+    fn checkpoint(&self, game: &SM64Game, j: usize, inputs_len: usize, prev_r_trig: bool) -> PropCheckpoint {
+        PropCheckpoint { save: game.save_state(), j, inputs_len, found_len: self.found.len(), track: self.track, prev_r_trig }
+    }
+
+    /// Drops the states found since a checkpoint.
+    fn rewind(&mut self, found_len: usize, track: Track) {
+        for f in self.found.drain(found_len..) {
+            self.seen.remove(&(f.key, crate::archive::is_damaged_tier(f.busy, f.wedges, f.lava_boost)));
+        }
+        self.track = track;
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn play_on_loaded_from(
     game: &mut SM64Game,
@@ -611,12 +766,7 @@ pub(crate) fn play_on_loaded_from_view<V: RolloutView>(
     );
     let start_alive = deaths && start_st.level != 1 && start_st.alive() && !is_death_action(start_st.action);
     let death_guard = DeathGuard::new(&start_st);
-    let mut entry_frames = meta.entry_frames;
-    let (mut prev_level, mut coin_sig, mut area_mask) = ((start_zone / 256) as u16, meta.coin_sig, meta.area_mask);
-    let start_coin_sig = coin_sig;
-    let (mut found, mut seen, mut prev, mut entered) = (Vec::new(), HashSet::new(), start_zone, false);
-    // Frames a state found now would need replayed from its saved ancestor.
-    let (mut replay, mut chained) = (meta.start_replay, 0);
+    let mut rec = Recorder::new(start_zone, meta);
     let mut last_star_fall = false;
     let mut cur_pure_ts = is_pure_time_stop_cutscene(&start_st);
     let mut found_controllable = false;
@@ -688,17 +838,7 @@ pub(crate) fn play_on_loaded_from_view<V: RolloutView>(
             cur_pure_ts = false;
             break;
         }
-        // Without `every` the zone changes in between aren't seen: compare
-        // with the start.
-        if z != prev {
-            entered = true;
-            entry_frames = frames;
-            prev = z;
-        }
-        let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(prev_level, coin_sig, area_mask, &st);
-        coin_sig = nsig;
-        area_mask = namask;
-        prev_level = st.level;
+        rec.observe(&st, frames);
         if skip_prefix {
             continue;
         }
@@ -707,14 +847,13 @@ pub(crate) fn play_on_loaded_from_view<V: RolloutView>(
             && st.controllable()
             && !st.act_select
             && tree.tracks_coins(&st)
-            && should_enforce_coin_feasibility(trial_goal, &start_st, start_coin_sig, &st)
-            && !objective_scattershot::objectives::coin_clusters::is_coin_feasible(&st, coin_sig)
+            && should_enforce_coin_feasibility(trial_goal, &start_st, meta.coin_sig, &st)
+            && !objective_scattershot::objectives::coin_clusters::is_coin_feasible(&st, rec.track.coin_sig)
         {
             inputs.truncate(t);
             break;
         }
-        let mut key = tree.key_with_zone_frames(&st, Some(frames.saturating_sub(entry_frames)));
-        view.tag_trial_req_key(&mut key, &st.collected());
+        let mut key = rec.key(view, tree, &st, frames);
         if watch_dialog
             && st.action == obrrt_core::layout::ACT_READING_NPC_DIALOG
             && near_obj.is_none_or(|(slot, max_r)| object_slot_within(game, slot, st.pos, max_r as f32))
@@ -722,21 +861,16 @@ pub(crate) fn play_on_loaded_from_view<V: RolloutView>(
             key.push((0, 250, 1));
             key.sort_unstable();
         }
-        if coin_sig != 0 && tree.tracks_coins(&st) {
-            or_supply_sig_in_key(&mut key, tree, coin_sig);
-        }
         let st_busy = tree.busy(&st);
         let group = tree.group(&st);
-        let st_wedges = st.wedges().clamp(0, 8) as u8;
-        let st_lava = st.action == obrrt_core::ACT_LAVA_BOOST;
-        let st_damaged = crate::archive::is_damaged_tier(st_busy, st_wedges, st_lava);
+        let st_damaged = damaged_tier(&st, st_busy);
         let terminal = pin_terminal && t + 1 == n;
-        if terminal && (!view.wanted_tier(&key, frames, st_damaged) || seen.contains(&(key.clone(), st_damaged))) {
+        if terminal && (!view.wanted_tier(&key, frames, st_damaged) || rec.seen.contains(&(key.clone(), st_damaged))) {
             // Preserve the actual prefix end when its normal key aliases an
             // earlier state in the same menu, transition, or spatial bucket.
             key.push((0, 255, view.next_terminal_tag()));
         }
-        let time_ok = view.admits_time(group, frames, entry_frames);
+        let time_ok = view.admits_time(group, frames, rec.track.entry_frames);
         if !time_ok {
             // Stop extending once controllable Mario exceeds this Stage's time
             // barrier; in-flight busy transitions (star dances, door animations,
@@ -749,47 +883,17 @@ pub(crate) fn play_on_loaded_from_view<V: RolloutView>(
             }
         } else if view.wanted_tier(&key, frames, st_damaged)
             && (view.admits(&st) || terminal)
-            && seen.insert((key.clone(), st_damaged))
+            && rec.seen.insert((key.clone(), st_damaged))
         {
-            replay += (t + 1 - chained) as u32;
-            chained = t + 1;
             // Always capture a checkpoint on (a) the first kept boundary node when skipping
             // a `--trial-from` / `--speed-from` prefix, (b) every zone/area entry (`entered`,
             // eliminating SM64's ~3.5ms level-load/DMA replay spike — 7-14x faster restores!),
             // or (c) whenever sparse replay distance exceeds `cfg.replay_max`.
-            let force_seed_save = min_keep_frame > 0 && found.is_empty();
-            let save = (force_seed_save || entered || replay > cfg.replay_max).then(|| view.pack_game(game, z));
-            if save.is_some() {
-                replay = 0;
-            }
-            let pos = st.pos.map(|v| v.clamp(i16::MIN as f32, i16::MAX as f32) as i16);
-            found.push(Found {
-                key,
-                t,
-                save,
-                group,
-                busy: st_busy,
-                zone: z,
-                entered,
-                pos,
-                wedges: st_wedges,
-                lava_boost: st_lava,
-                coin_sig,
-                area_mask,
-                coins: st.coins as i16,
-                star_bits: st.collected(),
-                caps: (st.save_flags & 0x0E) as u8,
-                ttc_speed: st.ttc_speed,
-                act: st.act,
-                rng_seed: st.rng_seed,
-                gt_mod64: (st.global_timer & 63) as u8,
-                fight_phase: crate::speed::FightPhase::read(&st, obrrt_core::version::current()),
-                riding_harvest: crate::archive::riding_harvest(&st),
-            });
+            let force_save = rec.track.entered || (min_keep_frame > 0 && rec.found.is_empty());
+            rec.keep(game, view, tree, cfg, &st, key, t, force_save);
             if !st_busy {
                 found_controllable = true;
             }
-            entered = false;
         }
         // A PressThrough rollout starting from a `busy` state (cutscene, dialog,
         // menu, painting fade-in) stops immediately once Mario regains control and
@@ -826,66 +930,14 @@ pub(crate) fn play_on_loaded_from_view<V: RolloutView>(
             }
             inputs.push(pad);
             let st = crate::speed::read_phase_state(game, frames, tree.objects, obrrt_core::version::current());
-            let z = zone(&st);
             let died = start_alive && death_guard.failed(&st);
             if died || view.premature_exit(&start_st, &st) {
                 inputs.truncate(t);
                 break;
             }
-            if z != prev {
-                entered = true;
-                entry_frames = frames;
-                prev = z;
-            }
-            let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(
-                prev_level, coin_sig, area_mask, &st,
-            );
-            coin_sig = nsig;
-            area_mask = namask;
-            prev_level = st.level;
+            rec.observe(&st, frames);
             if !is_pure_time_stop_cutscene(&st) {
-                let mut key = tree.key_with_zone_frames(&st, Some(frames.saturating_sub(entry_frames)));
-                view.tag_trial_req_key(&mut key, &st.collected());
-                if coin_sig != 0 && tree.tracks_coins(&st) {
-                    or_supply_sig_in_key(&mut key, tree, coin_sig);
-                }
-                let st_busy = tree.busy(&st);
-                let group = tree.group(&st);
-                let st_wedges = st.wedges().clamp(0, 8) as u8;
-                let st_lava = st.action == obrrt_core::ACT_LAVA_BOOST;
-                let st_damaged = crate::archive::is_damaged_tier(st_busy, st_wedges, st_lava);
-                if view.admits_time(group, frames, entry_frames)
-                    && view.wanted_tier(&key, frames, st_damaged)
-                    && view.admits(&st)
-                    && seen.insert((key.clone(), st_damaged))
-                {
-                    replay += (t + 1 - chained) as u32;
-                    let save = (entered || replay > cfg.replay_max).then(|| view.pack_game(game, z));
-                    let pos = st.pos.map(|v| v.clamp(i16::MIN as f32, i16::MAX as f32) as i16);
-                    found.push(Found {
-                        key,
-                        t,
-                        save,
-                        group,
-                        busy: st_busy,
-                        zone: z,
-                        entered,
-                        pos,
-                        wedges: st_wedges,
-                        lava_boost: st_lava,
-                        coin_sig,
-                        area_mask,
-                        coins: st.coins as i16,
-                        star_bits: st.collected(),
-                        caps: (st.save_flags & 0x0E) as u8,
-                        ttc_speed: st.ttc_speed,
-                        act: st.act,
-                        rng_seed: st.rng_seed,
-                        gt_mod64: (st.global_timer & 63) as u8,
-                        fight_phase: crate::speed::FightPhase::read(&st, obrrt_core::version::current()),
-                        riding_harvest: crate::archive::riding_harvest(&st),
-                    });
-                }
+                rec.offer_settled(game, view, tree, cfg, &st, t, frames);
                 break;
             }
         }
@@ -910,55 +962,14 @@ pub(crate) fn play_on_loaded_from_view<V: RolloutView>(
                 inputs.truncate(t);
                 break;
             }
+            rec.observe(&st, frames);
             if st.action != obrrt_core::layout::ACT_FALL_AFTER_STAR_GRAB {
-                let z = zone(&st);
-                let mut key = tree.key_with_zone_frames(&st, Some(frames.saturating_sub(entry_frames)));
-                view.tag_trial_req_key(&mut key, &st.collected());
-                if coin_sig != 0 && tree.tracks_coins(&st) {
-                    or_supply_sig_in_key(&mut key, tree, coin_sig);
-                }
-                let st_busy = tree.busy(&st);
-                let group = tree.group(&st);
-                let st_wedges = st.wedges().clamp(0, 8) as u8;
-                let st_lava = st.action == obrrt_core::ACT_LAVA_BOOST;
-                let st_damaged = crate::archive::is_damaged_tier(st_busy, st_wedges, st_lava);
-                if view.admits_time(group, frames, entry_frames)
-                    && view.wanted_tier(&key, frames, st_damaged)
-                    && view.admits(&st)
-                    && seen.insert((key.clone(), st_damaged))
-                {
-                    replay += (t + 1 - chained) as u32;
-                    let save = ((z != prev) || replay > cfg.replay_max).then(|| view.pack_game(game, z));
-                    let pos = st.pos.map(|v| v.clamp(i16::MIN as f32, i16::MAX as f32) as i16);
-                    found.push(Found {
-                        key,
-                        t,
-                        save,
-                        group,
-                        busy: st_busy,
-                        zone: z,
-                        entered: z != prev,
-                        pos,
-                        wedges: st_wedges,
-                        lava_boost: st_lava,
-                        coin_sig,
-                        area_mask,
-                        coins: st.coins as i16,
-                        star_bits: st.collected(),
-                        caps: (st.save_flags & 0x0E) as u8,
-                        ttc_speed: st.ttc_speed,
-                        act: st.act,
-                        rng_seed: st.rng_seed,
-                        gt_mod64: (st.global_timer & 63) as u8,
-                        fight_phase: crate::speed::FightPhase::read(&st, obrrt_core::version::current()),
-                        riding_harvest: crate::archive::riding_harvest(&st),
-                    });
-                }
+                rec.offer_settled(game, view, tree, cfg, &st, t, frames);
                 break;
             }
         }
     }
-    Ok(Rollout { src, node, frames: cell_frames, p: cell_p, inputs, found })
+    Ok(Rollout { src, node, frames: cell_frames, p: cell_p, inputs, found: rec.found })
 }
 
 impl Worker {
@@ -1343,31 +1354,8 @@ pub(crate) fn play_guide_graft_view<V: RolloutView>(
     max_frames: usize,
     budget: &mut crate::speed::PropBudget,
 ) -> Result<(Rollout, PropRunMeta)> {
-        struct PropCheckpoint {
-            save: SaveState,
-            j: usize,
-            inputs_len: usize,
-            found_len: usize,
-            frame: u32,
-            coin_sig: u16,
-            area_mask: u8,
-            prev_level: u16,
-            prev: u32,
-            entered: bool,
-            entry_frames: u32,
-            replay: u32,
-            chained: usize,
-        }
-
         let last = route.pts.len().saturating_sub(1).min(route.inputs.len().saturating_sub(1));
-        let mut entry_frames = meta.entry_frames;
-        let (mut prev_level, mut coin_sig, mut area_mask) = (
-            (start_zone / 256) as u16,
-            meta.coin_sig,
-            meta.area_mask,
-        );
-        let start_coin_sig = coin_sig;
-        let (mut replay, mut chained) = (meta.start_replay, 0usize);
+        let mut rec = Recorder::new(start_zone, meta);
         let version = obrrt_core::version::current();
         let start_st = crate::speed::read_phase_state(
             game,
@@ -1378,7 +1366,6 @@ pub(crate) fn play_guide_graft_view<V: RolloutView>(
         let start_alive = start_st.level != 1 && start_st.alive() && !is_death_action(start_st.action);
         let death_guard = DeathGuard::new(&start_st);
         let mut inputs = Vec::with_capacity(wait.saturating_add(max_frames.min(last.saturating_sub(start_idx)).min(4096)));
-        let (mut found, mut seen, mut prev, mut entered) = (Vec::<Found>::new(), HashSet::new(), start_zone, false);
         let min_j = start_idx.min(last);
         let mut j = min_j;
         let mut resync_cd = 0u32;
@@ -1395,68 +1382,6 @@ pub(crate) fn play_guide_graft_view<V: RolloutView>(
         let mut dom = crate::speed::DominanceTracker::default();
         let mut dom_cutoffs = 0u64;
         let mut cp: Option<PropCheckpoint> = None;
-
-        macro_rules! record_state {
-            ($game:expr, $st:expr, $step_t:expr, $frames:expr) => {{
-                let z = zone(&$st);
-                if z != prev {
-                    entered = true;
-                    entry_frames = $frames;
-                    prev = z;
-                }
-                let admitted = view.admits(&$st);
-                let mut key = tree.key(&$st);
-                view.tag_trial_req_key(&mut key, &$st.collected());
-                if coin_sig != 0 && tree.tracks_coins(&$st) {
-                    or_supply_sig_in_key(&mut key, tree, coin_sig);
-                }
-                let group = tree.group(&$st);
-                let st_busy = tree.busy(&$st);
-                let st_wedges = $st.wedges().clamp(0, 8) as u8;
-                let st_lava = $st.action == obrrt_core::ACT_LAVA_BOOST;
-                let st_damaged = crate::archive::is_damaged_tier(st_busy, st_wedges, st_lava);
-                if view.wanted_tier(&key, $frames, st_damaged)
-                    && admitted
-                    && view.admits_time(group, $frames, entry_frames)
-                    && seen.insert((key.clone(), st_damaged))
-                {
-                    replay += ($step_t + 1 - chained) as u32;
-                    chained = $step_t + 1;
-                    let save = (replay > cfg.replay_max).then(|| view.pack_game($game, z));
-                    if save.is_some() {
-                        replay = 0;
-                    }
-                    let pos = $st.pos.map(|v| v.clamp(i16::MIN as f32, i16::MAX as f32) as i16);
-                    found.push(Found {
-                        key,
-                        t: $step_t,
-                        save,
-                        group,
-                        busy: st_busy,
-                        zone: z,
-                        entered,
-                        pos,
-                        wedges: st_wedges,
-                        lava_boost: st_lava,
-                        coin_sig,
-                        area_mask,
-                        coins: $st.coins as i16,
-                        star_bits: $st.collected(),
-                        caps: ($st.save_flags & 0x0E) as u8,
-                        ttc_speed: $st.ttc_speed,
-                        act: $st.act,
-                        rng_seed: $st.rng_seed,
-                        gt_mod64: ($st.global_timer & 63) as u8,
-                        fight_phase: crate::speed::FightPhase::read(&$st, version),
-                        riding_harvest: crate::archive::riding_harvest(&$st),
-                    });
-                    entered = false;
-                    true
-                } else {
-                    false
-                }
-            }};
-        }
 
         // Play initial micro-wait idle frames.
         let mut wait_ok = true;
@@ -1476,19 +1401,14 @@ pub(crate) fn play_guide_graft_view<V: RolloutView>(
             }
             let frames = cell_frames + step_t as u32 + 1;
             let st = crate::speed::read_phase_state(game, frames, tree.objects, version);
-            let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(
-                prev_level, coin_sig, area_mask, &st,
-            );
-            coin_sig = nsig;
-            area_mask = namask;
-            prev_level = st.level;
+            rec.observe(&st, frames);
             let died = start_alive && death_guard.failed(&st);
             if died || view.premature_exit(&start_st, &st) {
                 inputs.truncate(step_t);
                 wait_ok = false;
                 break;
             }
-            record_state!(game, st, step_t, frames);
+            rec.offer(game, view, tree, cfg, &st, step_t, frames);
             if trial_goal_hit(view.trial_goal(), game, &st, tree.busy(&st)) {
                 goal_reached = true;
                 wait_ok = false;
@@ -1504,21 +1424,7 @@ pub(crate) fn play_guide_graft_view<V: RolloutView>(
             let dy = cur_st.pos[1] - rp.pos[1];
             let dz = cur_st.pos[2] - rp.pos[2];
             if rp.phase.0 == z && dx * dx + dy * dy + dz * dz <= good_dist * good_dist {
-                cp = Some(PropCheckpoint {
-                    save: game.save_state(),
-                    j,
-                    inputs_len: inputs.len(),
-                    found_len: found.len(),
-                    frame: cell_frames + inputs.len() as u32,
-                    coin_sig,
-                    area_mask,
-                    prev_level,
-                    prev,
-                    entered,
-                    entry_frames,
-                    replay,
-                    chained,
-                });
+                cp = Some(rec.checkpoint(game, j, inputs.len(), false));
             }
         }
 
@@ -1554,13 +1460,8 @@ pub(crate) fn play_guide_graft_view<V: RolloutView>(
                     .filter(|st| !view.premature_exit(&start_st, st))
                 {
                     cur_st = next;
-                    let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(
-                        prev_level, coin_sig, area_mask, &cur_st,
-                    );
-                    coin_sig = nsig;
-                    area_mask = namask;
-                    prev_level = cur_st.level;
-                    record_state!(game, cur_st, step_t, frames);
+                    rec.observe(&cur_st, frames);
+                    rec.offer(game, view, tree, cfg, &cur_st, step_t, frames);
                     if trial_goal_hit(view.trial_goal(), game, &cur_st, tree.busy(&cur_st)) {
                         goal_reached = true;
                     }
@@ -1610,11 +1511,12 @@ pub(crate) fn play_guide_graft_view<V: RolloutView>(
                 }
                 let frames = cell_frames + step_t as u32 + 1;
                 cur_st = crate::speed::read_phase_state(game, frames, tree.objects, version);
+                rec.observe(&cur_st, frames);
                 if view.premature_exit(&start_st, &cur_st) {
                     inputs.truncate(step_t);
                     break;
                 }
-                record_state!(game, cur_st, step_t, frames);
+                rec.offer(game, view, tree, cfg, &cur_st, step_t, frames);
                 if trial_goal_hit(view.trial_goal(), game, &cur_st, tree.busy(&cur_st)) {
                     goal_reached = true;
                     break;
@@ -1653,19 +1555,14 @@ pub(crate) fn play_guide_graft_view<V: RolloutView>(
             let frames = cell_frames + step_t as u32 + 1;
             let st = crate::speed::read_phase_state(game, frames, tree.objects, version);
             let z = zone(&st);
-            let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(
-                prev_level, coin_sig, area_mask, &st,
-            );
-            coin_sig = nsig;
-            area_mask = namask;
-            prev_level = st.level;
+            rec.observe(&st, frames);
 
             let coin_bad = view.enforce_stage_barriers()
                 && st.controllable()
                 && !st.act_select
                 && tree.tracks_coins(&st)
-                && should_enforce_coin_feasibility(view.trial_goal(), &start_st, start_coin_sig, &st)
-                && !objective_scattershot::objectives::coin_clusters::is_coin_feasible(&st, coin_sig);
+                && should_enforce_coin_feasibility(view.trial_goal(), &start_st, meta.coin_sig, &st)
+                && !objective_scattershot::objectives::coin_clusters::is_coin_feasible(&st, rec.track.coin_sig);
             let died = start_alive && death_guard.failed(&st);
             let early_non_100c = view.enforce_stage_barriers()
                 && tree.require_100c_first(&start_st)
@@ -1712,26 +1609,12 @@ pub(crate) fn play_guide_graft_view<V: RolloutView>(
                             && cp.as_ref().is_none_or(|c| j >= c.j + 4)
                         {
                             // Record state before checkpointing so found_len includes this frame.
-                            let recorded = record_state!(game, st, step_t, frames);
+                            let recorded = rec.offer(game, view, tree, cfg, &st, step_t, frames);
                             if trial_goal_hit(view.trial_goal(), game, &st, tree.busy(&st)) {
                                 goal_reached = true;
                                 break;
                             }
-                            cp = Some(PropCheckpoint {
-                                save: game.save_state(),
-                                j,
-                                inputs_len: inputs.len(),
-                                found_len: found.len(),
-                                frame: frames,
-                                coin_sig,
-                                area_mask,
-                                prev_level,
-                                prev,
-                                entered,
-                                entry_frames,
-                                replay,
-                                chained,
-                            });
+                            cp = Some(rec.checkpoint(game, j, inputs.len(), false));
                             cur_st = st;
                             let locked_or_beat_ref = route.guide_mode || frames < rp.frame;
                             if dom.step(cur_st.controllable() && !cur_st.modal(), recorded, locked_or_beat_ref) {
@@ -1753,13 +1636,13 @@ pub(crate) fn play_guide_graft_view<V: RolloutView>(
                     &route,
                     cfg,
                     &c.save,
-                    c.frame,
+                    cell_frames + c.inputs_len as u32,
                     c.j,
                     j,
                     last,
                     good_dist,
-                    c.coin_sig,
-                    c.area_mask,
+                    c.track.coin_sig,
+                    c.track.area_mask,
                     view.enforce_stage_barriers(),
                     None,
                     &mut rejoin_sim_frames,
@@ -1768,17 +1651,7 @@ pub(crate) fn play_guide_graft_view<V: RolloutView>(
                     inv_rejoins_hit += 1;
                     rejoins += 1;
                     inputs.truncate(c.inputs_len);
-                    for f in found.drain(c.found_len..) {
-                        seen.remove(&(f.key, crate::archive::is_damaged_tier(f.busy, f.wedges, f.lava_boost)));
-                    }
-                    coin_sig = c.coin_sig;
-                    area_mask = c.area_mask;
-                    prev_level = c.prev_level;
-                    prev = c.prev;
-                    entered = c.entered;
-                    entry_frames = c.entry_frames;
-                    replay = c.replay;
-                    chained = c.chained;
+                    rec.rewind(c.found_len, c.track);
                     game.load_state(&c.save)?;
                     let mut b_st = cur_st.clone();
                     for bpad in bridge {
@@ -1794,13 +1667,8 @@ pub(crate) fn play_guide_graft_view<V: RolloutView>(
                             inputs.truncate(bt);
                             break 'replay;
                         }
-                        let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(
-                            prev_level, coin_sig, area_mask, &b_st,
-                        );
-                        coin_sig = nsig;
-                        area_mask = namask;
-                        prev_level = b_st.level;
-                        record_state!(game, b_st, bt, bfr);
+                        rec.observe(&b_st, bfr);
+                        rec.offer(game, view, tree, cfg, &b_st, bt, bfr);
                         if trial_goal_hit(view.trial_goal(), game, &b_st, tree.busy(&b_st)) {
                             goal_reached = true;
                             break;
@@ -1814,21 +1682,7 @@ pub(crate) fn play_guide_graft_view<V: RolloutView>(
                     off_streak = 0;
                     zone_streak = 0;
                     dom.reset_grace();
-                    cp = Some(PropCheckpoint {
-                        save: game.save_state(),
-                        j,
-                        inputs_len: inputs.len(),
-                        found_len: found.len(),
-                        frame: cell_frames + inputs.len() as u32,
-                        coin_sig,
-                        area_mask,
-                        prev_level,
-                        prev,
-                        entered,
-                        entry_frames,
-                        replay,
-                        chained,
-                    });
+                    cp = Some(rec.checkpoint(game, j, inputs.len(), false));
                     continue;
                 } else if let Some(ref pre) = pre_rejoin_save {
                     rejoins += 1;
@@ -1840,7 +1694,7 @@ pub(crate) fn play_guide_graft_view<V: RolloutView>(
                 inputs.truncate(step_t);
                 break;
             }
-            let recorded = record_state!(game, st, step_t, frames);
+            let recorded = rec.offer(game, view, tree, cfg, &st, step_t, frames);
             if trial_goal_hit(view.trial_goal(), game, &st, tree.busy(&st)) {
                 goal_reached = true;
                 break;
@@ -1856,7 +1710,7 @@ pub(crate) fn play_guide_graft_view<V: RolloutView>(
         let span = j.saturating_sub(start_idx);
         let finished = goal_reached || (wait_ok && j >= last);
         Ok((
-            Rollout { src, node, frames: cell_frames, p: cell_p, inputs, found },
+            Rollout { src, node, frames: cell_frames, p: cell_p, inputs, found: rec.found },
             PropRunMeta {
                 rejoin_sim: rejoin_sim_frames,
                 inv_tried: inv_rejoins_tried,
@@ -1887,31 +1741,8 @@ pub(crate) fn play_guide_transplant_view<V: RolloutView>(
     start_idx: usize,
     max_frames: usize,
 ) -> Result<(Rollout, usize)> {
-        struct TransplantCp {
-            save: SaveState,
-            j: usize,
-            inputs_len: usize,
-            found_len: usize,
-            coin_sig: u16,
-            area_mask: u8,
-            prev_level: u16,
-            prev: u32,
-            entered: bool,
-            entry_frames: u32,
-            replay: u32,
-            chained: usize,
-            prev_r_trig: bool,
-        }
-
         let last = route.pts.len().saturating_sub(1).min(route.inputs.len().saturating_sub(1));
-        let mut entry_frames = meta.entry_frames;
-        let (mut prev_level, mut coin_sig, mut area_mask) = (
-            (start_zone / 256) as u16,
-            meta.coin_sig,
-            meta.area_mask,
-        );
-        let start_coin_sig = coin_sig;
-        let (mut replay, mut chained) = (meta.start_replay, 0usize);
+        let mut rec = Recorder::new(start_zone, meta);
         let version = obrrt_core::version::current();
         let start_st = crate::speed::read_phase_state(
             game,
@@ -1925,7 +1756,6 @@ pub(crate) fn play_guide_transplant_view<V: RolloutView>(
         let mut j = min_j;
         let mut resync_cd = 0u32;
         let mut inputs = Vec::with_capacity(max_frames.min(last.saturating_sub(j)).min(4096));
-        let (mut found, mut seen, mut prev, mut entered) = (Vec::<Found>::new(), HashSet::new(), start_zone, false);
         let mut cur_st = start_st.clone();
         let mut prev_r_trig = false;
         let mut sync_hold = 0u32;
@@ -1933,66 +1763,8 @@ pub(crate) fn play_guide_transplant_view<V: RolloutView>(
         let mut off_streak = 0usize;
         let mut clean_streak = 0usize;
         let mut micro_repairs = 0usize;
-        let mut cp_ring: std::collections::VecDeque<TransplantCp> = std::collections::VecDeque::with_capacity(4);
+        let mut cp_ring: std::collections::VecDeque<PropCheckpoint> = std::collections::VecDeque::with_capacity(4);
         let corr_lim = cfg.speed.corridor.unwrap_or(500.0).clamp(450.0, 900.0);
-
-        macro_rules! record_transplant_state {
-            ($game:expr, $st:expr, $step_t:expr, $frames:expr, $z:expr) => {{
-                if $z != prev {
-                    entered = true;
-                    entry_frames = $frames;
-                    prev = $z;
-                }
-                let admitted = view.admits(&$st);
-                let mut key = tree.key(&$st);
-                view.tag_trial_req_key(&mut key, &$st.collected());
-                if coin_sig != 0 && tree.tracks_coins(&$st) {
-                    or_supply_sig_in_key(&mut key, tree, coin_sig);
-                }
-                let group = tree.group(&$st);
-                let st_busy = tree.busy(&$st);
-                let st_wedges = $st.wedges().clamp(0, 8) as u8;
-                let st_lava = $st.action == obrrt_core::ACT_LAVA_BOOST;
-                let st_damaged = crate::archive::is_damaged_tier(st_busy, st_wedges, st_lava);
-                if view.wanted_tier(&key, $frames, st_damaged)
-                    && admitted
-                    && view.admits_time(group, $frames, entry_frames)
-                    && seen.insert((key.clone(), st_damaged))
-                {
-                    replay += ($step_t + 1 - chained) as u32;
-                    chained = $step_t + 1;
-                    let save = (replay > cfg.replay_max).then(|| view.pack_game($game, $z));
-                    if save.is_some() {
-                        replay = 0;
-                    }
-                    let pos = $st.pos.map(|v| v.clamp(i16::MIN as f32, i16::MAX as f32) as i16);
-                    found.push(Found {
-                        key,
-                        t: $step_t,
-                        save,
-                        group,
-                        busy: st_busy,
-                        zone: $z,
-                        entered,
-                        pos,
-                        wedges: st_wedges,
-                        lava_boost: st_lava,
-                        coin_sig,
-                        area_mask,
-                        coins: $st.coins as i16,
-                        star_bits: $st.collected(),
-                        caps: ($st.save_flags & 0x0E) as u8,
-                        ttc_speed: $st.ttc_speed,
-                        act: $st.act,
-                        rng_seed: $st.rng_seed,
-                        gt_mod64: ($st.global_timer & 63) as u8,
-                        fight_phase: crate::speed::FightPhase::read(&$st, version),
-                        riding_harvest: crate::archive::riding_harvest(&$st),
-                    });
-                    entered = false;
-                }
-            }};
-        }
 
         // v115: exact guide-window lead-in (see `play_guide_graft`): a graft
         // source that ends exactly at `--guide-from` is missing the first kept
@@ -2009,14 +1781,8 @@ pub(crate) fn play_guide_transplant_view<V: RolloutView>(
                     .filter(|st| !view.premature_exit(&start_st, st))
                 {
                     cur_st = next;
-                    let z = zone(&cur_st);
-                    let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(
-                        prev_level, coin_sig, area_mask, &cur_st,
-                    );
-                    coin_sig = nsig;
-                    area_mask = namask;
-                    prev_level = cur_st.level;
-                    record_transplant_state!(game, cur_st, step_t, frames, z);
+                    rec.observe(&cur_st, frames);
+                    rec.offer(game, view, tree, cfg, &cur_st, step_t, frames);
                     if trial_goal_hit(view.trial_goal(), game, &cur_st, tree.busy(&cur_st)) {
                         stop_after_lead_in = true;
                     }
@@ -2059,12 +1825,12 @@ pub(crate) fn play_guide_transplant_view<V: RolloutView>(
                 }
                 let frames = cell_frames + step_t as u32 + 1;
                 cur_st = crate::speed::read_phase_state(game, frames, tree.objects, version);
+                rec.observe(&cur_st, frames);
                 if view.premature_exit(&start_st, &cur_st) {
                     inputs.truncate(step_t);
                     break;
                 }
-                let cz = zone(&cur_st);
-                record_transplant_state!(game, cur_st, step_t, frames, cz);
+                rec.offer(game, view, tree, cfg, &cur_st, step_t, frames);
                 if trial_goal_hit(view.trial_goal(), game, &cur_st, tree.busy(&cur_st)) {
                     break;
                 }
@@ -2093,19 +1859,14 @@ pub(crate) fn play_guide_transplant_view<V: RolloutView>(
             let frames = cell_frames + step_t as u32 + 1;
             let st = crate::speed::read_phase_state(game, frames, tree.objects, version);
             let z = zone(&st);
-            let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(
-                prev_level, coin_sig, area_mask, &st,
-            );
-            coin_sig = nsig;
-            area_mask = namask;
-            prev_level = st.level;
+            rec.observe(&st, frames);
 
             let coin_bad = view.enforce_stage_barriers()
                 && st.controllable()
                 && !st.act_select
                 && tree.tracks_coins(&st)
-                && should_enforce_coin_feasibility(view.trial_goal(), &start_st, start_coin_sig, &st)
-                && !objective_scattershot::objectives::coin_clusters::is_coin_feasible(&st, coin_sig);
+                && should_enforce_coin_feasibility(view.trial_goal(), &start_st, meta.coin_sig, &st)
+                && !objective_scattershot::objectives::coin_clusters::is_coin_feasible(&st, rec.track.coin_sig);
             let died = start_alive && death_guard.failed(&st);
             let early_non_100c = view.enforce_stage_barriers()
                 && tree.require_100c_first(&start_st)
@@ -2183,17 +1944,7 @@ pub(crate) fn play_guide_transplant_view<V: RolloutView>(
                     let cp_ref = cp_ring.remove(cp_idx).unwrap();
                     cp_ring.clear();
                     inputs.truncate(cp_ref.inputs_len);
-                    for f in found.drain(cp_ref.found_len..) {
-                        seen.remove(&(f.key, crate::archive::is_damaged_tier(f.busy, f.wedges, f.lava_boost)));
-                    }
-                    coin_sig = cp_ref.coin_sig;
-                    area_mask = cp_ref.area_mask;
-                    prev_level = cp_ref.prev_level;
-                    prev = cp_ref.prev;
-                    entered = cp_ref.entered;
-                    entry_frames = cp_ref.entry_frames;
-                    replay = cp_ref.replay;
-                    chained = cp_ref.chained;
+                    rec.rewind(cp_ref.found_len, cp_ref.track);
                     prev_r_trig = cp_ref.prev_r_trig;
                     j = cp_j;
                     game.load_state(&cp_ref.save)?;
@@ -2214,14 +1965,8 @@ pub(crate) fn play_guide_transplant_view<V: RolloutView>(
                             inputs.truncate(bt);
                             break 'replay;
                         }
-                        let bz = zone(&rep_st);
-                        let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(
-                            prev_level, coin_sig, area_mask, &rep_st,
-                        );
-                        coin_sig = nsig;
-                        area_mask = namask;
-                        prev_level = rep_st.level;
-                        record_transplant_state!(game, rep_st, bt, bfr, bz);
+                        rec.observe(&rep_st, bfr);
+                        rec.offer(game, view, tree, cfg, &rep_st, bt, bfr);
                         if trial_goal_hit(view.trial_goal(), game, &rep_st, tree.busy(&rep_st)) {
                             rep_hit_goal = true;
                             break;
@@ -2245,7 +1990,7 @@ pub(crate) fn play_guide_transplant_view<V: RolloutView>(
                 break;
             }
 
-            record_transplant_state!(game, st, step_t, frames, z);
+            rec.offer(game, view, tree, cfg, &st, step_t, frames);
             if trial_goal_hit(view.trial_goal(), game, &st, tree.busy(&st)) {
                 break;
             }
@@ -2279,21 +2024,7 @@ pub(crate) fn play_guide_transplant_view<V: RolloutView>(
                                 if cp_ring.len() >= 4 {
                                     cp_ring.pop_front();
                                 }
-                                cp_ring.push_back(TransplantCp {
-                                    save: game.save_state(),
-                                    j,
-                                    inputs_len: inputs.len(),
-                                    found_len: found.len(),
-                                    coin_sig,
-                                    area_mask,
-                                    prev_level,
-                                    prev,
-                                    entered,
-                                    entry_frames,
-                                    replay,
-                                    chained,
-                                    prev_r_trig,
-                                });
+                                cp_ring.push_back(rec.checkpoint(game, j, inputs.len(), prev_r_trig));
                             }
                         } else {
                             clean_streak = 0;
@@ -2306,7 +2037,7 @@ pub(crate) fn play_guide_transplant_view<V: RolloutView>(
             cur_st = st;
         }
         let span = j.saturating_sub(start_idx);
-        Ok((Rollout { src, node, frames: cell_frames, p: cell_p, inputs, found }, span))
+        Ok((Rollout { src, node, frames: cell_frames, p: cell_p, inputs, found: rec.found }, span))
 }
 
 
@@ -2326,13 +2057,7 @@ pub(crate) fn play_press_through_with_guide_view<V: RolloutView>(
     press_pads: Vec<GamePad>,
 ) -> Result<Rollout> {
         let last = route.pts.len().saturating_sub(1).min(route.inputs.len().saturating_sub(1));
-        let mut entry_frames = meta.entry_frames;
-        let (mut prev_level, mut coin_sig, mut area_mask) = (
-            (start_zone / 256) as u16,
-            meta.coin_sig,
-            meta.area_mask,
-        );
-        let (mut replay, mut chained) = (meta.start_replay, 0usize);
+        let mut rec = Recorder::new(start_zone, meta);
         let version = obrrt_core::version::current();
         let start_st = read_state(game, cell_frames, false);
         let start_alive = start_st.level != 1 && start_st.alive() && !is_death_action(start_st.action);
@@ -2340,7 +2065,6 @@ pub(crate) fn play_press_through_with_guide_view<V: RolloutView>(
         let corr_lim = cfg.speed.corridor.unwrap_or(500.0).clamp(450.0, 900.0);
 
         let mut inputs = Vec::with_capacity(press_pads.len().max(512).min(4096));
-        let (mut found, mut seen, mut prev, mut entered) = (Vec::<Found>::new(), HashSet::new(), start_zone, false);
         let mut guide_j: Option<usize> = None;
         let mut guide_steps = 0usize;
         let mut prev_r_trig = false;
@@ -2387,6 +2111,7 @@ pub(crate) fn play_press_through_with_guide_view<V: RolloutView>(
                     }
                     let frames = cell_frames + step_t as u32 + 1;
                     cur_st = crate::speed::read_phase_state(game, frames, tree.objects, version);
+                    rec.observe(&cur_st, frames);
                     if view.premature_exit(&start_st, &cur_st) {
                         inputs.truncate(step_t);
                         break;
@@ -2424,12 +2149,7 @@ pub(crate) fn play_press_through_with_guide_view<V: RolloutView>(
             let frames = cell_frames + step_t as u32 + 1;
             let st = crate::speed::read_phase_state(game, frames, tree.objects, version);
             let z = zone(&st);
-            let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(
-                prev_level, coin_sig, area_mask, &st,
-            );
-            coin_sig = nsig;
-            area_mask = namask;
-            prev_level = st.level;
+            rec.observe(&st, frames);
 
             let died = start_alive && death_guard.failed(&st);
             if died || view.premature_exit(&start_st, &st) {
@@ -2437,60 +2157,8 @@ pub(crate) fn play_press_through_with_guide_view<V: RolloutView>(
                 break;
             }
 
-            if z != prev {
-                entered = true;
-                entry_frames = frames;
-                prev = z;
-            }
-            let admitted = view.admits(&st);
-            let mut key = tree.key(&st);
-            view.tag_trial_req_key(&mut key, &st.collected());
-            if coin_sig != 0 && tree.tracks_coins(&st) {
-                or_supply_sig_in_key(&mut key, tree, coin_sig);
-            }
-            let group = tree.group(&st);
-            let st_busy = tree.busy(&st);
-            let st_wedges = st.wedges().clamp(0, 8) as u8;
-            let st_lava = st.action == obrrt_core::ACT_LAVA_BOOST;
-            let st_damaged = crate::archive::is_damaged_tier(st_busy, st_wedges, st_lava);
-            if view.wanted_tier(&key, frames, st_damaged)
-                && admitted
-                && view.admits_time(group, frames, entry_frames)
-                && seen.insert((key.clone(), st_damaged))
-            {
-                replay += (step_t + 1 - chained) as u32;
-                chained = step_t + 1;
-                let save = (replay > cfg.replay_max).then(|| view.pack_game(game, z));
-                if save.is_some() {
-                    replay = 0;
-                }
-                let pos = st.pos.map(|v| v.clamp(i16::MIN as f32, i16::MAX as f32) as i16);
-                found.push(Found {
-                    key,
-                    t: step_t,
-                    save,
-                    group,
-                    busy: st_busy,
-                    zone: z,
-                    entered,
-                    pos,
-                    wedges: st_wedges,
-                    lava_boost: st_lava,
-                    coin_sig,
-                    area_mask,
-                    coins: st.coins as i16,
-                    star_bits: st.collected(),
-                    caps: (st.save_flags & 0x0E) as u8,
-                    ttc_speed: st.ttc_speed,
-                    act: st.act,
-                    rng_seed: st.rng_seed,
-                    gt_mod64: (st.global_timer & 63) as u8,
-                    fight_phase: crate::speed::FightPhase::read(&st, version),
-                    riding_harvest: crate::archive::riding_harvest(&st),
-                });
-                entered = false;
-            }
-            if trial_goal_hit(view.trial_goal(), game, &st, st_busy) {
+            rec.offer(game, view, tree, cfg, &st, step_t, frames);
+            if trial_goal_hit(view.trial_goal(), game, &st, tree.busy(&st)) {
                 break;
             }
 
@@ -2534,7 +2202,7 @@ pub(crate) fn play_press_through_with_guide_view<V: RolloutView>(
             }
             cur_st = st;
         }
-        Ok(Rollout { src, node, frames: cell_frames, p: cell_p, inputs, found })
+        Ok(Rollout { src, node, frames: cell_frames, p: cell_p, inputs, found: rec.found })
 }
 
 
@@ -2556,30 +2224,7 @@ pub(crate) fn play_suffix_on_route_view<V: RolloutView>(
     prefix: &[GamePad],
     budget: &mut crate::speed::PropBudget,
 ) -> Result<(Rollout, PropRunMeta)> {
-        struct PropCheckpoint {
-            save: SaveState,
-            j: usize,
-            inputs_len: usize,
-            found_len: usize,
-            frame: u32,
-            coin_sig: u16,
-            area_mask: u8,
-            prev_level: u16,
-            prev: u32,
-            entered: bool,
-            entry_frames: u32,
-            replay: u32,
-            chained: usize,
-        }
-
-        let mut entry_frames = meta.entry_frames;
-        let (mut prev_level, mut coin_sig, mut area_mask) = (
-            (start_zone / 256) as u16,
-            meta.coin_sig,
-            meta.area_mask,
-        );
-        let start_coin_sig = coin_sig;
-        let (mut replay, mut chained) = (meta.start_replay, 0usize);
+        let mut rec = Recorder::new(start_zone, meta);
         let version = obrrt_core::version::current();
         let start_st = crate::speed::read_phase_state(
             game,
@@ -2591,7 +2236,6 @@ pub(crate) fn play_suffix_on_route_view<V: RolloutView>(
         let death_guard = DeathGuard::new(&start_st);
         let pre_len = prefix.len();
         let mut inputs = Vec::with_capacity((pre_len + suffix.len()).min(4096));
-        let (mut found, mut seen, mut prev, mut entered) = (Vec::<Found>::new(), HashSet::new(), start_zone, false);
         let mut cur_st = start_st.clone();
         let mut off_streak = 0usize;
         let mut ref_off_streak = 0usize;
@@ -2604,67 +2248,6 @@ pub(crate) fn play_suffix_on_route_view<V: RolloutView>(
         let mut dom = crate::speed::DominanceTracker::default();
         let mut dom_cutoffs = 0u64;
         let mut cp: Option<PropCheckpoint> = None;
-
-        macro_rules! record_state {
-            ($game:expr, $st:expr, $step_t:expr, $frames:expr, $admitted:expr) => {{
-                let z = zone(&$st);
-                if z != prev {
-                    entered = true;
-                    entry_frames = $frames;
-                    prev = z;
-                }
-                let mut key = tree.key(&$st);
-                view.tag_trial_req_key(&mut key, &$st.collected());
-                if coin_sig != 0 && tree.tracks_coins(&$st) {
-                    or_supply_sig_in_key(&mut key, tree, coin_sig);
-                }
-                let group = tree.group(&$st);
-                let st_busy = tree.busy(&$st);
-                let st_wedges = $st.wedges().clamp(0, 8) as u8;
-                let st_lava = $st.action == obrrt_core::ACT_LAVA_BOOST;
-                let st_damaged = crate::archive::is_damaged_tier(st_busy, st_wedges, st_lava);
-                if view.wanted_tier(&key, $frames, st_damaged)
-                    && $admitted
-                    && view.admits_time(group, $frames, entry_frames)
-                    && seen.insert((key.clone(), st_damaged))
-                {
-                    replay += ($step_t + 1 - chained) as u32;
-                    chained = $step_t + 1;
-                    let save = (replay > cfg.replay_max).then(|| view.pack_game($game, z));
-                    if save.is_some() {
-                        replay = 0;
-                    }
-                    let pos = $st.pos.map(|v| v.clamp(i16::MIN as f32, i16::MAX as f32) as i16);
-                    found.push(Found {
-                        key,
-                        t: $step_t,
-                        save,
-                        group,
-                        busy: st_busy,
-                        zone: z,
-                        entered,
-                        pos,
-                        wedges: st_wedges,
-                        lava_boost: st_lava,
-                        coin_sig,
-                        area_mask,
-                        coins: $st.coins as i16,
-                        star_bits: $st.collected(),
-                        caps: ($st.save_flags & 0x0E) as u8,
-                        ttc_speed: $st.ttc_speed,
-                        act: $st.act,
-                        rng_seed: $st.rng_seed,
-                        gt_mod64: ($st.global_timer & 63) as u8,
-                        fight_phase: crate::speed::FightPhase::read(&$st, version),
-                        riding_harvest: crate::archive::riding_harvest(&$st),
-                    });
-                    entered = false;
-                    true
-                } else {
-                    false
-                }
-            }};
-        }
 
         // 1. Play prefix (idle waits or soft-funnel bridge) verbatim.
         let mut prefix_ok = true;
@@ -2684,18 +2267,13 @@ pub(crate) fn play_suffix_on_route_view<V: RolloutView>(
             }
             let frames = cell_frames + step_t as u32 + 1;
             let st = crate::speed::read_phase_state(game, frames, tree.objects, version);
-            let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(
-                prev_level, coin_sig, area_mask, &st,
-            );
-            coin_sig = nsig;
-            area_mask = namask;
-            prev_level = st.level;
+            rec.observe(&st, frames);
             let coin_bad = view.enforce_stage_barriers()
                 && st.controllable()
                 && !st.act_select
                 && tree.tracks_coins(&st)
-                && should_enforce_coin_feasibility(view.trial_goal(), &start_st, start_coin_sig, &st)
-                && !objective_scattershot::objectives::coin_clusters::is_coin_feasible(&st, coin_sig);
+                && should_enforce_coin_feasibility(view.trial_goal(), &start_st, meta.coin_sig, &st)
+                && !objective_scattershot::objectives::coin_clusters::is_coin_feasible(&st, rec.track.coin_sig);
             let died = start_alive && death_guard.failed(&st);
             let early_non_100c = view.enforce_stage_barriers()
                 && tree.require_100c_first(&start_st)
@@ -2709,8 +2287,7 @@ pub(crate) fn play_suffix_on_route_view<V: RolloutView>(
                 prefix_ok = false;
                 break;
             }
-            let admitted = view.admits(&st);
-            record_state!(game, st, step_t, frames, admitted);
+            rec.offer(game, view, tree, cfg, &st, step_t, frames);
             if trial_goal_hit(view.trial_goal(), game, &st, tree.busy(&st)) {
                 goal_reached = true;
                 prefix_ok = false;
@@ -2749,21 +2326,7 @@ pub(crate) fn play_suffix_on_route_view<V: RolloutView>(
             let dy = cur_st.pos[1] - rp.pos[1];
             let dz = cur_st.pos[2] - rp.pos[2];
             if rp.phase.0 == zone(&cur_st) && dx * dx + dy * dy + dz * dz <= good_dist * good_dist {
-                cp = Some(PropCheckpoint {
-                    save: game.save_state(),
-                    j: r_idx,
-                    inputs_len: inputs.len(),
-                    found_len: found.len(),
-                    frame: cell_frames + inputs.len() as u32,
-                    coin_sig,
-                    area_mask,
-                    prev_level,
-                    prev,
-                    entered,
-                    entry_frames,
-                    replay,
-                    chained,
-                });
+                cp = Some(rec.checkpoint(game, r_idx, inputs.len(), false));
             }
         }
 
@@ -2799,18 +2362,13 @@ pub(crate) fn play_suffix_on_route_view<V: RolloutView>(
             let frames = cell_frames + step_t as u32 + 1;
             let st = crate::speed::read_phase_state(game, frames, tree.objects, version);
             let z = zone(&st);
-            let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(
-                prev_level, coin_sig, area_mask, &st,
-            );
-            coin_sig = nsig;
-            area_mask = namask;
-            prev_level = st.level;
+            rec.observe(&st, frames);
             let coin_bad = view.enforce_stage_barriers()
                 && st.controllable()
                 && !st.act_select
                 && tree.tracks_coins(&st)
-                && should_enforce_coin_feasibility(view.trial_goal(), &start_st, start_coin_sig, &st)
-                && !objective_scattershot::objectives::coin_clusters::is_coin_feasible(&st, coin_sig);
+                && should_enforce_coin_feasibility(view.trial_goal(), &start_st, meta.coin_sig, &st)
+                && !objective_scattershot::objectives::coin_clusters::is_coin_feasible(&st, rec.track.coin_sig);
             let died = start_alive && death_guard.failed(&st);
             let early_non_100c = view.enforce_stage_barriers()
                 && tree.require_100c_first(&start_st)
@@ -2832,7 +2390,7 @@ pub(crate) fn play_suffix_on_route_view<V: RolloutView>(
                 };
                 near_ref
                     || r.has_place(z, st.stars, st.keys)
-                    || r.index_of(&tree.key(&st)).is_some()
+                    || r.index_of(&rec.key(view, tree, &st, frames)).is_some()
             } else {
                 true
             };
@@ -2873,26 +2431,12 @@ pub(crate) fn play_suffix_on_route_view<V: RolloutView>(
                             && !st.modal()
                             && cp.as_ref().is_none_or(|c| r_idx >= c.j + 4)
                         {
-                            let recorded = record_state!(game, st, step_t, frames, admitted);
+                            let recorded = rec.offer(game, view, tree, cfg, &st, step_t, frames);
                             if trial_goal_hit(view.trial_goal(), game, &st, tree.busy(&st)) {
                                 goal_reached = true;
                                 break;
                             }
-                            cp = Some(PropCheckpoint {
-                                save: game.save_state(),
-                                j: r_idx,
-                                inputs_len: inputs.len(),
-                                found_len: found.len(),
-                                frame: frames,
-                                coin_sig,
-                                area_mask,
-                                prev_level,
-                                prev,
-                                entered,
-                                entry_frames,
-                                replay,
-                                chained,
-                            });
+                            cp = Some(rec.checkpoint(game, r_idx, inputs.len(), false));
                             cur_st = st;
                             let beat_ref = !r.guide_mode && frames < r.pts[r_idx].frame;
                             if dom.step(cur_st.controllable() && !cur_st.modal(), recorded, beat_ref) {
@@ -2909,7 +2453,7 @@ pub(crate) fn play_suffix_on_route_view<V: RolloutView>(
                 && rejoins < max_rejoins
                 && let Some(r) = route_ref
                 && let Some(ref c) = cp
-                && (r.guide_mode || c.frame + 1 < r.pts[c.j].frame)
+                && (r.guide_mode || (cell_frames + c.inputs_len as u32) + 1 < r.pts[c.j].frame)
             {
                 let pre_rejoin_save = (!hard_abort).then(|| game.save_state());
                 inv_rejoins_tried += 1;
@@ -2919,13 +2463,13 @@ pub(crate) fn play_suffix_on_route_view<V: RolloutView>(
                     r,
                     cfg,
                     &c.save,
-                    c.frame,
+                    cell_frames + c.inputs_len as u32,
                     c.j,
                     r_idx,
                     last,
                     good_dist,
-                    c.coin_sig,
-                    c.area_mask,
+                    c.track.coin_sig,
+                    c.track.area_mask,
                     view.enforce_stage_barriers(),
                     None,
                     &mut rejoin_sim_frames,
@@ -2934,17 +2478,7 @@ pub(crate) fn play_suffix_on_route_view<V: RolloutView>(
                     inv_rejoins_hit += 1;
                     rejoins += 1;
                     inputs.truncate(c.inputs_len);
-                    for f in found.drain(c.found_len..) {
-                        seen.remove(&(f.key, crate::archive::is_damaged_tier(f.busy, f.wedges, f.lava_boost)));
-                    }
-                    coin_sig = c.coin_sig;
-                    area_mask = c.area_mask;
-                    prev_level = c.prev_level;
-                    prev = c.prev;
-                    entered = c.entered;
-                    entry_frames = c.entry_frames;
-                    replay = c.replay;
-                    chained = c.chained;
+                    rec.rewind(c.found_len, c.track);
                     game.load_state(&c.save)?;
                     let mut b_st = cur_st.clone();
                     for bpad in bridge {
@@ -2960,14 +2494,8 @@ pub(crate) fn play_suffix_on_route_view<V: RolloutView>(
                             inputs.truncate(bt);
                             break 'replay;
                         }
-                        let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(
-                            prev_level, coin_sig, area_mask, &b_st,
-                        );
-                        coin_sig = nsig;
-                        area_mask = namask;
-                        prev_level = b_st.level;
-                        let badm = view.admits(&b_st);
-                        record_state!(game, b_st, bt, bfr, badm);
+                        rec.observe(&b_st, bfr);
+                        rec.offer(game, view, tree, cfg, &b_st, bt, bfr);
                         if trial_goal_hit(view.trial_goal(), game, &b_st, tree.busy(&b_st)) {
                             goal_reached = true;
                             break;
@@ -2982,21 +2510,7 @@ pub(crate) fn play_suffix_on_route_view<V: RolloutView>(
                     ref_off_streak = 0;
                     ref_zone_streak = 0;
                     dom.reset_grace();
-                    cp = Some(PropCheckpoint {
-                        save: game.save_state(),
-                        j: r_idx,
-                        inputs_len: inputs.len(),
-                        found_len: found.len(),
-                        frame: cell_frames + inputs.len() as u32,
-                        coin_sig,
-                        area_mask,
-                        prev_level,
-                        prev,
-                        entered,
-                        entry_frames,
-                        replay,
-                        chained,
-                    });
+                    cp = Some(rec.checkpoint(game, r_idx, inputs.len(), false));
                     continue;
                 } else if let Some(ref pre) = pre_rejoin_save {
                     rejoins += 1;
@@ -3010,7 +2524,7 @@ pub(crate) fn play_suffix_on_route_view<V: RolloutView>(
                 inputs.truncate(step_t);
                 break;
             }
-            let recorded = record_state!(game, st, step_t, frames, admitted);
+            let recorded = rec.offer(game, view, tree, cfg, &st, step_t, frames);
             if trial_goal_hit(view.trial_goal(), game, &st, tree.busy(&st)) {
                 goal_reached = true;
                 break;
@@ -3028,7 +2542,7 @@ pub(crate) fn play_suffix_on_route_view<V: RolloutView>(
         let span = r_idx.saturating_sub(e_idx);
         let finished = goal_reached || (prefix_ok && r_idx >= last);
         Ok((
-            Rollout { src, node, frames: cell_frames, p: cell_p, inputs, found },
+            Rollout { src, node, frames: cell_frames, p: cell_p, inputs, found: rec.found },
             PropRunMeta {
                 rejoin_sim: rejoin_sim_frames,
                 inv_tried: inv_rejoins_tried,
@@ -4852,16 +4366,9 @@ impl Search {
                 cur_coin_sig = nsig;
                 cur_area_mask = namask;
                 cur_level = st.level;
-                let mut key = self.tree.key_with_zone_frames(&st, Some(cur_frames - cur_entry_frames));
-                self.archive.tag_trial_req_key(&mut key, &st.collected());
-                if cur_coin_sig != 0 && self.tree.tracks_coins(&st) {
-                    or_supply_sig_in_key(&mut key, &self.tree, cur_coin_sig);
-                }
+                let key = state_key(&self.archive, &self.tree, &st, cur_coin_sig, cur_frames - cur_entry_frames);
                 let group = self.tree.group(&st);
-                let st_busy = self.tree.busy(&st);
-                let st_wedges = st.wedges().clamp(0, 8) as u8;
-                let st_lava = st.action == obrrt_core::ACT_LAVA_BOOST;
-                let st_damaged = crate::archive::is_damaged_tier(st_busy, st_wedges, st_lava);
+                let st_damaged = damaged_tier(&st, self.tree.busy(&st));
                 if self.archive.wanted_tier(&key, cur_frames, st_damaged)
                     && self.archive.admits(&st)
                     && self.archive.admits_time(group, cur_frames, cur_entry_frames)
@@ -4869,29 +4376,13 @@ impl Search {
                     let parent_replay = self.archive.nodes[cur_parent].replay;
                     let save = (parent_replay + cur_pending.len() as u32 > self.cfg.replay_max)
                         .then(|| self.archive.pack_game(&self.workers[0].game, z));
-                    let pos = st.pos.map(|v| v.clamp(i16::MIN as f32, i16::MAX as f32) as i16);
                     let f = Found {
-                        key,
                         t: cur_pending.len().saturating_sub(1),
                         save,
-                        group,
-                        busy: st_busy,
-                        zone: z,
                         entered: cur_entered,
-                        pos,
-                        wedges: st_wedges,
-                        lava_boost: st_lava,
                         coin_sig: cur_coin_sig,
                         area_mask: cur_area_mask,
-                        coins: st.coins as i16,
-                        star_bits: st.collected(),
-                        caps: (st.save_flags & 0x0E) as u8,
-                        ttc_speed: st.ttc_speed,
-                        act: st.act,
-                        rng_seed: st.rng_seed,
-                        gt_mod64: (st.global_timer & 63) as u8,
-                        fight_phase: crate::speed::FightPhase::read(&st, obrrt_core::version::current()),
-                        riding_harvest: crate::archive::riding_harvest(&st),
+                        ..Found::endpoint(&self.tree, &st, key)
                     };
                     if let Some((cid, is_new)) = self.archive.insert(f, cur_frames, cur_parent, &cur_pending, cur_entered) {
                         last_cid = Some(cid);
@@ -6005,7 +5496,7 @@ impl Search {
                         let from_st = read_state(&self.workers[0].ga.base, cell_frames, true);
                         if !from_st.modal() {
                             let mut obj = crate::speed::ReachRoute::new(&self.tree, &route_arc, e_idx, gate, gate_record);
-                            obj = obj.with_horizon((span + 16).min(64));
+                            obj = obj.entered_at(self.archive.entry_frames(node)).with_horizon((span + 16).min(64));
                             if obrrt_core::Objective::eta(&obj, &from_st, &from_st, &mut obrrt_core::Mem::default())
                                 .frames()
                                 .is_finite()
@@ -7280,7 +6771,7 @@ impl Search {
                                 let save = w.ga.base.save_state();
                                 let r_ref = route.as_deref().expect("route job requires route");
                                 let (runs, kind, met, mut sim_frames, inv) = crate::speed::run_route_job(
-                                    &mut w, &tree, &cfg_copy, r_ref, &save, frames, coin_sig, area_mask, plan, rng,
+                                    &mut w, &tree, &cfg_copy, r_ref, &save, frames, meta.entry_frames, coin_sig, area_mask, plan, rng,
                                 )?;
                                 w.ga.base.load_state(&save)?;
                                 let (parts, extra) = replay_runs_from_base(
@@ -7675,7 +7166,7 @@ impl Search {
                                         let from_st = read_state(&w.ga.base, frames, true);
                                         if !from_st.modal() {
                                             let mut obj = crate::speed::ReachRoute::new(&tree, r_ref, e_idx, gate, gate_record);
-                                            obj = obj.with_horizon((span + 16).min(64));
+                                            obj = obj.entered_at(meta.entry_frames).with_horizon((span + 16).min(64));
                                             if obrrt_core::Objective::eta(&obj, &from_st, &from_st, &mut obrrt_core::Mem::default())
                                                 .frames()
                                                 .is_finite()

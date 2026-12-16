@@ -14,7 +14,6 @@ use crate::archive::{Archive, Entry, Found, TransplantReplay, is_damaged_tier};
 use crate::archive_cold::{BACKUPS_FILE, TraceRef, backups, read, scratch, snapshot};
 use crate::objective::Tree;
 use crate::search::{or_supply_sig_in_key, zone};
-use crate::speed::FightPhase;
 use objective_scattershot::objectives::coin_clusters::merge_coin_sig;
 use obrrt_core::{St, Version};
 
@@ -635,30 +634,13 @@ fn replay_port<R: TransplantReplay>(
         or_supply_sig_in_key(&mut key, tree, coin_sig);
     }
     let found = Found {
-        key,
-        group,
-        busy: tree.busy(&st),
-        zone: live_zone,
         entered: entry.is_some(),
-        pos: st
-            .pos
-            .map(|v| v.clamp(i16::MIN as f32, i16::MAX as f32) as i16),
-        wedges: st.wedges().clamp(0, 8) as u8,
-        lava_boost: st.action == obrrt_core::ACT_LAVA_BOOST,
         coin_sig,
         area_mask,
-        coins: st.coins,
-        star_bits: st.collected(),
-        caps: (st.save_flags & 0x0e) as u8,
-        ttc_speed: st.ttc_speed,
-        act: st.act,
-        rng_seed: st.rng_seed,
-        gt_mod64: (st.global_timer & 63) as u8,
-        fight_phase: FightPhase::read(&st, version),
         save: (node.replay.saturating_add(pads.len() as u32) > replay_max)
             .then(|| game.pack(archive, live_zone))
             .flatten(),
-        ..Found::default()
+        ..Found::endpoint(tree, &st, key)
     };
     Ok(Some(PortReplay { found, entry }))
 }

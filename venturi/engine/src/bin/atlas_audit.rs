@@ -175,17 +175,16 @@ fn audit_tas(opts: TasAuditOpts<'_>) -> Result<()> {
     let mut long_jump_frames = 0usize;
     let mut dive_frames = 0usize;
     let mut lens_tel = LensTelemetry::new(&tree);
+    let mut clock = venturi::search::ZoneClock::default();
 
     for f in 0..=last {
         if f > 0 {
             game.step_game(pads[f - 1])?;
         }
-        // Start from power-on, but read only the boundary state before the
-        // window so a star or life carried in is not counted as a new event.
-        if f + 1 < first {
-            continue;
-        }
+        // Every state advances the zone clock; the last one before the window also
+        // sets the counters, so a star or life carried in is not a new event.
         let st = read_state(&game, f as u32, f >= first && tree.objects);
+        let zone_frames = clock.tick(&st);
         if f < first {
             prev_lives = st.lives;
             prev_lv = st.level;
@@ -242,7 +241,7 @@ fn audit_tas(opts: TasAuditOpts<'_>) -> Result<()> {
             continue;
         }
         active_frames += 1;
-        let key: Box<[Entry]> = tree.key(&st).into();
+        let key: Box<[Entry]> = tree.key_with_zone_frames(&st, Some(zone_frames)).into();
         lens_tel.observe(&st, &key);
         let grp = tree.group(&st) as usize;
         if grp == 0 {
