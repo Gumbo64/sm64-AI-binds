@@ -7,7 +7,7 @@ use obrrt_core::{St, bhv_addr};
 use serde::Deserialize;
 
 use super::util::{bucket, dist, pack_pos, yaw_sector};
-use crate::objective::{Cx, Objective};
+use crate::objective::{Cx, LaneRole, Objective};
 
 #[derive(Deserialize)]
 pub struct Boss {
@@ -198,6 +198,9 @@ impl Objective for Boss {
             cx.put(10, 1 + ko.action * 64 + bucket(hdist_to_landing, 200.0).min(31));
         }
         cx.all_children();
+    }
+    fn lane_role(&self) -> LaneRole {
+        LaneRole::Boss
     }
 }
 

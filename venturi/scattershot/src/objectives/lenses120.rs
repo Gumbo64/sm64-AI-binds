@@ -5,7 +5,7 @@ use obrrt_core::{St, bhv_addr};
 use serde::Deserialize;
 
 use super::util::dist;
-use crate::objective::{Cx, Objective};
+use crate::objective::{Cx, LaneRole, Objective};
 
 fn default_clock_center() -> [f32; 3] {
     [-205.0, 2500.0, 7000.0]
@@ -83,6 +83,10 @@ impl Objective for ClockHand {
             cx.put(1, phase);
         }
         cx.all_children();
+    }
+    /// The hands turn by themselves: no milestones.
+    fn milestone_mask(&self) -> u32 {
+        0
     }
 }
 
@@ -218,6 +222,9 @@ impl Objective for ObjectCount {
         }
         cx.put(0, count);
         cx.all_children();
+    }
+    fn lane_role(&self) -> LaneRole {
+        LaneRole::Countdown { max: self.max_count.unwrap_or(8).clamp(1, 32) }
     }
 }
 
@@ -3262,6 +3269,9 @@ impl Objective for DeathWarp {
         cx.put(0, phase);
         cx.all_children();
     }
+    fn lane_role(&self) -> LaneRole {
+        LaneRole::DeathWarp
+    }
 }
 
 /// Zero-bloat 1-bit death-warp / delayed-warp preservation lens (`sDelayedWarpOp != 0`).
@@ -3288,7 +3298,7 @@ impl Objective for DelayedWarp {
             if st.level != lv {
                 return;
             }
-        } else if matches!(st.level, 6 | 16 | 26) {
+        } else if obrrt_core::is_hub_level(st.level) {
             return;
         }
         if self.area.is_some_and(|a| st.area != a) {

@@ -281,6 +281,9 @@ impl Objective for DeathExit {
             Mode::Grow | Mode::Bait => "Tech::GrowHeldBobomb",
         }
     }
+    fn allows_spatial_snap(&self) -> bool {
+        false
+    }
     fn key(&self) -> String {
         format!(
             "{} {:?} {:?} {} {:?}",

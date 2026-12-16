@@ -28,7 +28,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
 use super::util::dist;
-use crate::objective::{Cx, Objective, StitchSpec};
+use crate::objective::{Cx, LaneRole, Objective, StitchSpec};
 
 /// A single star as 1-based `COURSE:BIT` (`"THI:3"`, `"SL:7"`, `"13:3"`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -255,6 +255,15 @@ impl Objective for Gated {
     }
     fn rng_lens_near(&self, st: &St, margin: f32) -> bool {
         self.gate.active(st) && self.inner.rng_lens_near(st, margin)
+    }
+    fn lane_role(&self) -> LaneRole {
+        self.inner.lane_role()
+    }
+    fn milestone_mask(&self) -> u32 {
+        self.inner.milestone_mask()
+    }
+    fn held_field(&self) -> Option<u8> {
+        self.inner.held_field()
     }
 }
 

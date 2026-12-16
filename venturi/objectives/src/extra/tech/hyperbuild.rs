@@ -251,6 +251,9 @@ impl Objective for HyperCrawl {
     fn kind(&self) -> &'static str {
         "Tech::HyperCrawl"
     }
+    fn allows_spatial_snap(&self) -> bool {
+        false
+    }
 
     fn key(&self) -> String {
         format!(
@@ -382,6 +385,9 @@ impl HyperWalkBuild {
 impl Objective for HyperWalkBuild {
     fn kind(&self) -> &'static str {
         "Tech::HyperWalkBuild"
+    }
+    fn allows_spatial_snap(&self) -> bool {
+        false
     }
 
     fn key(&self) -> String {
@@ -519,6 +525,9 @@ impl Objective for HyperHoldWalk {
     fn kind(&self) -> &'static str {
         "Tech::HyperHoldWalk"
     }
+    fn allows_spatial_snap(&self) -> bool {
+        false
+    }
 
     fn key(&self) -> String {
         format!(
@@ -654,6 +663,9 @@ impl HyperShell {
 impl Objective for HyperShell {
     fn kind(&self) -> &'static str {
         "Tech::HyperShell"
+    }
+    fn allows_spatial_snap(&self) -> bool {
+        false
     }
 
     fn key(&self) -> String {
@@ -840,6 +852,9 @@ impl SlopeCarryRedirect {
 impl Objective for SlopeCarryRedirect {
     fn kind(&self) -> &'static str {
         "Tech::SlopeCarryRedirect"
+    }
+    fn allows_spatial_snap(&self) -> bool {
+        false
     }
 
     fn key(&self) -> String {

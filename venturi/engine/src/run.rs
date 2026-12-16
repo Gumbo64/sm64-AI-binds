@@ -25,7 +25,7 @@
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
-use sm64_ai::noise::Variant;
+use obrrt_core::noise::Variant;
 
 use crate::config::Config;
 use crate::objective::Tree;
@@ -1035,9 +1035,9 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
                 let old_f = best_full_pads.len();
                 best_full_pads = full;
                 if let Some(exp_path) = &args.export_m64 {
-                    crate::archive::write_m64_pads(exp_path, &best_full_pads)?;
+                    crate::m64::write_m64_pads(exp_path, &best_full_pads)?;
                 }
-                let _ = crate::archive::write_m64_pads(&format!("{dir}/fastest.m64"), &best_full_pads);
+                let _ = crate::m64::write_m64_pads(&format!("{dir}/fastest.m64"), &best_full_pads);
                 println!(
                     ">>> [auto-epoch {epoch}] NEW FULL RECORD: {old_f}f -> {}f (-{}f / -{:.2}s; total -{}f)!! Refreshing route cleanly...",
                     best_full_pads.len(),
@@ -1084,7 +1084,7 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
             if let Some(full) = search.full_run()?
                 && full.len() <= best_full_pads.len()
             {
-                crate::archive::write_m64_pads(exp_path, &full)?;
+                crate::m64::write_m64_pads(exp_path, &full)?;
             }
             println!(
                 "auto-speedup done: {epoch} epochs | {initial_frames}f -> {}f (-{}f / -{:.2}s) | exported {exp_path}",
@@ -1176,7 +1176,7 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
     search.write(&dir)?;
     if let Some(exp_path) = &args.export_m64 {
         let pads = search.export_pads()?;
-        crate::archive::write_m64_pads(exp_path, &pads)?;
+        crate::m64::write_m64_pads(exp_path, &pads)?;
         let best_cell = search.export_cell();
         let (ky, st) = crate::speed::progress(&search.archive.cells[best_cell]);
         println!("exported {exp_path}: frames={} stars={} keys={}", pads.len(), st.unwrap_or(0), ky.unwrap_or(0));

@@ -49,7 +49,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::util::{BhvSet, bucket, dist, pack_pos};
-use crate::objective::{Cx, Objective};
+use crate::objective::{Cx, LaneRole, Objective};
 
 const ACT_GROUND_POUND: u32 = 0x0080_08A9;
 const ACT_GROUND_POUND_LAND: u32 = 0x0080_023C;
@@ -351,6 +351,9 @@ impl Objective for Collect {
             cx.put(2 + i, v);
         }
         cx.all_children();
+    }
+    fn lane_role(&self) -> LaneRole {
+        if self.kind == Kind::Star { LaneRole::StarCollect } else { LaneRole::Ordinary }
     }
 }
 

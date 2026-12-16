@@ -321,7 +321,7 @@ fn live_receiver_takes_a_full_charge_toward_the_bridge() -> anyhow::Result<()> {
     );
     if let Some(dir) = std::env::var_os("BITFS_0XA_EXPORT") {
         let path = PathBuf::from(dir).join(format!("v11_bully_fst_f{}_jp.m64", played.len()));
-        venturi::archive::write_m64_pads(path.to_str().unwrap(), &played)?;
+        venturi::m64::write_m64_pads(path.to_str().unwrap(), &played)?;
         eprintln!("wrote {}", path.display());
     }
     Ok(())
@@ -402,7 +402,7 @@ fn live_escort() -> anyhow::Result<()> {
     assert_eq!(a_presses(&live.pads), 0);
     if let Some(dir) = std::env::var_os("BITFS_0XA_EXPORT") {
         let path = PathBuf::from(dir).join("v12_bully_escort_west_jp.m64");
-        venturi::archive::write_m64_pads(path.to_str().unwrap(), &live.pads)?;
+        venturi::m64::write_m64_pads(path.to_str().unwrap(), &live.pads)?;
         assert_eq!(venturi::util::load_m64(path.to_str().unwrap())?, live.pads);
     }
     Ok(())
@@ -497,7 +497,7 @@ fn live_west_ridge() -> anyhow::Result<()> {
     assert_eq!(a_presses(&live.pads), 0);
     if let Some(dir) = std::env::var_os("BITFS_0XA_EXPORT") {
         let path = PathBuf::from(dir).join("v13_bully_escort_shelf_jp.m64");
-        venturi::archive::write_m64_pads(path.to_str().unwrap(), &live.pads)?;
+        venturi::m64::write_m64_pads(path.to_str().unwrap(), &live.pads)?;
         assert_eq!(venturi::util::load_m64(path.to_str().unwrap())?, live.pads);
     }
     Ok(())
@@ -787,7 +787,7 @@ fn live_dry_ramp() -> anyhow::Result<()> {
     assert_eq!(a_presses(&live.pads), 0);
     if let Some(dir) = std::env::var_os("BITFS_0XA_EXPORT") {
         let path = PathBuf::from(dir).join("v14_bully_dry_ramp_jp.m64");
-        venturi::archive::write_m64_pads(path.to_str().unwrap(), &live.pads)?;
+        venturi::m64::write_m64_pads(path.to_str().unwrap(), &live.pads)?;
         assert_eq!(venturi::util::load_m64(path.to_str().unwrap())?, live.pads);
     }
     Ok(())

@@ -51,7 +51,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::util::{BhvSet, bucket, dist, pack_pos, yaw_bucket};
-use crate::objective::{Cx, Objective};
+use crate::objective::{Cx, LaneRole, Objective};
 
 // Mario actions, from include/sm64.h.
 const ACT_GROUND_POUND: u32 = 0x008008A9;
@@ -342,6 +342,9 @@ impl Objective for Switch {
             _ => {}
         }
         cx.all_children();
+    }
+    fn lane_role(&self) -> LaneRole {
+        if self.k == K::Purple { LaneRole::Switch } else { LaneRole::Ordinary }
     }
 }
 

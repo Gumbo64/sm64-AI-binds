@@ -188,12 +188,6 @@ const COST_MIN_FRAMES: f64 = 24.0;
 /// (`SLShell:90c`) in 8 min both got 0 tries.
 pub(crate) const PER_OBJECT_KIND_MASS_CAP: f64 = 4.0;
 
-/// Directive kinds generated once per nearby object (their summed weight grows with the
-/// object count, not with how useful the kind is).
-fn is_per_object_kind(kind: &str) -> bool {
-    kind == "Coin::Collect"
-}
-
 /// While Mario rides a Koopa shell (`ACT_FLAG_RIDING_SHELL`, `0x0001_0000`, set in
 /// `ACT_RIDING_SHELL_GROUND` `0x2081_0446` / `_JUMP` `0x0281_089A` / `_FALL` `0x0081_089B`),
 /// shell-riding directives get at least this share of the pick mass: riding cells are rare
@@ -214,7 +208,7 @@ pub(crate) fn rebalance_instance_mass(
 ) -> Vec<(Arc<dyn Objective>, f64, Option<f64>)> {
     let mut count: BTreeMap<&'static str, (usize, f64, f64)> = BTreeMap::new();
     for (o, w, _) in &scored {
-        if is_per_object_kind(o.kind()) {
+        if o.is_per_object() {
             let e = count.entry(o.kind()).or_insert((0, 0.0, 0.0));
             e.0 += 1;
             e.1 += *w;
@@ -686,7 +680,7 @@ fn hub_hard_target_zone(
         }
         _ => None,
     }?;
-    if matches!(zone.0, 6 | 16 | 26) {
+    if obrrt_core::is_hub_level(zone.0) {
         None
     } else {
         Some(zone)
@@ -702,7 +696,7 @@ pub(crate) fn hub_target_gated_off(
     st: &St,
     trial_goal: Option<crate::config::TrialGoal>,
 ) -> bool {
-    if !matches!(st.level, 6 | 16 | 26) {
+    if !obrrt_core::is_hub_level(st.level) {
         return false;
     }
     let Some((goal_level, _goal_area)) = hub_hard_target_zone(st, trial_goal) else {
@@ -758,8 +752,8 @@ pub(crate) fn trial_goal_focus_mult(
         _ => None,
     };
     if let Some((goal_level, goal_count_met)) = hub_target
-        && matches!(st.level, 6 | 16 | 26)
-        && !matches!(goal_level, 6 | 16 | 26)
+        && obrrt_core::is_hub_level(st.level)
+        && !obrrt_core::is_hub_level(goal_level)
     {
         let wrong_ttc = okind == "TtcClock::EnterAt" && goal_level != 14;
         let wrong_hub_dir = matches!(
@@ -1018,7 +1012,7 @@ pub(crate) fn rng_toggle_allowed_with_targets(
     has_explicit_targets: bool,
 ) -> bool {
     let Some(t) = tree else { return true };
-    if has_explicit_targets && !matches!(st.level, 6 | 16 | 26) {
+    if has_explicit_targets && !obrrt_core::is_hub_level(st.level) {
         return true;
     }
     let g = t.group(st) as usize;
@@ -1063,48 +1057,6 @@ fn kind_alias(kind: &str) -> Option<&'static str> {
         "Tech::CUpBrakingHsg" => Some("Tech::BrakingHsg"),
         _ => None,
     }
-}
-
-fn is_snap_excluded(kind: &str) -> bool {
-    matches!(
-        kind,
-        "Inverse::GoTo"
-            | "Inverse::FollowGuide"
-            | "Inverse::Arc"
-            | "Inverse::Wallkick"
-            | "Inverse::Wallclip"
-            | "Inverse::PusherClip"
-            | "Inverse::EnemyLure"
-            | "Inverse::Cannon"
-            | "Inverse::RngSteer"
-            | "Inverse::DynGeo"
-            | "Inverse::DynLaunch"
-            | "Inverse::SpeedBuild"
-            | "Inverse::PuDeathPlaneHop"
-            | "Tech::HyperWalk"
-            | "Tech::BljRun"
-            | "Tech::Blj"
-            | "Tech::ThiBlj"
-            | "Tech::VcutmBasementSblj"
-            | "Tech::BrakingHsg"
-            | "Tech::CUpBrakingHsg"
-            | "Tech::HyperCrawl"
-            | "Tech::HyperWalkBuild"
-            | "Tech::HyperHoldWalk"
-            | "Tech::HyperShell"
-            | "Tech::SlopeCarryRedirect"
-            | "Tech::SquishCancel"
-            | "Tech::StarDanceClip"
-            | "Tech::TurnAroundAirWalk"
-            | "Tech::BooOverlap"
-            | obrrt_objectives::extra::tech::bitfs_pyramid::KIND
-            | obrrt_objectives::extra::tech::bitfs_seesaw::KIND
-            | "Tech::ArmDeathWarp"
-            | "Tech::HeldCarryStar"
-            | "Tech::GrowHeldBobomb"
-            | "Tech::ShellRejump"
-            | "Swim::Breaststroke"
-    )
 }
 
 #[inline]
@@ -1311,27 +1263,17 @@ fn eligible_with_bindings_opts(
                 t.directive_weight(st, okind)
                     .or_else(|| kind_alias(okind).and_then(|a| t.directive_weight(st, a)))
             });
-            if matches!(okind, obrrt_objectives::extra::tech::bitfs_pyramid::KIND
-                | obrrt_objectives::extra::tech::bitfs_seesaw::KIND) && atlas_w.is_none() {
-                return None;
-            }
             if atlas_w.is_some_and(|w| w <= 0.0) {
                 return None;
             }
-            // Opt-in techniques with default weight 0.0 in existing atlases unless
-            // explicitly enabled via `directive_weights` (or `--only-kinds`).
-            if matches!(okind, "Tech::SquishCancel" | "Tech::BooOverlap")
-                && tree.is_some()
-                && atlas_w.is_none()
-                && only_kinds.is_none()
-            {
+            if o.opt_in_only() && atlas_w.is_none() && only_kinds.is_none() {
                 return None;
             }
             let mut fm = atlas_w.unwrap_or_else(|| if frontier_focus && !okind.starts_with("Inverse::") { frontier_kind_mult(okind, allow_coins) } else { 1.0 });
             fm *= trial_goal_focus_mult(o.as_ref(), st, trial_goal);
             if okind == "Rng::Toggle"
                 && obrrt_objectives::extra::tech::rng_grind::has_rng_targets()
-                && !matches!(st.level, 6 | 16 | 26)
+                && !obrrt_core::is_hub_level(st.level)
                 && tree.is_none_or(|t| t.stage_directive_weight(st, "Rng::Toggle").is_none())
             {
                 fm = fm.max(4.0);
@@ -1343,7 +1285,7 @@ fn eligible_with_bindings_opts(
             // `0.0` still disables it above).
             if okind == "Rng::DustBurn"
                 && obrrt_objectives::extra::tech::rng_grind::has_rng_targets()
-                && matches!(st.level, 6 | 16 | 26)
+                && obrrt_core::is_hub_level(st.level)
             {
                 fm = fm.max(RNG_DIAL_HUB_DUST_BURN_WEIGHT);
             }
@@ -1786,31 +1728,12 @@ pub(crate) struct SnapRequest {
 /// Whether to move the expansion of a cell at `st` to one closer to `obj`'s target, and
 /// by which rules: see [`Archive::find_snap_candidate`].
 fn snap_request(cfg: &Config, obj: &dyn Objective, st: &St, allow_red_coins: bool, allow_coins: bool, rng: &mut SmallRng) -> Option<SnapRequest> {
-    if cfg.frontier_bias <= 0.0 || is_snap_excluded(obj.kind()) || !rng.random_bool(0.88) {
+    if cfg.frontier_bias <= 0.0 || !obj.allows_spatial_snap() || !rng.random_bool(0.88) {
         return None;
     }
     let tgt = obj.steer_target(st)?;
     let keep_coins = allow_coins && (1..=15).contains(&st.course) && !st.has_star(st.course, 6);
-    let stay_in_lane = matches!(
-        obj.kind(),
-        "RedCoin::Next"
-            | "RedCoin::Chain2"
-            | "RedCoin::Ride"
-            | "WingRed::Next"
-            | "Hmc::DriveCoin"
-            | "Mission::ReachRedCoinStar"
-            | "Secrets::Tour"
-            | "SecretTrigger::Touch"
-            | "Mission::ReachHiddenStar"
-            | "Pyramid::TopHole"
-            | "PyramidPillar::Touch"
-            | "Tech::MipsDoor1Clip"
-            | "Tech::MipsClip"
-            | "Bowser::ThrowAtBomb"
-            | "Tuxie::ReturnBaby"
-    ) || (obj.kind() == "Mission::BowserCourse" && allow_red_coins)
-        || st.holding
-        || keep_coins;
+    let stay_in_lane = obj.stay_in_lane_on_snap(allow_red_coins) || st.holding || keep_coins;
     Some(SnapRequest { tgt, stay_in_lane, keep_coins, level: st.level })
 }
 
@@ -2183,22 +2106,7 @@ mod speedbuild_ga_tests {
     use serde_json::json;
 
     #[test]
-    fn braking_hsg_alias_and_snap_exclusions_work() {
-        for k in [
-            "Inverse::SpeedBuild",
-            "Tech::BrakingHsg",
-            "Tech::CUpBrakingHsg",
-            "Tech::HyperCrawl",
-            "Tech::HyperWalkBuild",
-            "Tech::HyperHoldWalk",
-            "Tech::HyperShell",
-            "Tech::SlopeCarryRedirect",
-            "Tech::ArmDeathWarp",
-            "Tech::HeldCarryStar",
-            "Tech::GrowHeldBobomb",
-        ] {
-            assert!(is_snap_excluded(k), "{k} must be excluded from closest-bucket snap");
-        }
+    fn braking_hsg_alias_works() {
         assert_eq!(kind_alias("Tech::BrakingHsg"), Some("Tech::CUpBrakingHsg"));
         assert_eq!(kind_alias("Tech::CUpBrakingHsg"), Some("Tech::BrakingHsg"));
 
@@ -2233,9 +2141,10 @@ mod speedbuild_ga_tests {
         });
         let tree_base = Tree::load(&base_spec.to_string()).unwrap();
         let cands_base = eligible_with_bindings(&st, &mut rng, None, None, Some(&tree_base), None, true, false, false, vec![]);
+        let braking = cands_base.iter().find(|(o, _)| o.kind() == "Tech::BrakingHsg");
         assert!(
-            cands_base.iter().any(|(o, _)| o.kind() == "Tech::BrakingHsg"),
-            "baseline stage must include Tech::BrakingHsg on steep ice"
+            braking.is_some_and(|(o, _)| !o.allows_spatial_snap()),
+            "baseline stage must include Tech::BrakingHsg on steep ice, from this very state"
         );
         let cands_ex = eligible_with_bindings(&st, &mut rng, None, None, Some(&tree_ex), None, true, false, false, vec![]);
         assert!(
@@ -2264,8 +2173,6 @@ mod speedbuild_ga_tests {
 
     #[test]
     fn squish_cancel_is_opt_in_by_default_and_activates_when_enabled_in_atlas() {
-        assert!(is_snap_excluded("Tech::SquishCancel"));
-
         let mut sq = St {
             level: 14,
             area: 1,
@@ -2323,7 +2230,7 @@ mod speedbuild_ga_tests {
         let cands_enabled =
             eligible_with_bindings(&sq, &mut rng, None, None, Some(&tree_enabled), None, true, false, false, vec![]);
         assert!(
-            cands_enabled.iter().any(|(o, w)| o.kind() == "Tech::SquishCancel" && *w > 0.0),
+            cands_enabled.iter().any(|(o, w)| o.kind() == "Tech::SquishCancel" && *w > 0.0 && !o.allows_spatial_snap()),
             "Tech::SquishCancel must activate with positive weight when enabled in atlas"
         );
 
@@ -2356,7 +2263,6 @@ mod speedbuild_ga_tests {
         let mut s = with_objects(st([4007., -2064., 347.], 0., 19, 1, 0), vec![o]);
         s.floor_y = s.pos[1];
         let mut rng = SmallRng::seed_from_u64(7);
-        assert!(is_snap_excluded(KIND));
         for (slot, weight, expected) in [(None, Some(24), false), (Some(73), None, false),
                                         (Some(73), Some(0), false), (Some(73), Some(24), true)] {
             s.floor_obj = slot;
@@ -2366,7 +2272,7 @@ mod speedbuild_ga_tests {
             }
             let tree = Tree::load(&spec.to_string()).unwrap();
             let cands = eligible_with_bindings(&s, &mut rng, None, None, Some(&tree), None, true, false, false, vec![]);
-            assert_eq!(cands.iter().any(|(o,w)| o.kind() == KIND && *w > 0.), expected);
+            assert_eq!(cands.iter().any(|(o,w)| o.kind() == KIND && *w > 0. && !o.allows_spatial_snap()), expected);
         }
     }
 
@@ -2379,7 +2285,6 @@ mod speedbuild_ga_tests {
         let mut s = with_objects(st([-1945., -2918., -715.], 8., 19, 1, 0), vec![o]);
         s.floor_obj = Some(84);
         let mut rng = SmallRng::seed_from_u64(7);
-        assert!(is_snap_excluded(KIND));
         for weight in [None, Some(0), Some(16)] {
             let mut spec = json!({"kind":"Root","children":[{"kind":"Stage","params":{"level":19,"area":1}}]});
             if let Some(w) = weight {
@@ -2387,14 +2292,12 @@ mod speedbuild_ga_tests {
             }
             let tree = Tree::load(&spec.to_string()).unwrap();
             let cands = eligible_with_bindings(&s, &mut rng, None, None, Some(&tree), None, true, false, false, vec![]);
-            assert_eq!(cands.iter().any(|(o,w)| o.kind() == KIND && *w > 0.), weight == Some(16));
+            assert_eq!(cands.iter().any(|(o,w)| o.kind() == KIND && *w > 0. && !o.allows_spatial_snap()), weight == Some(16));
         }
     }
 
     #[test]
     fn boo_overlap_is_opt_in_by_default_and_activates_when_enabled_in_atlas() {
-        assert!(is_snap_excluded("Tech::BooOverlap"));
-
         let b_addr = obrrt_core::bhv_addr("bhvGhostHuntBoo").unwrap();
         let mk_boo = |slot: u16, pos: [f32; 3]| obrrt_core::Obj {
             id: obrrt_core::ObjId { bhv: b_addr, home: [pos[0] as i32, pos[1] as i32, pos[2] as i32] },
@@ -2469,7 +2372,7 @@ mod speedbuild_ga_tests {
         let cands_enabled =
             eligible_with_bindings(&st, &mut rng, None, None, Some(&tree_enabled), None, true, false, false, vec![]);
         assert!(
-            cands_enabled.iter().any(|(o, w)| o.kind() == "Tech::BooOverlap" && *w > 0.0),
+            cands_enabled.iter().any(|(o, w)| o.kind() == "Tech::BooOverlap" && *w > 0.0 && !o.allows_spatial_snap()),
             "Tech::BooOverlap must activate with positive weight when enabled in atlas"
         );
     }

@@ -18,8 +18,8 @@ use venturi::config::Config;
 use venturi::objective::Tree;
 use venturi::search::Search;
 use venturi_p2p::bridge::{ingest_pads, shared_prefix};
-use sm64_ai::noise::Variant;
-use sm64_ai::util::skip_menu_pads;
+use obrrt_core::noise::Variant;
+use obrrt_core::util::skip_menu_pads;
 use sm64_binds::{GamePad, SM64GameGenerator};
 
 const ATLAS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/atlases/bob_rush.json");

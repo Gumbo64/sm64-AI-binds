@@ -303,6 +303,9 @@ impl Objective for FollowGuide {
     fn kind(&self) -> &'static str {
         KIND
     }
+    fn allows_spatial_snap(&self) -> bool {
+        false
+    }
     fn key(&self) -> String {
         format!("{KIND}@{}+{}", self.base, self.goal)
     }

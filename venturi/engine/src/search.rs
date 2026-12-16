@@ -20,15 +20,16 @@ use rand::prelude::*;
 use rand::rngs::SmallRng;
 use rayon::prelude::*;
 use serde_json::{Value, json};
-use sm64_ai::util::skip_menu_pads;
+use obrrt_core::util::skip_menu_pads;
 use sm64_binds::{GamePad, SM64Game, SM64GameGenerator, SaveState};
 
-use crate::archive::{Archive, Found, Merged, Rollout};
+use crate::archive::{Archive, Cell, Found, Merged, Rollout};
 use crate::config::Config;
 use crate::ga::{GaOut, GaStats, KindStats, Observation, Probe};
 
 use crate::inputs::Operator;
 use crate::objective::Tree;
+use crate::sampling::{ThompsonStats, select_best_arm};
 use objective_scattershot::objectives::busy::is_pure_time_stop_cutscene;
 
 /// Sample runs of button states directly when there is no analog input.
@@ -286,7 +287,7 @@ impl DeathGuard {
         }
         let resumed_exit = self.pending_star
             && st.lives >= self.lives.saturating_sub(1)
-            && (st.death_warp_star_grabbed() || matches!(st.level, 6 | 16 | 26));
+            && (st.death_warp_star_grabbed() || obrrt_core::is_hub_level(st.level));
         let progress = st.stars > self.stars || st.save_flags & !self.flags & 0x0e != 0;
         st.lives < 1 || !(progress || resumed_exit)
     }
@@ -2605,16 +2606,15 @@ fn frontier_pick<'a>(
     let fresh = rng.random_bool(0.15 + 0.70 / (1. + (10. * (rate(repeats) - rate(hist[0]))).exp()));
     let uniform = rng.random_bool(0.5);
     // Check a bounded tail for discovery, then sample the whole lane.
-    // Draw exactly once per lane, never inside a sort comparator.
-    let (lane, _) = lanes
+    let lanes: Vec<_> = lanes
         .filter(|l| !l.cells.is_empty())
-        .filter(|l| !fresh || l.cells.iter().rev().take(32).any(|&id| cells[id as usize].visits == 0.))
-        .map(|l| (l, if uniform { rng.random::<f32>() } else { l.sample(rng) }))
-        .max_by(|a, b| a.1.total_cmp(&b.1))?;
+        .filter(|l| !fresh || l.cells.iter().rev().take(32).any(|&id| cells[id as usize].beta.visits == 0.))
+        .collect();
+    let lane = lanes[select_best_arm(&lanes, rng, |l, rng| if uniform { rng.random::<f32>() } else { l.sample(rng) } as f64)?];
     let pool = &lane.cells;
     if arrivals && fresh && rng.random_bool(0.5)
         && let Some(id) = pool.iter().rev().take(64).map(|&i| i as usize)
-            .find(|&i| cells[i].visits == 0. && eligible(i))
+            .find(|&i| cells[i].beta.visits == 0. && eligible(i))
     {
         return Some(id);
     }
@@ -2624,7 +2624,7 @@ fn frontier_pick<'a>(
         let id = pool[index] as usize;
         if eligible(id) {
             let c = &cells[id];
-            let score = ((c.visits == 0.) == fresh, 0.65 * c.sample(rng) + 0.35 * c.p());
+            let score = ((c.beta.visits == 0.) == fresh, 0.65 * c.sample(rng) + 0.35 * c.p());
             if score > scores {
                 scores = score;
                 best = Some(id);
@@ -2713,6 +2713,7 @@ impl Op10Latency {
 #[cfg(test)]
 mod frontier_tests {
     use super::*;
+    use crate::objective::LensMeta;
 
     /// A worker that found no job used to be parked for the rest of the round.
     #[test]
@@ -2745,7 +2746,7 @@ mod frontier_tests {
     fn live_async_merges_credit_the_selected_cell_and_count_prop_yield() -> Result<()> {
         let game_gen = obrrt_core::version::generator_from_bytes(crate::run::rom()?)?;
         let tree = Tree::load(r#"{"kind":"Root","params":{"grid_log2":7},"children":[{"kind":"Busy"}]}"#)?;
-        let mut cfg = Config::unified(sm64_ai::noise::Variant::named("pink").unwrap());
+        let mut cfg = Config::unified(obrrt_core::noise::Variant::named("pink").unwrap());
         cfg.speed.prop_explicit = true;
         cfg.speed.prop = 0.0;
         let mut s = Search::new(&game_gen, tree, cfg, 5)?;
@@ -2768,7 +2769,7 @@ mod frontier_tests {
         let nb = s.archive.cells[b].node as usize;
         let parts = vec![part(&s, b, nb, 903)];
         s.merge_async_work(None, done(b, a, false, nb, parts))?;
-        assert_eq!((s.archive.cells[a].visits, s.archive.cells[b].visits), (1.0, 0.0));
+        assert_eq!((s.archive.cells[a].beta.visits, s.archive.cells[b].beta.visits), (1.0, 0.0));
 
         // A shell-landing seed below `a`'s node.
         let na = s.archive.cells[a].node as usize;
@@ -2804,7 +2805,7 @@ mod frontier_tests {
     #[test]
     fn rare_lane_survives_stage_flood() {
         let mut archive = crate::tests::archive().with_groups(vec![0, 1], true)
-            .with_milestone_masks(vec![0, 1], vec![], vec![], vec![], vec![], vec![], vec![], vec![]);
+            .with_lenses(vec![LensMeta::default(), LensMeta { milestone_mask: 1, ..Default::default() }]);
         // 49k ordinary cells, 21 intermediate lanes and 12 Q4 arrivals.
         for i in 0..49_306 {
             let lane = if i < 49_000 { 0 } else if i < 49_294 { 1 + i % 21 } else { 22 };
@@ -2812,16 +2813,16 @@ mod frontier_tests {
             let frame = if lane == 22 { 800 } else { 209 };
             let (id, _) = archive.insert(f, frame, 0, &[], false).unwrap();
             if i < 3500 {
-                archive.cells[id].visits = 25.;
-                archive.cells[id].succ = 2.;
+                archive.cells[id].beta.visits = 25.;
+                archive.cells[id].beta.succ = 2.;
             }
         }
         let lanes = &mut archive.groups[1].lanes;
         assert_eq!(lanes.len(), 23);
         assert_eq!(lanes[22].cells.len(), 12);
         for l in lanes.iter_mut() {
-            l.visits = 50.;
-            l.succ = 4.;
+            l.beta.visits = 50.;
+            l.beta.succ = 4.;
         }
         let hist = [(5148, 1853), (10210, 2757), (16946, 3559), (55719, 4458)];
         let mut rng = SmallRng::seed_from_u64(144);
@@ -2832,7 +2833,7 @@ mod frontier_tests {
             let id = frontier_pick(lanes.iter(), &archive.cells, &mut rng, true, &hist, |_| true).unwrap();
             let c = &archive.cells[id];
             q4 += usize::from(c.frames >= 750);
-            fresh += usize::from(c.visits == 0.);
+            fresh += usize::from(c.beta.visits == 0.);
             newest += usize::from(id == 49306);
         }
         eprintln!("4096 draws: Q4={q4}, fresh={fresh}, newest={newest}");
@@ -2842,7 +2843,7 @@ mod frontier_tests {
         let mut stage_fresh = 0;
         for _ in 0..2048 {
             let id = frontier_pick(lanes[..1].iter(), &archive.cells, &mut rng, false, &hist, |_| true).unwrap();
-            stage_fresh += usize::from(archive.cells[id].visits == 0.);
+            stage_fresh += usize::from(archive.cells[id].beta.visits == 0.);
         }
         eprintln!("2048 Stage draws: fresh={stage_fresh}");
         assert!((1450..1900).contains(&stage_fresh));
@@ -2850,7 +2851,7 @@ mod frontier_tests {
         let reversed = [(1000, 80), (0, 0), (0, 0), (1000, 360)];
         let repeats = (0..1024).filter(|_| {
             let id = frontier_pick(lanes[..1].iter(), &archive.cells, &mut rng, false, &reversed, |_| true).unwrap();
-            archive.cells[id].visits > 0.
+            archive.cells[id].beta.visits > 0.
         }).count();
         assert!(repeats > 650);
         assert!(frontier_pick(lanes.iter(), &archive.cells, &mut rng, true, &hist, |_| false).is_none());
@@ -2859,7 +2860,7 @@ mod frontier_tests {
     #[test]
     fn v145_calibrated_priors_stop_q4_starvation() {
         let mut archive = crate::tests::archive().with_groups(vec![0, 1], true)
-            .with_milestone_masks(vec![0, 1], vec![], vec![], vec![], vec![], vec![], vec![], vec![]);
+            .with_lenses(vec![LensMeta::default(), LensMeta { milestone_mask: 1, ..Default::default() }]);
         // Reproduce the live regime: Q1 has ~50k cells (many v0), Q4 has ~25k
         // cells (42% yield). v144 gave Q4 only 5.3% of picks despite 42% yield.
         // Interleave visited/unvisited so the lane tail always has fresh cells
@@ -2877,14 +2878,14 @@ mod frontier_tests {
             let is_visited = i % 3 != 0; // ~67% visited overall
             if is_visited {
                 if i < q1_end {
-                    archive.cells[id].visits = 5.;
-                    archive.cells[id].succ = 1.3; // 26% rate
+                    archive.cells[id].beta.visits = 5.;
+                    archive.cells[id].beta.succ = 1.3; // 26% rate
                 } else if i < q4_start {
-                    archive.cells[id].visits = 5.;
-                    archive.cells[id].succ = 1.5; // 30%
+                    archive.cells[id].beta.visits = 5.;
+                    archive.cells[id].beta.succ = 1.5; // 30%
                 } else {
-                    archive.cells[id].visits = 5.;
-                    archive.cells[id].succ = 2.1; // 42%
+                    archive.cells[id].beta.visits = 5.;
+                    archive.cells[id].beta.succ = 2.1; // 42%
                 }
             }
         }
@@ -2893,11 +2894,11 @@ mod frontier_tests {
             if l.cells.is_empty() { continue; }
             let first_frame = archive.cells[l.cells[0] as usize].frames;
             if first_frame < 250 {
-                l.visits = 500.; l.succ = 130.; // 26%
+                l.beta.visits = 500.; l.beta.succ = 130.; // 26%
             } else if first_frame < 750 {
-                l.visits = 300.; l.succ = 90.; // 30%
+                l.beta.visits = 300.; l.beta.succ = 90.; // 30%
             } else {
-                l.visits = 250.; l.succ = 105.; // 42%
+                l.beta.visits = 250.; l.beta.succ = 105.; // 42%
             }
         }
         // Hist matching v144 regime: v0=24%, v1-3=28%, v4-15=31%, v16+=27%
@@ -3150,7 +3151,7 @@ mod route_tests {
         assert_eq!((st.zone(), st.stars), ((14, 1), 117));
         let save = game.save_state();
         let tree = Tree::load(r#"{"kind":"Root","children":[{"kind":"Busy"}]}"#)?;
-        let cfg = Config::unified(sm64_ai::noise::Variant::named("pink").unwrap());
+        let cfg = Config::unified(obrrt_core::noise::Variant::named("pink").unwrap());
         let mut archive = Archive::new(&save, &save, tree.key(&st), zone(&st));
         archive.trial_from = st.frame;
         let route = crate::speed::Route::new("dance".into(), 0, vec![pads[from - 1]], std::slice::from_ref(&st), &tree);
@@ -3196,7 +3197,7 @@ mod route_tests {
         }
         let seed_frame = seed_frame.expect("movie must contain a repeated act-select key");
         let from = seed_frame as u32;
-        let mut cfg = Config::unified(sm64_ai::noise::Variant::named("pink").unwrap());
+        let mut cfg = Config::unified(obrrt_core::noise::Variant::named("pink").unwrap());
         cfg.trial_from = from;
         cfg.speed.to_frame = from + 300;
         cfg.speed.prop_explicit = true;
@@ -3324,7 +3325,7 @@ mod route_tests {
         // 1. With `--trial-from`: NO prefix cells in 1..trial_from are inserted into archive.cells,
         //    exact Frame-0 paths are preserved, and select() ONLY picks cells with frames >= trial_from!
         let tree_t = Tree::load(r#"{"kind":"Root","params":{"grid_log2":7},"children":[{"kind":"Busy"}]}"#)?;
-        let mut cfg_t = Config::unified(sm64_ai::noise::Variant::named("pink").unwrap());
+        let mut cfg_t = Config::unified(obrrt_core::noise::Variant::named("pink").unwrap());
         cfg_t.trial_from = trial_from;
         let mut s_trial = Search::new(&game_gen, tree_t, cfg_t, 7)?;
         s_trial.seed(pads.clone())?;
@@ -3400,7 +3401,7 @@ mod route_tests {
 
         // 2. Without `--trial-from` (`trial_from == 0`): existing behavior is preserved (prefix cells kept).
         let tree_0 = Tree::load(r#"{"kind":"Root","params":{"grid_log2":7},"children":[{"kind":"Busy"}]}"#)?;
-        let cfg_0 = Config::unified(sm64_ai::noise::Variant::named("pink").unwrap());
+        let cfg_0 = Config::unified(obrrt_core::noise::Variant::named("pink").unwrap());
         let mut s_full = Search::new(&game_gen, tree_0, cfg_0, 7)?;
         s_full.seed(pads)?;
         assert!(
@@ -3485,7 +3486,7 @@ mod route_tests {
         // 2a. PressThrough from the frozen `f=33,650` `time_stop=0x4a` cell must clear all 118f
         //     with neutral pads and admit the controllable post-cutscene cell at `f=33,768`!
         let tree_a = Tree::load(atlas_json)?;
-        let mut cfg_a = Config::unified(sm64_ai::noise::Variant::named("pink").unwrap());
+        let mut cfg_a = Config::unified(obrrt_core::noise::Variant::named("pink").unwrap());
         cfg_a.trial_from = 33_650;
         let mut s_a = Search::new(&game_gen, tree_a, cfg_a, 1)?;
         s_a.seed(pads[..33_650].to_vec())?;
@@ -3527,7 +3528,7 @@ mod route_tests {
         //     must auto-fast-forward through the remaining cutscene via `PURE_TIME_STOP_FF_MAX`
         //     and immediately yield the controllable post-cutscene cell!
         let tree_b = Tree::load(atlas_json)?;
-        let mut cfg_b = Config::unified(sm64_ai::noise::Variant::named("pink").unwrap());
+        let mut cfg_b = Config::unified(obrrt_core::noise::Variant::named("pink").unwrap());
         cfg_b.trial_from = 33_648;
         let mut s_b = Search::new(&game_gen, tree_b, cfg_b, 2)?;
         s_b.seed(pads[..33_648].to_vec())?;
@@ -3569,114 +3570,14 @@ impl Search {
         tree: &Tree,
         cfg: &Config,
     ) -> Archive {
-        let milestone_masks: Vec<u32> = tree
-            .insts
-            .iter()
-            .map(|inst| {
-                let mut mask = 0u32;
-                for (fi, &fname) in inst.obj.fields().iter().enumerate() {
-                    if fi >= 32 {
-                        break;
-                    }
-                    let spatial_or_cont = matches!(
-                        fname,
-                        "pos"
-                            | "dist"
-                            | "boss_pos"
-                            | "npc_pos"
-                            | "epos"
-                            | "yaw"
-                            | "boss_yaw"
-                            | "eyaw"
-                            | "spin"
-                            | "hspeed"
-                            | "vspeed"
-                            | "dy"
-                            | "approach"
-                            | "orbit"
-                            | "action"
-                            | "boss_action"
-                            | "npc_action"
-                            | "eaction"
-                            | "maction"
-                            | "vy_dir"
-                            | "yaw_q"
-                            | "mario_goal"
-                            | "lead"
-                            | "remaining"
-                            | "body_site"
-                            | "mario_site"
-                            | "near"
-                            | "next"
-                            | "key_y"
-                            | "speed"
-                            | "body_action"
-                            | "busy"
-                            | "behind"
-                            | "phase"
-                            | "rng"
-                            | "gt"
-                    ) || (inst.kind != "Side" && fname == "side")
-                        || (inst.kind == "Stage" && matches!(fname, "health" | "coin_pareto" | "supply_sig" | "bully_orbit"))
-                        || inst.kind == "ClockHand";
-                    if !spatial_or_cont {
-                        mask |= 1u32 << fi;
-                    }
-                }
-                mask
-            })
-            .collect();
-        let star_collect_ids: Vec<bool> = tree.insts.iter().map(|inst| inst.kind == "StarCollect").collect();
-        let boss_ids: Vec<bool> = tree.insts.iter().map(|inst| inst.kind == "Boss").collect();
-        let switch_ids: Vec<bool> = tree.insts.iter().map(|inst| inst.kind == "PurpleSwitchPress").collect();
-        let stage_ids: Vec<bool> = tree.insts.iter().map(|inst| inst.kind == "Stage").collect();
-        let lens_ids: Vec<bool> = tree.insts.iter().map(|inst| inst.kind == "Lens").collect();
-        let busy_ids: Vec<bool> = tree.insts.iter().map(|inst| inst.kind == "Busy").collect();
-        let held_fields: Vec<Option<u8>> = tree
-            .insts
-            .iter()
-            .map(|inst| {
-                inst.obj
-                    .fields()
-                    .iter()
-                    .position(|&f| matches!(f, "held" | "carrying"))
-                    .map(|p| p as u8)
-            })
-            .collect();
-        let stage_bonuses: Vec<Option<i32>> = (0..tree.insts.len()).map(|i| tree.group_stage_bonus(i)).collect();
-        let object_count_max: Vec<Option<i32>> = tree
-            .insts
-            .iter()
-            .map(|inst| {
-                (inst.kind == "ObjectCount").then(|| {
-                    inst.params
-                        .get("max_count")
-                        .and_then(|v| v.as_i64())
-                        .map_or(8, |n| n.clamp(1, 32) as i32)
-                })
-            })
-            .collect();
-        let hp_boss_max: Vec<Option<i32>> = tree
-            .insts
-            .iter()
-            .map(|inst| match inst.kind.as_str() {
-                "EyerokPunchEye" => Some(8),
-                "WigglerStomp" => Some(4),
-                "WhompKingPound" | "BigBooHit" => Some(3),
-                _ => None,
-            })
-            .collect();
         let stage_max_frames: Vec<Option<u32>> = (0..tree.insts.len()).map(|i| tree.group_max_frames(i)).collect();
         let stage_max_zone_frames: Vec<Option<u32>> = (0..tree.insts.len()).map(|i| tree.group_max_zone_frames(i)).collect();
         let mut archive = Archive::new(power_on, ref_save, tree.key(st), zone(st))
             .with_save_budget_mb(cfg.save_budget_mb)
             .with_groups(tree.rank(), cfg.grouped)
-            .with_milestone_masks(milestone_masks, star_collect_ids, boss_ids, switch_ids, stage_ids, lens_ids, held_fields, stage_bonuses)
-            .with_lane_roles(&tree)
-            .with_busy_ids(busy_ids)
+            .with_lenses(tree.lens_meta())
             .with_stage_barriers(stage_max_frames, stage_max_zone_frames)
-            .with_stage_progresses(tree.stage_progresses())
-            .with_countdown_bonuses(object_count_max, hp_boss_max);
+            .with_stage_progresses(tree.stage_progresses());
         if tree.tracks_coins_anywhere() {
             obrrt_objectives::extra::missions::twostar::set_enabled(true);
             obrrt_objectives::extra::missions::twostar::install();
@@ -4844,18 +4745,19 @@ impl Search {
             let off_route = sp_ref.is_some_and(|sp| sp.route.index_of(&c.key).is_none());
             let cost = self.rollout_costs.get(cid as usize).copied().unwrap_or_default();
             let lane_hash = ((c.group as u32) << 16) ^ (c.lane & 0xFFFF);
+            let (alpha, beta) = c.beta.params();
             deltas.push(crate::gpu_seed::ThompsonDelta {
                 cell_id: cid,
-                a: (c.a0 + c.succ).max(1e-3),
-                b: (c.b0 + c.visits - c.succ).max(1e-3),
-                visits: c.visits,
+                a: alpha,
+                b: beta,
+                visits: c.beta.visits,
                 frames: c.frames,
                 lane_hash,
                 flags: cost.flags(elig, off_route),
                 // All dirty rows in a lane carry the same current snapshot.
                 prog: if self.ts_frontier {
                     self.archive.groups[c.group as usize].lanes.get(c.lane as usize)
-                        .map_or(0.0, |l| lane_gain_word(l.succ, l.visits, self.ts_arrivals))
+                        .map_or(0.0, |l| lane_gain_word(l.beta.succ, l.beta.visits, self.ts_arrivals))
                 } else {
                     0.0
                 },
@@ -4964,13 +4866,13 @@ impl Search {
         }
         if self.ts_arrivals {
             let recent = self.archive.cells.iter().enumerate().rev().take(1024).filter_map(|(id, c)| {
-                (c.visits == 0.0 && Self::ts_valid(&self.archive, self.speed.as_ref(), id, from, to))
+                (c.beta.visits == 0.0 && Self::ts_valid(&self.archive, self.speed.as_ref(), id, from, to))
                     .then_some((id, c.group, c.lane))
             });
             let yield_estimate = |id: usize| {
                 let c = &self.archive.cells[id];
                 self.archive.groups[c.group as usize].lanes.get(c.lane as usize)
-                    .map_or(0.5, |l| (l.succ + 4.0) / (l.visits + 8.0))
+                    .map_or(0.5, |l| (l.beta.succ + 4.0) / (l.beta.visits + 8.0))
             };
             let lane_of = |id: usize| {
                 let c = &self.archive.cells[id];
@@ -5031,16 +4933,14 @@ impl Search {
         if ga && self.ts_arrivals && self.speed.is_none() && !self.ga_arrivals.is_empty()
             && self.rng.random_bool(0.75)
         {
-            let mut best = None;
-            for (i, &(id, attempts)) in self.ga_arrivals.iter().enumerate() {
+            let best = select_best_arm(self.ga_arrivals.make_contiguous(), &mut self.rng, |&(id, attempts), rng| {
                 if Self::ts_valid(&self.archive, None, id, from, to) {
-                    let score = self.archive.cells[id].sample(&mut self.rng) / (1. + attempts as f32);
-                    if best.is_none_or(|(_, s)| score > s) {
-                        best = Some((i, score));
-                    }
+                    (self.archive.cells[id].sample(rng) / (1. + attempts as f32)) as f64
+                } else {
+                    f64::NEG_INFINITY
                 }
-            }
-            if let Some((index, _)) = best {
+            });
+            if let Some(index) = best {
                 let (id, attempts) = self.ga_arrivals[index];
                 if attempts >= 3 {
                     self.ga_arrivals.remove(index);
@@ -5690,7 +5590,7 @@ impl Search {
         }
         if let Some(c) = self.archive.cells.get(src) {
             // Pre-credit visit bucket (subtract the 1.0 credit already added if >= 1).
-            let v = (c.visits - 1.0).max(0.0);
+            let v = (c.beta.visits - 1.0).max(0.0);
             let vb = if v < 0.5 { 0 } else if v < 3.5 { 1 } else if v < 15.5 { 2 } else { 3 };
             self.visit_hist[vb].0 += 1;
             self.visit_hist[vb].1 += imp;
@@ -7549,13 +7449,13 @@ impl Search {
             .filter(|(_, g)| !g.cells.is_empty())
             .map(|(i, g)| {
                 let best = (g.best_frames != u32::MAX).then_some(g.best_frames);
-                let mut row = json!({"name": self.name(i), "cells": g.cells.len(), "visits": g.visits, "succ": g.succ, "best_frames": best});
+                let mut row = json!({"name": self.name(i), "cells": g.cells.len(), "visits": g.beta.visits, "succ": g.beta.succ, "best_frames": best});
                 if !self.tree.insts[i].obj.rare_directives().is_empty() {
                     let mut by_progress = BTreeMap::<i32, (usize, f32)>::new();
                     for lane in g.lanes.iter().filter(|l| l.prog == g.max_prog) {
                         let (cells, visits) = by_progress.entry(lane.sub_prog).or_default();
                         *cells += lane.cells.len();
-                        *visits += lane.visits;
+                        *visits += lane.beta.visits;
                     }
                     row["sub_progress"] = json!(by_progress);
                 }
@@ -7569,7 +7469,7 @@ impl Search {
         let pct = |s: f32, v: f32| if v > 0.0 { (100.0 * s / v).round() } else { 0.0 };
         (self.archive.groups.iter().enumerate())
             .filter(|(_, g)| !g.cells.is_empty())
-            .map(|(i, g)| format!("{}:{}/{:.0}/{}%", self.name(i), g.cells.len(), g.visits, pct(g.succ, g.visits)))
+            .map(|(i, g)| format!("{}:{}/{:.0}/{}%", self.name(i), g.cells.len(), g.beta.visits, pct(g.beta.succ, g.beta.visits)))
             .collect::<Vec<_>>()
             .join(" ")
     }
@@ -7676,42 +7576,17 @@ impl Search {
                 format!("Q{}={}({:.0}%)", i + 1, n, pct)
             })
             .collect();
-        // Window health: unvisited %, p50, top-10 visit share, active lane count.
+        // Window health.
         let (from, to) = (self.cfg.speed.from_frame, self.cfg.speed.to_frame);
+        let in_window: Vec<&Cell> = (self.archive.cells.iter())
+            .filter(|c| !c.dominated && self.archive.in_search_window(c.frames, from, to))
+            .collect();
         let mut win_quart = [0usize; 4];
-        let mut win_ps: Vec<f32> = Vec::new();
-        let mut win_vis: Vec<f32> = Vec::new();
-        let mut unvisited = 0usize;
-        let mut total_vis = 0.0f64;
-        for c in &self.archive.cells {
-            if !c.dominated && self.archive.in_search_window(c.frames, from, to) {
-                win_quart[self.time_bucket(c.frames)] += 1;
-                win_ps.push(c.p());
-                win_vis.push(c.visits);
-                total_vis += c.visits as f64;
-                if c.visits == 0.0 {
-                    unvisited += 1;
-                }
-            }
+        for c in &in_window {
+            win_quart[self.time_bucket(c.frames)] += 1;
         }
-        let n_win = win_ps.len();
-        let p50 = if n_win > 0 {
-            win_ps.sort_by(|a, b| a.total_cmp(b));
-            win_ps[n_win / 2]
-        } else {
-            0.0
-        };
-        win_vis.sort_by(|a, b| b.total_cmp(a));
-        let top10_vis: f64 = win_vis.iter().take(10).map(|&v| v as f64).sum();
-        let top10_pct = if total_vis > 0.0 { top10_vis * 100.0 / total_vis } else { 0.0 };
-        let unvis_pct = if n_win > 0 { unvisited as f64 * 100.0 / n_win as f64 } else { 0.0 };
-        let active_lanes: usize = self
-            .archive
-            .groups
-            .iter()
-            .flat_map(|g| g.lanes.iter())
-            .filter(|l| l.visits > 0.0)
-            .count();
+        let active_lanes = self.archive.groups.iter().flat_map(|g| &g.lanes).filter(|l| l.beta.visits > 0.0).count();
+        let window = ThompsonStats::new(in_window.iter().map(|c| &c.beta), active_lanes);
         let op_f: Vec<String> = self
             .operators
             .iter()
@@ -7747,15 +7622,10 @@ impl Search {
             String::new()
         };
         format!(
-            "arms(chg/imp)=[{}] | visits(imp)=[{}] | quart(imp)=[{}] | win={} unvis={:.1}% p50={:.2} top10={:.1}% lanes={} | op_f=[{}]{}",
+            "arms(chg/imp)=[{}] | visits(imp)=[{}] | quart(imp)=[{}] | {window} | op_f=[{}]{}",
             arms.join(" "),
             vhist.join(" "),
             tq.join(" "),
-            n_win,
-            unvis_pct,
-            p50,
-            top10_pct,
-            active_lanes,
             op_f.join(" "),
             gpu_tag
         )
@@ -8006,7 +7876,7 @@ mod freewheel_tests {
 
         // 1. `play_suffix` on a faster arrival MUST freewheel all 1,300 frames in ONE call!
         let tree_s = Tree::load(r#"{"kind":"Root","params":{"grid_log2":7},"children":[{"kind":"Busy"}]}"#)?;
-        let mut cfg_s = Config::unified(sm64_ai::noise::Variant::named("pink").unwrap());
+        let mut cfg_s = Config::unified(obrrt_core::noise::Variant::named("pink").unwrap());
         cfg_s.trial_from = base_frame;
         cfg_s.speed.prop_explicit = true;
         cfg_s.speed.prop = 0.0;
@@ -8046,7 +7916,7 @@ mod freewheel_tests {
         // 3. `play_guide_graft` & `play_guide_transplant` on a `--guide-m64` route MUST freewheel
         //    all 1,300 frames in ONE call, AND stop immediately when `trial_goal` is satisfied!
         let tree_g = Tree::load(r#"{"kind":"Root","params":{"grid_log2":7},"children":[{"kind":"Busy"}]}"#)?;
-        let mut cfg_g = Config::unified(sm64_ai::noise::Variant::named("pink").unwrap());
+        let mut cfg_g = Config::unified(obrrt_core::noise::Variant::named("pink").unwrap());
         cfg_g.trial_from = base_frame;
         cfg_g.speed.prop_explicit = true;
         cfg_g.speed.prop = 0.0;

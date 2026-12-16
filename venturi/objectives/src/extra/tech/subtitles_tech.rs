@@ -75,6 +75,9 @@ impl Objective for StarDanceClip {
     fn kind(&self) -> &'static str {
         "Tech::StarDanceClip"
     }
+    fn allows_spatial_snap(&self) -> bool {
+        false
+    }
 
     fn key(&self) -> String {
         format!(
@@ -173,6 +176,9 @@ impl Objective for TurnAroundAirWalk {
 
     fn kind(&self) -> &'static str {
         "Tech::TurnAroundAirWalk"
+    }
+    fn allows_spatial_snap(&self) -> bool {
+        false
     }
 
     fn key(&self) -> String {

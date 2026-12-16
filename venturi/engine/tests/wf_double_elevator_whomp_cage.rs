@@ -405,7 +405,7 @@ fn double_elevator_to_cage() -> anyhow::Result<()> {
     assert_eq!((r.s.stars, r.s.course_stars[1]), (18, 0x5f));
     assert!(lens.key(&r.s).iter().all(|&(_, field, _)| field != 0));
     if let Ok(path) = std::env::var("WF_DOUBLE_ELEV_OUT") {
-        venturi::archive::write_m64_pads(&path, &r.pads)?;
+        venturi::m64::write_m64_pads(&path, &r.pads)?;
     }
     Ok(())
 }

@@ -1817,6 +1817,9 @@ impl Objective for BowserThrow {
     fn kind(&self) -> &'static str {
         "Bowser::ThrowAtBomb"
     }
+    fn stay_in_lane_on_snap(&self, _red_coins: bool) -> bool {
+        true
+    }
     fn key(&self) -> String {
         self.f.key("BowserThrowAtBomb")
     }

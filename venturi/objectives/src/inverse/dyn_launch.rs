@@ -931,6 +931,9 @@ impl Objective for Ride {
     fn kind(&self) -> &'static str {
         "Inverse::DynLaunch"
     }
+    fn allows_spatial_snap(&self) -> bool {
+        false
+    }
     fn key(&self) -> String {
         format!("{}:{}:{:?}", self.kind(), self.slot, self.dest.center())
     }

@@ -1,7 +1,7 @@
 use anyhow::Result;
 use obrrt_core::buttons::{A_BUTTON, B_BUTTON, U_CBUTTONS, Z_TRIG};
 use obrrt_core::read_state;
-use venturi::archive::write_m64_pads;
+use venturi::m64::write_m64_pads;
 use sm64_binds::GamePad;
 
 const ACT_BRAKING: u32 = 0x0400_0445;

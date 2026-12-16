@@ -323,6 +323,9 @@ impl Objective for DriveCoin {
     fn kind(&self) -> &'static str {
         "Hmc::DriveCoin"
     }
+    fn stay_in_lane_on_snap(&self, _red_coins: bool) -> bool {
+        true
+    }
     fn key(&self) -> String {
         "Hmc::DriveCoin".into()
     }

@@ -307,6 +307,9 @@ impl Objective for InverseGoTo {
     fn kind(&self) -> &'static str {
         self.kind.name()
     }
+    fn allows_spatial_snap(&self) -> bool {
+        false
+    }
     fn key(&self) -> String {
         let name = if matches!(self.kind, obrrt_core::target::BoundKind::InverseGoTo) {
             "InverseGoTo"

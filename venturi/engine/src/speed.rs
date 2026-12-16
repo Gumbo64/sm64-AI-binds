@@ -39,7 +39,8 @@ use crate::archive::{Archive, Cell, Entry};
 use crate::config::Config;
 use crate::ga::GaOut;
 use crate::inputs::{Operator, plan};
-use crate::objective::{RngMatch, Tree};
+use crate::objective::{LaneRole, RngMatch, Tree};
+use crate::sampling::{best_of, select_best_arm};
 use crate::search::{Worker, play_on};
 
 /// Where on the route a state is: (zone, stars, keys, act).
@@ -1015,7 +1016,7 @@ impl Route {
             shell_frames,
             shell_landing_frames,
             rng_lens_ids: tree.rng_lens_ids.iter().map(|&id| id as u16).collect(),
-            death_warp_lens: tree.insts.iter().find(|i| i.kind == "DeathWarp").map(|i| i.id as u16),
+            death_warp_lens: tree.lens_with_role(LaneRole::DeathWarp),
         }
     }
 
@@ -1154,7 +1155,7 @@ impl Route {
             shell_frames: Vec::new(),
             shell_landing_frames: Vec::new(),
             rng_lens_ids: tree.rng_lens_ids.iter().map(|&id| id as u16).collect(),
-            death_warp_lens: tree.insts.iter().find(|i| i.kind == "DeathWarp").map(|i| i.id as u16),
+            death_warp_lens: tree.lens_with_role(LaneRole::DeathWarp),
         }
     }
 
@@ -4234,17 +4235,6 @@ pub struct Speed {
     pub imp: Vec<u16>,
 }
 
-/// Thompson sampling over `candidates` (indices into `lanes`): one draw per lane, then
-/// the maximum. Drawing inside the comparison would redraw the incumbent every time and
-/// favour the last of N equal lanes.
-fn thompson_lane(lanes: &[crate::archive::Lane], candidates: &[usize], rng: &mut impl Rng) -> Option<usize> {
-    candidates
-        .iter()
-        .map(|&li| (li, lanes[li].sample(rng)))
-        .max_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(li, _)| li)
-}
-
 impl Speed {
     pub fn new(route: Route) -> Speed {
         let anchor_states = route
@@ -4728,7 +4718,7 @@ impl Speed {
                     if let Some((t, d)) = self.route.guide_anchor(a, cell) {
                         let score = 0.35 * (t as f64)
                             - 0.015 * (d as f64)
-                            - 2.0 * (cell.visits as f64)
+                            - 2.0 * (cell.beta.visits as f64)
                             - 0.02 * (cell.frames.saturating_sub(from_frame.max(a.trial_from)) as f64);
                         if best.is_none_or(|(bs, _)| score > bs) {
                             best = Some((score, c));
@@ -4766,7 +4756,7 @@ impl Speed {
                     if let Some((t, d)) = self.route.guide_anchor(a, cell) {
                         let score = 0.35 * (t as f64)
                             - 0.015 * (d as f64)
-                            - 2.0 * (cell.visits as f64)
+                            - 2.0 * (cell.beta.visits as f64)
                             - 0.02 * (cell.frames.saturating_sub(from_frame.max(a.trial_from)) as f64);
                         if best.is_none_or(|(bs, _)| score > bs) {
                             best = Some((score, c));
@@ -4784,44 +4774,8 @@ impl Speed {
                     }
                 }
             } else if r < 0.90 {
-                let mut active_groups: Vec<usize> = Vec::new();
-                for (gi, g) in a.groups.iter().enumerate() {
-                    if g.cells.is_empty() || g.lanes.len() <= 1 {
-                        continue;
-                    }
-                    if g.lanes.iter().any(|l| l.sub_prog > 0) {
-                        active_groups.push(gi);
-                    }
-                }
-                if !active_groups.is_empty() {
-                    let gi = active_groups[rng.random_range(0..active_groups.len())];
-                    let g = &a.groups[gi];
-                    let prog_lanes: Vec<usize> = g
-                        .lanes
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, l)| l.sub_prog > 0 && !l.cells.is_empty())
-                        .map(|(li, _)| li)
-                        .collect();
-                    if !prog_lanes.is_empty() {
-                        // v129: Lens-level Thompson sampling across progress lanes + Cell Thompson inside!
-                        let li = thompson_lane(&g.lanes, &prog_lanes, rng).unwrap();
-                        let lane = &g.lanes[li];
-                        let mut best: Option<(f32, usize)> = None;
-                        for _ in 0..12 {
-                            let cid = lane.cells[rng.random_range(0..lane.cells.len())] as usize;
-                            let cell = &a.cells[cid];
-                            if !cell.busy && in_win(cell.frames) && !self.dominated(a, cell) {
-                                let sc = cell.sample(rng);
-                                if best.is_none_or(|(bs, _)| sc > bs) {
-                                    best = Some((sc, cid));
-                                }
-                            }
-                        }
-                        if let Some((_, cid)) = best {
-                            return Some(cid);
-                        }
-                    }
+                if let Some(c) = self.select_progress_lane(a, rng, in_win) {
+                    return Some(c);
                 }
             }
             return self.select_in_window(a, rng, from_frame, to_frame);
@@ -4830,84 +4784,56 @@ impl Speed {
         let lo = self.route.start.max(from_frame as usize).min(hi.saturating_sub(1));
         let r: f64 = rng.random();
         if r < 0.5 && lo < hi {
-            let mut best: Option<(f64, usize)> = None;
-            for _ in 0..12 {
+            let best = best_of(12, rng, |rng| {
                 let t = rng.random_range(lo..hi);
-                if let Some(i) = find_route_cell(a, &self.route.pts[t])
-                    && in_win(a.cells[i].frames)
-                    && !self.dominated(a, &a.cells[i])
-                {
-                    // v129: Weight route urgency by Thompson sample so 0-3% Decile-0 dead
-                    // route cells stop burning 25% of expansions!
-                    let urgency = (self.gap(a, t) as f64 + 1.5 * self.route.dawdle.get(t).copied().unwrap_or(0.0) as f64).max(0.0) + 1.0;
-                    let score = urgency * (a.cells[i].sample(rng) as f64);
-                    if best.is_none_or(|(bs, _)| score > bs) {
-                        best = Some((score, i));
-                    }
+                let i = find_route_cell(a, &self.route.pts[t])?;
+                if !in_win(a.cells[i].frames) || self.dominated(a, &a.cells[i]) {
+                    return None;
                 }
-            }
-            if let Some((_, i)) = best {
-                return Some(i);
+                // v129: Weight route urgency by Thompson sample so 0-3% Decile-0 dead
+                // route cells stop burning 25% of expansions!
+                let urgency = (self.gap(a, t) as f64 + 1.5 * self.route.dawdle.get(t).copied().unwrap_or(0.0) as f64).max(0.0) + 1.0;
+                Some((i, urgency * a.cells[i].sample(rng) as f64))
+            });
+            if best.is_some() {
+                return best;
             }
         } else if r < 0.75 && !self.recent.is_empty() {
             // v129: Thompson-select best of 8 recent cells instead of 1st uniform draw.
-            let mut best: Option<(f32, usize)> = None;
-            for _ in 0..12 {
-                let c = self.recent[rng.random_range(0..self.recent.len())] as usize;
-                if in_win(a.cells[c].frames) && !a.cells[c].busy && !self.dominated(a, &a.cells[c]) {
-                    let sc = a.cells[c].sample(rng);
-                    if best.is_none_or(|(bs, _)| sc > bs) {
-                        best = Some((sc, c));
-                    }
-                }
-            }
-            if let Some((_, c)) = best {
-                return Some(c);
+            let best = best_of(12, rng, |rng| {
+                let i = self.recent[rng.random_range(0..self.recent.len())] as usize;
+                let c = &a.cells[i];
+                (in_win(c.frames) && !c.busy && !self.dominated(a, c)).then(|| (i, c.sample(rng) as f64))
+            });
+            if best.is_some() {
+                return best;
             }
         } else if r < 0.90 {
             // Focus on high-progress Milestone Lanes (Boss HP, Whomp King,
             // Big Bully, Key/Grand Star spawned, Red Coins, NearStar, MIPS)
             // inside the active window using Lens-level + Cell Thompson Sampling!
-            let mut active_groups: Vec<usize> = Vec::new();
-            for (gi, g) in a.groups.iter().enumerate() {
-                if g.cells.is_empty() || g.lanes.len() <= 1 {
-                    continue;
-                }
-                if g.lanes.iter().any(|l| l.sub_prog > 0) {
-                    active_groups.push(gi);
-                }
-            }
-            if !active_groups.is_empty() {
-                let gi = active_groups[rng.random_range(0..active_groups.len())];
-                let g = &a.groups[gi];
-                let prog_lanes: Vec<usize> = g
-                    .lanes
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, l)| l.sub_prog > 0 && !l.cells.is_empty())
-                    .map(|(li, _)| li)
-                    .collect();
-                if !prog_lanes.is_empty() {
-                    let li = thompson_lane(&g.lanes, &prog_lanes, rng).unwrap();
-                    let lane = &g.lanes[li];
-                    let mut best: Option<(f32, usize)> = None;
-                    for _ in 0..12 {
-                        let cid = lane.cells[rng.random_range(0..lane.cells.len())] as usize;
-                        let cell = &a.cells[cid];
-                        if !cell.busy && in_win(cell.frames) && !self.dominated(a, cell) {
-                            let sc = cell.sample(rng);
-                            if best.is_none_or(|(bs, _)| sc > bs) {
-                                best = Some((sc, cid));
-                            }
-                        }
-                    }
-                    if let Some((_, cid)) = best {
-                        return Some(cid);
-                    }
-                }
+            if let Some(c) = self.select_progress_lane(a, rng, in_win) {
+                return Some(c);
             }
         }
         self.select_in_window(a, rng, from_frame, to_frame)
+    }
+
+    /// A cell of a high-progress Milestone Lane (boss HP, key or Grand Star spawned, red
+    /// coins, ...) of a random stage that has one: Thompson over its lanes, then its cells.
+    fn select_progress_lane(&self, a: &Archive, rng: &mut impl Rng, in_win: impl Fn(u32) -> bool) -> Option<usize> {
+        let active: Vec<_> = a.groups.iter().filter(|g| !g.cells.is_empty() && g.lanes.len() > 1 && g.lanes.iter().any(|l| l.sub_prog > 0)).collect();
+        if active.is_empty() {
+            return None;
+        }
+        let g = active[rng.random_range(0..active.len())];
+        let li = select_best_arm(&g.lanes, rng, |l, rng| if l.sub_prog > 0 && !l.cells.is_empty() { l.sample(rng) as f64 } else { f64::NEG_INFINITY })?;
+        let lane = &g.lanes[li].cells;
+        best_of(12, rng, |rng| {
+            let i = lane[rng.random_range(0..lane.len())] as usize;
+            let c = &a.cells[i];
+            (!c.busy && in_win(c.frames) && !self.dominated(a, c)).then(|| (i, c.sample(rng) as f64))
+        })
     }
 
     fn select_in_window(&self, a: &Archive, rng: &mut impl Rng, from: u32, to: u32) -> Option<usize> {
@@ -5011,25 +4937,22 @@ impl Speed {
         if self.route.guide_mode {
             // v129: Thompson + bounded novelty + guide proximity (replaces raw visits
             // minimization, which chased 0-3% Decile-0 dead cells ahead of hot frontiers!).
-            let mut best: Option<(f64, usize)> = None;
-            for _ in 0..24 {
+            let best = best_of(24, rng, |rng| {
                 let c = match wpool {
                     Some(p) => p[rng.random_range(0..p.len())] as usize,
                     None => rng.random_range(0..a.cells.len()),
                 };
                 let cell = &a.cells[c];
                 if cell.busy || !in_win(cell.frames) || self.dominated(a, cell) {
-                    continue;
+                    return None;
                 }
                 let near_bonus = self.route.guide_anchor(a, cell).map_or(0.0, |(_, d)| 0.12 * (1.0 - (d as f64 / 1500.0).min(1.0)));
-                let novelty = 0.25 / (1.0 + cell.visits as f64);
+                let novelty = 0.25 / (1.0 + cell.beta.visits as f64);
                 let score = cell.sample(rng) as f64 + novelty + near_bonus;
-                if best.is_none_or(|(bs, _)| score > bs) {
-                    best = Some((score, c));
-                }
-            }
-            if let Some((_, c)) = best {
-                return Some(c);
+                Some((c, score))
+            });
+            if best.is_some() {
+                return best;
             }
             return self.select(a, rng, from_frame, to_frame);
         }
@@ -5037,46 +4960,35 @@ impl Speed {
         let lo = self.route.start.max(from_frame as usize).min(hi.saturating_sub(1));
         if rng.random_bool(0.5) {
             // v129: Off-route Thompson + bounded novelty (stops anti-Thompson visits min!).
-            let mut best: Option<(f64, usize)> = None;
-            for _ in 0..24 {
+            let best = best_of(24, rng, |rng| {
                 let c = match wpool {
                     Some(p) => p[rng.random_range(0..p.len())] as usize,
                     None => rng.random_range(0..a.cells.len()),
                 };
                 let cell = &a.cells[c];
                 if cell.busy || !in_win(cell.frames) || self.dominated(a, cell) {
-                    continue;
+                    return None;
                 }
                 let on_route = self.route.index_of(&cell.key).is_some();
-                let novelty = 0.25 / (1.0 + cell.visits as f64);
+                let novelty = 0.25 / (1.0 + cell.beta.visits as f64);
                 let score = cell.sample(rng) as f64 + novelty + if on_route { 0.0 } else { 0.15 };
-                if best.is_none_or(|(bs, _)| score > bs) {
-                    best = Some((score, c));
-                }
-            }
-            if let Some((_, c)) = best {
-                return Some(c);
+                Some((c, score))
+            });
+            if best.is_some() {
+                return best;
             }
         }
         // High-dawdle / stage-entry anchor weighted by Thompson sample.
         if lo < hi {
-            let mut best: Option<(f64, usize)> = None;
-            for _ in 0..12 {
+            let best = best_of(12, rng, |rng| {
                 let t = rng.random_range(lo..hi);
-                if let Some(i) = a.find(&self.route.pts[t].key)
-                    && !a.cells[i].busy
-                    && in_win(a.cells[i].frames)
-                    && !self.dominated(a, &a.cells[i])
-                {
-                    let dw = self.route.dawdle.get(t).copied().unwrap_or(0.0) as f64;
-                    let score = (dw.max(0.0) + 1.0) * (a.cells[i].sample(rng) as f64);
-                    if best.is_none_or(|(bs, _)| score > bs) {
-                        best = Some((score, i));
-                    }
-                }
-            }
-            if let Some((_, i)) = best {
-                return Some(i);
+                let i = a.find(&self.route.pts[t].key)?;
+                let c = &a.cells[i];
+                let dw = self.route.dawdle.get(t).copied().unwrap_or(0.0) as f64;
+                (!c.busy && in_win(c.frames) && !self.dominated(a, c)).then(|| (i, (dw.max(0.0) + 1.0) * c.sample(rng) as f64))
+            });
+            if best.is_some() {
+                return best;
             }
         }
         self.select(a, rng, from_frame, to_frame)
@@ -5088,24 +5000,21 @@ impl Speed {
     pub fn select_macro_escape(&self, a: &Archive, rng: &mut impl Rng, from_frame: u32, to_frame: u32) -> Option<usize> {
         let in_win = |f| a.in_search_window(f, from_frame, to_frame);
         let wpool = a.window_pool();
-        let mut best: Option<(f64, usize)> = None;
-        for _ in 0..32 {
+        best_of(32, rng, |rng| {
             let c = match wpool {
                 Some(p) => p[rng.random_range(0..p.len())] as usize,
                 None => rng.random_range(0..a.cells.len()),
             };
             let cell = &a.cells[c];
             if cell.busy || !in_win(cell.frames) || self.dominated(a, cell) {
-                continue;
+                return None;
             }
             let on_route = self.route.index_of(&cell.key).is_some();
-            let novelty = 0.20 / (1.0 + cell.visits as f64);
+            let novelty = 0.20 / (1.0 + cell.beta.visits as f64);
             let score = cell.sample(rng) as f64 + novelty + if on_route { 0.0 } else { 0.25 };
-            if best.is_none_or(|(bs, _)| score > bs) {
-                best = Some((score, c));
-            }
-        }
-        best.map(|(_, c)| c).or_else(|| self.select_explore(a, rng, from_frame, to_frame))
+            Some((c, score))
+        })
+        .or_else(|| self.select_explore(a, rng, from_frame, to_frame))
     }
 
     /// The fewest frames of a cell that reached milestone `m`, and that cell.
@@ -5408,14 +5317,15 @@ impl Speed {
 
 /// Writes `inputs` as a standard Mupen64 `.m64` movie file (0x400-byte SM64
 /// header of the running version + 4-byte big-endian button + stick frames),
-/// delegating to [`crate::archive::write_m64_pads`].
+/// delegating to [`crate::m64::write_m64_pads`].
 pub fn write_m64(path: &str, inputs: &[GamePad]) -> Result<()> {
-    crate::archive::write_m64_pads(path, inputs)
+    crate::m64::write_m64_pads(path, inputs)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::objective::LensMeta;
 
     #[test]
     fn reach_route_tapers_only_after_costly_unproductive_trials() {
@@ -5896,16 +5806,7 @@ mod tests {
         let sv = SaveState::from_bytes(p_bytes).unwrap();
         let mut a = Archive::new(&sv, &sv, vec![(0, 0, 0)], 0)
             .with_groups(vec![0, 1], true)
-            .with_milestone_masks(
-                vec![0, 0],
-                vec![false, false],
-                vec![false, false],
-                vec![false, false],
-                vec![false, true],
-                vec![false, false],
-                vec![None, None],
-                vec![None, Some(10)],
-            );
+            .with_lenses(vec![LensMeta::default(), LensMeta { role: LaneRole::Stage, stage_bonus: Some(10), ..Default::default() }]);
         let mk_key = |coins: i32| vec![(0, 0, (24 << 8) | 1), (0, 2, 20), (1, 0, 12345), (1, 9, coins)];
         let f_low = crate::archive::Found {
             key: mk_key(10),
@@ -6637,7 +6538,7 @@ mod tests {
         let ref_pad = GamePad::new(obrrt_core::buttons::A_BUTTON, 15, -110);
         let inputs = vec![ref_pad; sts.len()];
         let route = Route::new("test".into(), 0, inputs, &sts, &tree);
-        let cfg = Config::new(sm64_ai::noise::Variant::named("pink").unwrap());
+        let cfg = Config::new(obrrt_core::noise::Variant::named("pink").unwrap());
 
         // On-rail (within 12u, matching airborne=false, same cam_yaw) -> bit-identical pass-through.
         let mut on_rail = sts[5].clone();
@@ -6694,7 +6595,7 @@ mod tests {
 
         // Record an 80-frame reference run across Castle Grounds (forward stick).
         let tree = Tree::load(ROOT)?;
-        let cfg = Config::new(sm64_ai::noise::Variant::named("pink").unwrap());
+        let cfg = Config::new(obrrt_core::noise::Variant::named("pink").unwrap());
         let mut ref_inputs = vec![GamePad::default()];
         let mut ref_sts = vec![read_state(&game, base_frame, false)];
         let run_pad = GamePad::new(0, 0, -127);
@@ -6899,7 +6800,7 @@ mod tests {
         // Record a 700-frame incumbent route oscillating gently on flat Castle Grounds so all
         // 700 frames stay controllable (exceeding PROP_STALE_GRACE + PROP_STALE_CUTOFF = 624).
         let tree = Tree::load(ROOT)?;
-        let cfg = Config::new(sm64_ai::noise::Variant::named("pink").unwrap());
+        let cfg = Config::new(obrrt_core::noise::Variant::named("pink").unwrap());
         let mut ref_inputs = vec![GamePad::default()];
         let mut ref_sts = vec![read_state(&game, base_frame, false)];
         for k in 1..=700usize {
@@ -7081,7 +6982,7 @@ mod tests {
         );
 
         // 2. `sync_guide_camera_button` emits R_TRIG once when guide_mode && sf bit 0 differs.
-        let cfg = Config::unified(sm64_ai::noise::Variant::named("pink").unwrap());
+        let cfg = Config::unified(obrrt_core::noise::Variant::named("pink").unwrap());
         let mut cur = at(100, 0.0, 13, 76);
         cur.cam_selection = 0x0005;
         let synced = sync_guide_camera_button(rot, &cur, 0x0004, true, false, false, &cfg);
@@ -7103,7 +7004,7 @@ mod tests {
         use obrrt_objectives::inverse::intended_yaw_for_stick;
 
         let tree = Tree::load(ROOT).unwrap();
-        let cfg = Config::unified(sm64_ai::noise::Variant::named("pink").unwrap());
+        let cfg = Config::unified(obrrt_core::noise::Variant::named("pink").unwrap());
         let mut sts = Vec::new();
         let mut ins = Vec::new();
         for f in 0..30u32 {
@@ -7149,7 +7050,7 @@ mod tests {
         use obrrt_objectives::inverse::{exact_stick_for_yaw, intended_yaw_for_stick};
 
         let tree = Tree::load(ROOT).unwrap();
-        let cfg = Config::unified(sm64_ai::noise::Variant::named("pink").unwrap());
+        let cfg = Config::unified(obrrt_core::noise::Variant::named("pink").unwrap());
         // Guide walks smoothly along a curve (ACT_WALKING everywhere, NOT braking).
         let mut sts = Vec::new();
         for f in 0..15u32 {
@@ -7293,8 +7194,8 @@ mod tests {
         let off_st = at(10, 9000.0, 14, 100);
         let c_on = add_st(&mut a, &on_st, 10);
         let c_off = add_st(&mut a, &off_st, 10);
-        a.cells[c_on as usize].visits = 5.0;
-        a.cells[c_off as usize].visits = 0.0;
+        a.cells[c_on as usize].beta.visits = 5.0;
+        a.cells[c_off as usize].beta.visits = 0.0;
 
         let sp = Speed::new(route);
         let mut rng = SmallRng::seed_from_u64(17);
@@ -7423,7 +7324,7 @@ mod tests {
         sts[0].cam_yaw = ref_cam;
         sts[1].cam_yaw = ref_cam;
         let route = Route::new("swim".into(), 0, vec![GamePad::default(), ref_pad], &sts, &tree);
-        let cfg = crate::config::Config::unified(sm64_ai::noise::Variant::named("pink").unwrap());
+        let cfg = crate::config::Config::unified(obrrt_core::noise::Variant::named("pink").unwrap());
         assert_eq!(
             guide_transplant_step_pad(&swim_cur, &route, 0, false, &cfg),
             ref_pad,
@@ -7635,9 +7536,7 @@ mod tests {
         // Object 1 is a Stage, whose red coins (field 4) give equal progress in four lanes.
         let mut a = Archive::new(&sv, &sv, vec![(0, 0, 0)], 0)
             .with_groups(vec![0, 1], true)
-            .with_milestone_masks(
-                vec![0, 1], vec![], vec![], vec![], vec![false, true], vec![], vec![], vec![None, Some(1)],
-            );
+            .with_lenses(vec![LensMeta::default(), LensMeta { milestone_mask: 1, role: LaneRole::Stage, stage_bonus: Some(1), ..Default::default() }]);
         let cells: Vec<usize> = (0..4)
             .map(|i| {
                 let f = crate::archive::Found { key: vec![(0, 0, 1), (1, 0, i), (1, 4, 3)], group: 1, wedges: 8, ..Default::default() };
@@ -7651,7 +7550,7 @@ mod tests {
         let mut rng = SmallRng::seed_from_u64(4);
         let mut hits = [0u32; 4];
         for _ in 0..20_000 {
-            hits[thompson_lane(&a.groups[1].lanes, &[0, 1, 2, 3], &mut rng).unwrap()] += 1;
+            hits[select_best_arm(&a.groups[1].lanes, &mut rng, |l, r| l.sample(r) as f64).unwrap()] += 1;
         }
         assert!(hits.iter().all(|n| (4700..5300).contains(n)), "{hits:?}");
 
@@ -7787,7 +7686,7 @@ mod tests {
         );
 
         let mut cur = mk_st([7662.0, 4515.0, -1834.0], -31046); // ~6u east of guide rail
-        let cfg = Config::unified(sm64_ai::noise::Variant::named("pink").unwrap());
+        let cfg = Config::unified(obrrt_core::noise::Variant::named("pink").unwrap());
         // A matched backward walk must transplant the actual stick. Clamping
         // even without drift changed the SL igloo line before the Spindrift.
         let expected = GamePad::new(obrrt_core::buttons::A_BUTTON, 11, -12);
@@ -7922,7 +7821,7 @@ mod tests {
         use obrrt_objectives::inverse::intended_yaw_for_stick;
 
         let tree = Tree::load(ROOT).unwrap();
-        let cfg = Config::unified(sm64_ai::noise::Variant::named("pink").unwrap());
+        let cfg = Config::unified(obrrt_core::noise::Variant::named("pink").unwrap());
 
         // 1. `sync_guide_camera_button` strips `R_TRIG` when bit 2 (`0x0004`, Lakitu Stop vs
         //    Lakitu Mario) disagrees, while preserving bit-0 sync when bit 2 matches!
@@ -8082,7 +7981,7 @@ mod tests {
         use obrrt_objectives::inverse::intended_yaw_for_stick;
 
         let tree = Tree::load(ROOT).unwrap();
-        let cfg = Config::unified(sm64_ai::noise::Variant::named("pink").unwrap());
+        let cfg = Config::unified(obrrt_core::noise::Variant::named("pink").unwrap());
 
         // 1. Widened closed-loop feedback (`0.15..90.0u`): `hdist = 50.0u` (previously shut off
         //    above 25u) now smoothly nudges heading toward `rp.pos + 2*rp.vel` within `±0x0600`!
@@ -8297,7 +8196,7 @@ mod tests {
     #[test]
     fn guide_near_airborne_launch_gates_pre_launch_yaw_feedback() {
         let tree = Tree::load(ROOT).unwrap();
-        let cfg = Config::unified(sm64_ai::noise::Variant::named("pink").unwrap());
+        let cfg = Config::unified(obrrt_core::noise::Variant::named("pink").unwrap());
 
         // Synthetic route: grounded `ACT_WALKING` on `j=0..=5`, sustained airborne `ACT_DIVE` on `j=6..=15`.
         let mut sts = Vec::new();
@@ -8385,7 +8284,7 @@ mod tests {
         const CAM_MOVE_ZOOMED_OUT: u16 = 0x0002;
 
         let tree = Tree::load(ROOT).unwrap();
-        let cfg = Config::unified(sm64_ai::noise::Variant::named("pink").unwrap());
+        let cfg = Config::unified(obrrt_core::noise::Variant::named("pink").unwrap());
         let base_pad = GamePad::new(A_BUTTON | R_TRIG, 20, -40);
 
         let mut cur = at(100, 0.0, 15, 105);
@@ -8492,7 +8391,7 @@ mod tests {
         // Record a 1,300-frame live route (> old 900f PROP_HOP_MAX_SPAN and > old 320f GUIDE_TRANSPLANT_MAX_FRAMES).
         const SPAN: usize = 1300;
         let tree = Tree::load(ROOT)?;
-        let cfg = Config::new(sm64_ai::noise::Variant::named("pink").unwrap());
+        let cfg = Config::new(obrrt_core::noise::Variant::named("pink").unwrap());
         let mut ref_inputs = vec![GamePad::default()];
         let mut ref_sts = vec![read_state(&game, base_frame, false)];
         for k in 1..=SPAN {

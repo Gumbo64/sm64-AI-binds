@@ -38,7 +38,7 @@ fn wait_and_tap() {
 }
 
 fn stickless() -> venturi::config::Config {
-    let mut cfg = venturi::config::Config::new(sm64_ai::noise::Variant::named("pink").unwrap());
+    let mut cfg = venturi::config::Config::new(obrrt_core::noise::Variant::named("pink").unwrap());
     cfg.forbid_stick = true;
     cfg.buttons = obrrt_core::ButtonConstraints::new(0xbfff, 0).unwrap();
     cfg

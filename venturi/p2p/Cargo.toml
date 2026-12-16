@@ -32,6 +32,3 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
-
-[dev-dependencies]
-sm64_ai = { path = "../../rust" }

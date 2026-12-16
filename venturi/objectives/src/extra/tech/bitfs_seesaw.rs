@@ -17,6 +17,12 @@ impl Objective for Crest {
     fn kind(&self) -> &'static str {
         KIND
     }
+    fn allows_spatial_snap(&self) -> bool {
+        false
+    }
+    fn opt_in_only(&self) -> bool {
+        true
+    }
     fn key(&self) -> String {
         KIND.into()
     }

@@ -12,7 +12,7 @@ use obrrt_core::St;
 use serde::Deserialize;
 
 use super::util::ActionGroup;
-use crate::objective::{Cx, Objective};
+use crate::objective::{Cx, LaneRole, Objective};
 
 /// Writes `busy` (1 a door animation, 2 a dialog, 3 the save menu, 4 the act
 /// select) and, in a dialog, which one, while Mario is in one of them;
@@ -153,6 +153,9 @@ impl Objective for Busy {
                 }
             }
         }
+    }
+    fn lane_role(&self) -> LaneRole {
+        LaneRole::Busy
     }
 }
 

@@ -43,7 +43,7 @@ fn default_frontier_from_power_on() -> anyhow::Result<()> {
     venturi::ga::set_only_kinds(args.only_kinds.clone());
     let (mut cfg, _) = venturi::run::config_from_args(
         &args,
-        sm64_ai::noise::Variant::named("pink").unwrap(),
+        obrrt_core::noise::Variant::named("pink").unwrap(),
         &|_| None,
     )?;
     cfg.speed
@@ -64,7 +64,7 @@ fn default_frontier_from_power_on() -> anyhow::Result<()> {
             .archive
             .cells
             .iter()
-            .any(|c| c.frames >= 750 && c.visits > 0.);
+            .any(|c| c.frames >= 750 && c.beta.visits > 0.);
         if it % 100 == 0 || (late && has("Ascent05")) {
             eprintln!(
                 "default {it} {} {}",

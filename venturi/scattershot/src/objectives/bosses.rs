@@ -58,7 +58,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::util::{bucket, dist};
-use crate::objective::{Cx, Objective};
+use crate::objective::{Cx, LaneRole, Objective};
 
 // Mario actions (include/sm64.h), as in rrt's extra/bosses.rs.
 const ACT_PICKING_UP_BOWSER: u32 = 0x0000_0390;
@@ -410,6 +410,9 @@ impl Objective for WhompKingPound {
             cx.put(1, phase);
         }
     }
+    fn lane_role(&self) -> LaneRole {
+        LaneRole::HpBoss { max: 3 }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -506,6 +509,9 @@ impl Objective for BigBooHit {
             }
         }
     }
+    fn lane_role(&self) -> LaneRole {
+        LaneRole::HpBoss { max: 3 }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -588,6 +594,9 @@ impl Objective for WigglerStomp {
             cx.put(3, above);
         }
     }
+    fn lane_role(&self) -> LaneRole {
+        LaneRole::HpBoss { max: 4 }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -664,6 +673,9 @@ impl Objective for EyerokPunchEye {
         if eye_open {
             cx.put(2, (yaw_diff(yaw_between(o.pos, st.pos), o.yaw).abs() < 0x3000) as i32);
         }
+    }
+    fn lane_role(&self) -> LaneRole {
+        LaneRole::HpBoss { max: 8 }
     }
 }
 

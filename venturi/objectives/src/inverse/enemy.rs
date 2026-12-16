@@ -515,6 +515,9 @@ impl Objective for EnemyLure {
     fn kind(&self) -> &'static str {
         "Inverse::EnemyLure"
     }
+    fn allows_spatial_snap(&self) -> bool {
+        false
+    }
     fn key(&self) -> String {
         format!("EnemyLure {} {:?}", self.id, self.target)
     }

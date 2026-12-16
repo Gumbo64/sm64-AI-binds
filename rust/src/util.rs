@@ -4,6 +4,8 @@ use rand::prelude::*;
 use byteorder::{BigEndian, ReadBytesExt, WriteBytesExt};
 use sm64_binds::{GamePad, buttons};
 
+pub use obrrt_core::util::skip_menu_pads;
+
 pub fn write_gamepads_to_file(gamepads: &[GamePad], filename: &str) -> std::io::Result<()> {
     if let Some(parent) = Path::new(filename).parent() {
         fs::create_dir_all(parent)?;
@@ -54,21 +56,6 @@ pub fn random_gamepad(rng: &mut ThreadRng) -> GamePad {
     return GamePad::new(button, stick_x, stick_y)
 }
 
-pub fn skip_menu_pads() -> Vec<GamePad> {
-    let mut path = Vec::new();
-    for i in 0..1680 {
-        let mut button = 0;
-        if (150..160).contains(&i) || (200..300).contains(&i) {
-            button = buttons::START_BUTTON;
-        }
-        if i % 2 == 0 {
-            button = buttons::A_BUTTON; 
-        }
-        let pad = GamePad::new(button, 0, 0);
-        path.push(pad);
-    }
-    path
-}
 /// The ROM, read at run time: `$SM64_ROM`, else `baserom.us.z64` at the
 /// repository root (it used to be built in with `include_bytes!`, so the
 /// crate couldn't compile without a ROM, e.g. as a git dependency).

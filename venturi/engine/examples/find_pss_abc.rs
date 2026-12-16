@@ -2,7 +2,7 @@ use anyhow::Result;
 use obrrt_core::buttons::A_BUTTON;
 use obrrt_core::layout::LEVEL_PSS;
 use obrrt_core::read_state;
-use venturi::archive::write_m64_pads;
+use venturi::m64::write_m64_pads;
 use venturi::util::load_m64;
 
 fn main() -> Result<()> {

@@ -11,6 +11,8 @@
 //! - `archive`: cells, the input tree, checkpoint saves, groups, selection.
 //! - `store`: compact save states.
 //! - `inputs`: pellet input operators.
+//! - `sampling`: Beta posteriors and draw-once Thompson selection (no game knowledge).
+//! - `m64`: the movie codec.
 //! - `ga`: the GA expansion (`OSS_GA`).
 //! - `search`: the loop, stats and output.
 //! - `speed`: speed mode (`--pipe`, `OSS_CORRIDOR`, `OSS_SELECT=route`,
@@ -34,12 +36,14 @@ pub mod gpu_seed;
 pub mod inputs;
 pub mod inverse_rng;
 pub mod lens_telemetry;
+pub mod m64;
 pub mod matrix;
 pub mod memstats;
 pub mod rom;
 pub mod rng_lut;
 pub mod route_graph;
 pub mod run;
+pub mod sampling;
 pub mod search;
 pub mod segment;
 pub mod share;

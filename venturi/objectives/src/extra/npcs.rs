@@ -196,7 +196,7 @@ impl Approach {
     /// 130 M). With `OBRRT_GEO=1` the ETA is the walking distance and the steering a point along the walk
     /// (as the races do); off, or outside the castle, the straight line as before.
     fn in_castle(s: &St) -> bool {
-        matches!(s.zone().0, 6 | 16 | 26)
+        obrrt_core::is_hub_level(s.zone().0)
     }
 
     fn walk(s: &St, t: [f32; 3]) -> f32 {
@@ -1084,6 +1084,9 @@ impl Objective for ReturnBaby {
     }
     fn kind(&self) -> &'static str {
         "Tuxie::ReturnBaby"
+    }
+    fn stay_in_lane_on_snap(&self, _red_coins: bool) -> bool {
+        true
     }
     fn key(&self) -> String {
         format!("Tuxie::ReturnBaby {:?} {:?} {}", self.zone, self.baby_home, self.mother)

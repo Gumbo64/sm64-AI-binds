@@ -10,8 +10,8 @@
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
-use sm64_ai::noise::Variant;
-use sm64_ai::util::skip_menu_pads;
+use obrrt_core::noise::Variant;
+use obrrt_core::util::skip_menu_pads;
 
 use crate::config::Config;
 use crate::objective::Tree;

@@ -850,6 +850,12 @@ impl Objective for SquishCancel {
     fn kind(&self) -> &'static str {
         "Tech::SquishCancel"
     }
+    fn allows_spatial_snap(&self) -> bool {
+        false
+    }
+    fn opt_in_only(&self) -> bool {
+        true
+    }
     fn key(&self) -> String {
         "Tech::SquishCancel".to_string()
     }

@@ -156,6 +156,9 @@ impl Objective for ShellRejump {
     fn kind(&self) -> &'static str {
         "Tech::ShellRejump"
     }
+    fn allows_spatial_snap(&self) -> bool {
+        false
+    }
     fn key(&self) -> String {
         self.key.clone()
     }

@@ -58,6 +58,62 @@ impl Default for StitchSpec {
     }
 }
 
+/// What a lens's key entries mean to the archive, which turns them into Milestone Lanes
+/// (which states get their own sampling lane) and lane progress (which lanes lead).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LaneRole {
+    #[default]
+    Ordinary,
+    /// A route stage: field 4 counts red coins, 5 coin buckets, 9 exact coins
+    /// (`key_coin_pareto`).
+    Stage,
+    /// Field 4 set: the lens's trick paid off (e.g. Mario left a BLJ with its speed).
+    Payoff,
+    /// Field 1 up to 2: standing next to an uncollected star.
+    StarCollect,
+    /// Field 2 set: the switch is pressed.
+    Switch,
+    /// Field 0 is the kind of busy state (6 = falling to a star dance, 7 = in a cannon).
+    Busy,
+    /// Field 4 is the boss's hit points; field 10 set: its key or star is out.
+    Boss,
+    /// Field 0 is a boss's hit points, at most `max`.
+    HpBoss { max: i32 },
+    /// Field 0 is how many objects are left, at most `max`.
+    Countdown { max: i32 },
+    /// Field 0 is a speed tier; a higher one is progress.
+    SpeedTier,
+    /// Field 0 is a tier left with, which outranks every [`LaneRole::SpeedTier`].
+    ExitTier,
+    /// Field 0 names a place: it breaks ties between equal tiers.
+    Site,
+    /// Any field at 1 or 2: a death warp is armed or running.
+    DeathWarp,
+}
+
+/// Fields that only say where Mario or an object is, or hold a continuous quantity:
+/// they split cells, never Milestone Lanes.
+const CONTINUOUS_FIELDS: &[&str] = &[
+    "pos", "dist", "boss_pos", "npc_pos", "epos", "yaw", "boss_yaw", "eyaw", "spin", "hspeed", "vspeed", "dy", "approach",
+    "orbit", "action", "boss_action", "npc_action", "eaction", "maction", "vy_dir", "yaw_q", "mario_goal", "lead", "remaining",
+    "body_site", "mario_site", "near", "next", "key_y", "speed", "body_action", "busy", "behind", "phase", "rng", "gt", "side",
+];
+
+/// Bit `i` set: `fields[i]` is discrete, i.e. neither continuous nor in `except`.
+pub fn discrete_fields(fields: &[&str], except: &[&str]) -> u32 {
+    let discrete = |f: &str| !CONTINUOUS_FIELDS.contains(&f) && !except.contains(&f);
+    fields.iter().take(32).enumerate().fold(0, |mask, (i, f)| mask | (discrete(f) as u32) << i)
+}
+
+/// What the archive knows about one lens ([`Tree::lens_meta`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LensMeta {
+    pub milestone_mask: u32,
+    pub held_field: Option<u8>,
+    pub role: LaneRole,
+    pub stage_bonus: Option<i32>,
+}
+
 pub trait Objective: Send + Sync {
     fn fields(&self) -> &[&'static str];
     fn eval(&self, st: &St, cx: &mut Cx);
@@ -183,6 +239,19 @@ pub trait Objective: Send + Sync {
     /// masked gameplay RAM against `ref_fp`). `None` = neutral (never vetoes).
     fn splice_level(&self, _st: &St, _ref_fp: Option<&RamFingerprint>) -> Option<SpliceLevel> {
         None
+    }
+    // A wrapper lens must forward the three below (see `gate::Gated`).
+    /// What this lens's fields mean to the archive.
+    fn lane_role(&self) -> LaneRole {
+        LaneRole::Ordinary
+    }
+    /// The fields (bit `i` = field `i`) whose value puts a state in its own Milestone Lane.
+    fn milestone_mask(&self) -> u32 {
+        discrete_fields(self.fields(), &[])
+    }
+    /// The field that is positive while Mario holds something.
+    fn held_field(&self) -> Option<u8> {
+        self.fields().iter().position(|f| matches!(*f, "held" | "carrying")).map(|i| i as u8)
     }
 }
 
@@ -374,7 +443,7 @@ impl Tree {
         let stitch_ids = insts.iter().filter_map(|i| i.obj.stitch_spec().map(|sp| (i.id, sp))).collect();
         let rng_lens_ids = insts.iter().filter(|i| i.kind == "RngLens").map(|i| i.id).collect();
         let ram_equiv_ids = insts.iter().filter(|i| i.kind == "RamEquiv").map(|i| i.id).collect();
-        let busy_ids = insts.iter().filter(|i| i.kind == "Busy").map(|i| i.id as u16).collect();
+        let busy_ids = insts.iter().filter(|i| i.obj.lane_role() == LaneRole::Busy).map(|i| i.id as u16).collect();
         let busy_scan = insts.iter().filter(|i| i.obj.can_be_busy()).map(|i| i.id as u32).collect();
         let coin_scan = insts.iter().filter(|i| i.obj.tracks_coins_anywhere()).map(|i| i.id as u32).collect();
         let boundary_ids = insts.iter().map(|i| i.boundary).collect();
@@ -504,7 +573,7 @@ impl Tree {
                 return Some(p);
             }
             let end = self.insts[g].end;
-            if self.insts[g..end].iter().any(|i| i.kind == "Boss") {
+            if self.insts[g..end].iter().any(|i| i.obj.lane_role() == LaneRole::Boss) {
                 return Some(0.25);
             }
         }
@@ -524,6 +593,23 @@ impl Tree {
     /// Static stage progression bonus configured on group id `group` (for key-only callers).
     pub fn group_stage_bonus(&self, group: usize) -> Option<i32> {
         self.insts.get(group).and_then(|inst| inst.params.get("stage_bonus").and_then(|v| v.as_i64()).map(|v| v as i32))
+    }
+
+    /// What the archive needs to know about each lens, by id.
+    pub fn lens_meta(&self) -> Vec<LensMeta> {
+        (self.insts.iter())
+            .map(|i| LensMeta {
+                milestone_mask: i.obj.milestone_mask(),
+                held_field: i.obj.held_field(),
+                role: i.obj.lane_role(),
+                stage_bonus: self.group_stage_bonus(i.id),
+            })
+            .collect()
+    }
+
+    /// The first lens with `role`.
+    pub fn lens_with_role(&self, role: LaneRole) -> Option<u16> {
+        self.insts.iter().find(|i| i.obj.lane_role() == role).map(|i| i.id as u16)
     }
 
     /// Cumulative Frame-0 lower bound for `st` (from active Stage).
@@ -587,7 +673,7 @@ impl Tree {
         if let Some(p) = inst.params.get("route_share").and_then(|v| v.as_f64()) {
             return Some(p);
         }
-        if group > 0 && self.insts[group..inst.end].iter().any(|i| i.kind == "Boss") {
+        if group > 0 && self.insts[group..inst.end].iter().any(|i| i.obj.lane_role() == LaneRole::Boss) {
             return Some(0.25);
         }
         None
@@ -773,7 +859,7 @@ impl Tree {
                     .params
                     .get("level")
                     .and_then(|v| v.as_u64())
-                    .is_some_and(|l| matches!(l, 6 | 16 | 26));
+                    .is_some_and(obrrt_core::is_hub_level);
                 if is_hub {
                     PortSpec::default_hard_hub()
                 } else {
@@ -796,7 +882,7 @@ impl Tree {
         let active_soft = self.stitch_lenses(st);
         let spec = if g > 0 {
             self.port_spec(g)
-        } else if matches!(st.level, 6 | 16 | 26) {
+        } else if obrrt_core::is_hub_level(st.level) {
             PortSpec::default_hard_hub()
         } else {
             PortSpec::default_hard_course()

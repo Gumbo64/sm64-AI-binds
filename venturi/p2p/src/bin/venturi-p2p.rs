@@ -382,7 +382,7 @@ fn run_get_best(rt: &tokio::runtime::Runtime, cfg: Config, out: &str, explicit_t
         },
     };
     println!("get-best: {verdict}");
-    venturi::archive::write_m64_pads(out, &f.pads)?;
+    venturi::m64::write_m64_pads(out, &f.pads)?;
     println!("get-best: wrote {out}");
     Ok(())
 }

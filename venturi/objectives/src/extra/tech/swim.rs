@@ -380,6 +380,9 @@ impl Objective for Breaststroke {
     fn kind(&self) -> &'static str {
         "Swim::Breaststroke"
     }
+    fn allows_spatial_snap(&self) -> bool {
+        false
+    }
     fn key(&self) -> String {
         self.key.clone()
     }

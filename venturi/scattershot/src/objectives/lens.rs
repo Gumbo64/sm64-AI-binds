@@ -5,7 +5,7 @@ use obrrt_core::{St, bhv_addr};
 use serde::Deserialize;
 
 use super::util::{ActionGroup, action_class, bucket, dist, in_box, pack_pos, side, yaw_bucket, yaw_sector};
-use crate::objective::{Cx, Objective};
+use crate::objective::{Cx, LaneRole, Objective};
 
 /// Preserve phase without repeating the parent Stage's spatial key.
 #[derive(Deserialize)]
@@ -350,6 +350,9 @@ impl Objective for Lens {
             cx.put(1, clamp_opt(bucket(lens_hspeed(st), step), self.max_speed_bucket));
         }
     }
+    fn lane_role(&self) -> LaneRole {
+        LaneRole::Payoff
+    }
 }
 
 /// Within `radius` of `point`: which side of the plane through it (normal
@@ -370,6 +373,10 @@ impl Objective for Side {
         if dist(st.pos, self.point) < self.radius {
             cx.put(0, side(st.pos, self.point, self.normal));
         }
+    }
+    /// The side is the milestone here; in other lenses it is only a position.
+    fn milestone_mask(&self) -> u32 {
+        1
     }
 }
 
@@ -487,7 +494,7 @@ fn sorted_target_gt_mods<'de, D: serde::Deserializer<'de>>(input: D) -> Result<V
 /// monotone log tier `0..=8` of the exact forward LFSR distance to the nearest
 /// target (`0` = exact hit). Zero hardcoded atlas seeds, zero spatial grid.
 pub(crate) fn hub_ladder_tier(level: Option<u16>, seed: u16, targets: &[u16]) -> Option<i32> {
-    if targets.is_empty() || !matches!(level, Some(6 | 16 | 26)) {
+    if targets.is_empty() || !level.is_some_and(obrrt_core::is_hub_level) {
         return None;
     }
     Some(obrrt_core::rng::lfsr_dist_tier(obrrt_core::rng::min_lfsr_forward_dist(seed, targets)))

@@ -300,6 +300,9 @@ impl obrrt_core::Objective for TopHole {
     fn kind(&self) -> &'static str {
         "Pyramid::TopHole"
     }
+    fn stay_in_lane_on_snap(&self, _red_coins: bool) -> bool {
+        true
+    }
     fn key(&self) -> String {
         "PyramidTopHole".into()
     }

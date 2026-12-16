@@ -15,7 +15,7 @@ use obrrt_objectives::extra::tech::pssabc::{
     ACT_BUTT_SLIDE_AIR, ACT_FREEFALL, ACT_GROUND_POUND, PSS_BOX_POS,
 };
 use obrrt_search::ga::Worker as GaWorker;
-use venturi::archive::write_m64_pads;
+use venturi::m64::write_m64_pads;
 use venturi::config::obrrt2_ga_params;
 use venturi::util::load_m64;
 use rand::SeedableRng;

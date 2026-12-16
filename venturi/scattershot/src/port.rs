@@ -488,7 +488,7 @@ fn project_field_from_st(field: &PortField, st: &St, ctx: &PortProjectContext<'_
             PortFieldValue::U32(CastleFloor::from_level_area(st.level, st.area) as u32)
         }
         PortField::CoursePainting => {
-            let course_lvl = if matches!(st.level, 6 | 16 | 26) {
+            let course_lvl = if obrrt_core::is_hub_level(st.level) {
                 ctx.exit_from_level
             } else {
                 st.level

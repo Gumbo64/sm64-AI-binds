@@ -657,6 +657,9 @@ impl Objective for Dynamic {
     fn kind(&self) -> &'static str {
         "Inverse::DynGeo"
     }
+    fn allows_spatial_snap(&self) -> bool {
+        false
+    }
     fn key(&self) -> String {
         match self.goal {
             // One launch per bob, whatever the frame count of this cell.

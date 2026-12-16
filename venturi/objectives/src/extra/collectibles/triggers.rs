@@ -72,6 +72,9 @@ impl Objective for Touch {
     fn kind(&self) -> &'static str {
         if self.secret { "SecretTrigger::Touch" } else { "OneUpTrigger::Touch" }
     }
+    fn stay_in_lane_on_snap(&self, _red_coins: bool) -> bool {
+        self.secret
+    }
     fn key(&self) -> String {
         format!("{} {:?} {}", if self.secret { "Secret" } else { "OneUpTrigger" }, self.zone, self.id)
     }

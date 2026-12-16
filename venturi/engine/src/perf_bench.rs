@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use anyhow::Result;
 use obrrt_core::{St, read_state};
-use sm64_ai::util::skip_menu_pads;
+use obrrt_core::util::skip_menu_pads;
 use sm64_binds::{GamePad, SM64Game, SM64GameGenerator};
 
 use crate::objective::Tree;

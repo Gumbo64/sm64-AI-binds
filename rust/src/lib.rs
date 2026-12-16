@@ -1,4 +1,5 @@
-pub mod noise;
+/// The generator lives in `venturi/core`; re-exported for this crate's tools.
+pub use obrrt_core::noise;
 pub mod population;
 
 

@@ -908,6 +908,9 @@ impl Objective for InverseSpeedBuild {
     fn kind(&self) -> &'static str {
         BoundKind::SpeedBuild.name()
     }
+    fn allows_spatial_snap(&self) -> bool {
+        false
+    }
 
     fn key(&self) -> String {
         format!(
@@ -1210,6 +1213,9 @@ fn moat_start(s: &St) -> bool {
 impl Objective for MoatWarp {
     fn kind(&self) -> &'static str {
         BoundKind::SpeedBuild.name()
+    }
+    fn allows_spatial_snap(&self) -> bool {
+        false
     }
     fn key(&self) -> String {
         "Inverse::SpeedBuild MoatWarp".into()

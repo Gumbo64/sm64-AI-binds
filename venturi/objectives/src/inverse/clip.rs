@@ -824,6 +824,9 @@ impl Objective for Clip {
     fn kind(&self) -> &'static str {
         self.kind.name()
     }
+    fn allows_spatial_snap(&self) -> bool {
+        false
+    }
     fn key(&self) -> String {
         format!("{} {:?} {:?}", self.kind(), self.zone, self.barrier.center)
     }

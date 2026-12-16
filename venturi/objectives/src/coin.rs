@@ -33,6 +33,9 @@ impl Objective for Collect {
     fn kind(&self) -> &'static str {
         "Coin::Collect"
     }
+    fn is_per_object(&self) -> bool {
+        true
+    }
     fn key(&self) -> String {
         format!("Coin {:?} {}", self.zone, self.id)
     }

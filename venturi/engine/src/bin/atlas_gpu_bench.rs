@@ -24,8 +24,8 @@ use rand::prelude::*;
 use rand::rngs::SmallRng;
 use rayon::prelude::*;
 use serde_json::{Value, json};
-use sm64_ai::noise::Variant;
-use sm64_ai::util::skip_menu_pads;
+use obrrt_core::noise::Variant;
+use obrrt_core::util::skip_menu_pads;
 use sm64_binds::{GamePad, SM64Game, SaveState};
 
 use venturi::archive::{Archive, Found, Rollout};
@@ -1388,7 +1388,7 @@ fn cmd_explore(
                         for _ in 0..32 {
                             let ci = rng.random_range(0..archive.cells.len());
                             let d = *qmet_scores.get(ci).unwrap_or(&1e6) as f64;
-                            let v = archive.cells[ci].visits as f64;
+                            let v = archive.cells[ci].beta.visits as f64;
                             let w = (-(d - min_d as f64) / temp_d).exp() / (1.0 + v).sqrt();
                             let u: f64 = rng.random::<f64>().max(1e-9);
                             let key = w * (-u.ln()).recip();

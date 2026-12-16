@@ -266,6 +266,9 @@ impl Objective for HyperWalk {
     fn kind(&self) -> &'static str {
         "Tech::HyperWalk"
     }
+    fn allows_spatial_snap(&self) -> bool {
+        false
+    }
     fn key(&self) -> String {
         let c = |v: f32| (v / 200.0).round() as i32;
         format!("Tech::HyperWalk {:?} {:?} ({}, {}, {})", self.zone, self.kind, c(self.goal[0]), c(self.goal[1]), c(self.goal[2]))

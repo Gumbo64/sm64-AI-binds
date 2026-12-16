@@ -129,6 +129,9 @@ impl Objective for ReturnPin {
     fn kind(&self) -> &'static str {
         self.inner.kind()
     }
+    fn allows_spatial_snap(&self) -> bool {
+        self.inner.allows_spatial_snap()
+    }
     fn key(&self) -> String {
         self.inner.key()
     }

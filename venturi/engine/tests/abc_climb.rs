@@ -1008,7 +1008,7 @@ fn atlas_search_frame0_climbs_through_ascent19() -> anyhow::Result<()> {
     obrrt_objectives::setup::configure(&obrrt_objectives::setup::ObjCfg::default())
         .map_err(anyhow::Error::msg)?;
     venturi::ga::set_only_kinds(Some(vec!["Inverse::*".into(), "Pause::*".into()]));
-    let mut cfg = venturi::config::Config::unified(sm64_ai::noise::Variant::named("pink").unwrap());
+    let mut cfg = venturi::config::Config::unified(obrrt_core::noise::Variant::named("pink").unwrap());
     cfg.buttons = mask;
     cfg.trial_from = 0;
     cfg.trial_goal = Some(venturi::config::TrialGoal::parse("zone:25.1")?);

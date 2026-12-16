@@ -13,10 +13,12 @@ pub mod target;
 pub mod king;
 pub mod layout;
 pub mod mover;
+pub mod noise;
 pub mod ram_equiv;
 mod read;
 pub mod records;
 pub mod state_hash;
+pub mod util;
 pub mod version;
 
 use std::sync::Arc;
@@ -31,6 +33,12 @@ pub use state_hash::{CourseProfile, StateHashInfo, read_state_hash, state_hash_u
 pub use records::earliest_near;
 pub use version::Version;
 pub use sm64_binds::{GamePad, buttons};
+
+/// Whether `level` is part of the castle hub: inside (6), the grounds (16) or the
+/// courtyard (26), which lead to the courses.
+pub fn is_hub_level(level: impl TryInto<i32>) -> bool {
+    matches!(level.try_into(), Ok(6 | 16 | 26))
+}
 
 /// Mario has grabbed the Grand Star (`ACT_JUMBO_STAR_CUTSCENE`).
 pub const ACT_JUMBO_STAR_CUTSCENE: u32 = 0x1909;
@@ -1176,6 +1184,30 @@ pub trait Objective: Send + Sync {
     fn target_star(&self) -> Option<(i16, u8)> {
         None
     }
+    // ---- how a search engine may schedule it ----
+
+    /// Whether the search may start it from another cell nearer its target than the one it
+    /// selected. `false` for a technique that needs the selected state itself: its exact
+    /// speed, timing or contact.
+    fn allows_spatial_snap(&self) -> bool {
+        true
+    }
+    /// Whether such a move must stay in the selected cell's Milestone Lane, so progress
+    /// made so far (coins, secrets, a held object) isn't left behind. `red_coins`: the
+    /// stage is collecting red coins.
+    fn stay_in_lane_on_snap(&self, _red_coins: bool) -> bool {
+        false
+    }
+    /// Whether one instance is generated per nearby object: their combined share of the
+    /// picks is capped, as it grows with the object count and not with usefulness.
+    fn is_per_object(&self) -> bool {
+        false
+    }
+    /// Whether an atlas must give it a positive weight (or `--only-kinds` name it) before
+    /// it is tried.
+    fn opt_in_only(&self) -> bool {
+        false
+    }
     /// Optional destination SM64 level ID targeted by a hub/warp entrance
     /// directive (e.g. `Painting::Enter`, `BowserStage::Enter`,
     /// `SecretEntrance::Enter`, `TtcClock::EnterAt`, `Tech::Climb3F`,
@@ -1199,7 +1231,7 @@ pub trait Objective: Send + Sync {
     /// gated room) while suppressing unrelated doors.
     fn allows_hub_target(&self, _st: &St, goal_level: u16) -> bool {
         match self.target_zone() {
-            Some((dest, _)) if !matches!(dest, 6 | 16 | 26) => dest == goal_level,
+            Some((dest, _)) if !is_hub_level(dest) => dest == goal_level,
             _ => true,
         }
     }

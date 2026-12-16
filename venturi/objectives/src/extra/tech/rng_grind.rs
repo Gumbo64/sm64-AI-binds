@@ -62,7 +62,7 @@ const MIN_FORWARD_TRAVEL: f32 = 110.0;
 /// True for Castle hub levels (`L6` Inside Castle, `L16` Castle Grounds, `L26` Castle Courtyard).
 #[inline]
 pub fn is_hub_level(level: u16) -> bool {
-    matches!(level, 6 | 16 | 26)
+    obrrt_core::is_hub_level(level)
 }
 
 /// True for snow-particle zones (`L5A1` CCM exterior & `L10A1` SL exterior) where

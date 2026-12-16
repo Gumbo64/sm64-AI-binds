@@ -365,6 +365,9 @@ impl Objective for Switch {
             K::PoleTop => "Pole::Climb",
         }
     }
+    fn stay_in_lane_on_snap(&self, _red_coins: bool) -> bool {
+        matches!(self.k, K::PyramidPillar)
+    }
     fn key(&self) -> String {
         format!("{} {:?} {}", self.kind(), self.zone, self.tgt.key())
     }

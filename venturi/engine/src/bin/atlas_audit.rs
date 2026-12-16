@@ -15,7 +15,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::{Context, Result, bail};
 use obrrt_core::read_state;
-use venturi::archive::{Entry, write_m64_pads};
+use venturi::archive::Entry;
+use venturi::m64::write_m64_pads;
 use venturi::lens_telemetry::LensTelemetry;
 use venturi::objective::Tree;
 use venturi::util::load_m64;

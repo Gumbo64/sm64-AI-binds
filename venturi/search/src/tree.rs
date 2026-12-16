@@ -43,8 +43,7 @@ pub fn outside_lock(level: u16) -> bool {
         return false;
     }
     // The castle (inside, grounds, courtyard) is one zone.
-    let hub = |x: i32| matches!(x, 6 | 16 | 26);
-    if hub(l) && hub(level as i32) {
+    if obrrt_core::is_hub_level(l) && obrrt_core::is_hub_level(level as i32) {
         return false;
     }
     !matches!((l, level), (17, 30) | (19, 33) | (21, 34))
@@ -540,7 +539,7 @@ impl Tree {
             // only the 100-coin star, by OBRRT_STOP_PROGRESS, should).
             static NOSTOP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
             let nostop = *NOSTOP.get_or_init(|| obrrt_core::flags::var("OBRRT_EXIT_NOSTOP").is_ok_and(|v| v == "1"));
-            if !nostop && if matches!(l, 6 | 16 | 26) { !skip.contains(&level) } else { good } {
+            if !nostop && if obrrt_core::is_hub_level(l) { !skip.contains(&level) } else { good } {
                 self.good_exits += 1;
             }
             self.retire_at(id);

@@ -656,6 +656,9 @@ impl Objective for BullyTarget {
     fn kind(&self) -> &'static str {
         self.kind
     }
+    fn allows_spatial_snap(&self) -> bool {
+        false
+    }
     fn key(&self) -> String {
         format!("{}:{}:BullyFst:{:?}", self.kind, self.slot, self.toward)
     }
@@ -1090,6 +1093,9 @@ impl Objective for Escort {
 
     fn kind(&self) -> &'static str {
         self.0.kind
+    }
+    fn allows_spatial_snap(&self) -> bool {
+        false
     }
     fn key(&self) -> String {
         format!("{}:{}:Escort:{:?}", self.kind(), self.0.slot, self.0.toward)

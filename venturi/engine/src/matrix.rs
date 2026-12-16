@@ -18,10 +18,10 @@ use anyhow::{Context, Result, bail};
 use obrrt_core::state_hash::{CourseProfile, profile_by_name, read_state_hash};
 use obrrt_core::{St, check_layout, read_state};
 use serde::{Deserialize, Serialize};
-use sm64_ai::noise::Variant;
+use obrrt_core::noise::Variant;
 use sm64_binds::SM64GameGenerator;
 
-use crate::archive::write_m64_pads;
+use crate::m64::write_m64_pads;
 use crate::config::Config;
 use crate::objective::Tree;
 use crate::search::Search;

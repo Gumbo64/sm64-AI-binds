@@ -915,6 +915,9 @@ impl Objective for Contact {
     fn kind(&self) -> &'static str {
         self.kind
     }
+    fn allows_spatial_snap(&self) -> bool {
+        false
+    }
     fn key(&self) -> String {
         format!(
             "{}:{}:{:?}:{:?}",
@@ -1839,6 +1842,9 @@ impl TransferGoal {
 impl Objective for TransferGoal {
     fn kind(&self) -> &'static str {
         "Inverse::EnemyLure"
+    }
+    fn allows_spatial_snap(&self) -> bool {
+        false
     }
     fn key(&self) -> String {
         format!(

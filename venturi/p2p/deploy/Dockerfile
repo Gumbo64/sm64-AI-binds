@@ -1,8 +1,7 @@
 # venturi-p2p image (linux/amd64 and linux/arm64). Builds from source; no ROM is
 # copied in. Mount your own ROM when you run it.
 #
-# Build from the repository root (sm64-AI-binds/), because the workspace uses
-# the ../rust crate:
+# Build from the repository root (sm64-AI-binds/):
 #   docker buildx build -f venturi/p2p/deploy/Dockerfile -t venturi-p2p .
 #   docker buildx build --platform linux/amd64,linux/arm64 -f venturi/p2p/deploy/Dockerfile -t venturi-p2p .
 #
@@ -18,7 +17,6 @@
 
 FROM rust:1-bookworm AS build
 WORKDIR /src
-COPY rust ./rust
 COPY venturi ./venturi
 WORKDIR /src/venturi
 RUN cargo build --release -p venturi-p2p \

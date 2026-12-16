@@ -23,10 +23,12 @@ use std::time::Instant;
 
 use anyhow::Result;
 use rand::Rng;
-use rand_distr::{Beta, Distribution};
 use sm64_binds::{GamePad, SM64Game, SaveState};
 
+use crate::m64::write_m64_pads;
+use crate::objective::{LaneRole, LensMeta};
 use crate::objectives::progress::StageProgress;
+use crate::sampling::{BetaPosterior, select_best_arm};
 use crate::store::Packer;
 
 fn resolve_stage_spline(name: &str, pos: [f32; 3]) -> Option<(f32, f32)> {
@@ -80,10 +82,8 @@ pub struct Cell {
     pub node: u32,
     /// Frames from power-on to that state.
     pub frames: u32,
-    pub visits: f32,
-    pub succ: f32,
-    pub a0: f32,
-    pub b0: f32,
+    /// P(an expansion adds or improves another cell).
+    pub beta: BetaPosterior,
     /// Its sampling group (an objective id; 0 is the root).
     pub group: u16,
     /// A door animation, dialog or menu: expanded with inputs that press through it.
@@ -155,13 +155,11 @@ const PENDING_BUSY_MAX: usize = 256;
 impl Cell {
     /// Posterior mean of P(an expansion adds or improves another cell).
     pub fn p(&self) -> f32 {
-        (self.a0 + self.succ) / (self.a0 + self.b0 + self.visits)
+        self.beta.mean()
     }
 
     pub(crate) fn sample(&self, rng: &mut impl Rng) -> f32 {
-        let a = self.a0 + self.succ;
-        let b = self.b0 + self.visits - self.succ;
-        Beta::new(a.max(1e-3), b.max(1e-3)).unwrap().sample(rng)
+        self.beta.sample(rng)
     }
 }
 
@@ -173,22 +171,16 @@ pub struct Lane {
     pub prog: i64,
     pub sub_prog: i32,
     pub cells: Vec<u32>,
-    pub visits: f32,
-    pub succ: f32,
+    pub beta: BetaPosterior,
 }
 
 impl Lane {
     fn new(prog: i64, sub_prog: i32) -> Lane {
-        Lane { prog, sub_prog, cells: Vec::new(), visits: 0.0, succ: 0.0 }
+        Lane { prog, sub_prog, cells: Vec::new(), beta: BetaPosterior::default() }
     }
 
     pub(crate) fn sample(&self, rng: &mut impl Rng) -> f32 {
-        let base = Beta::new(1.0 + self.succ, (1.0 + self.visits - self.succ).max(1e-3)).unwrap().sample(rng);
-        // Inverse-size rarity bonus so newly discovered milestone states (few cells)
-        // immediately receive focused expansions! It decays with visits, so a dead
-        // singleton lane (softlock, held object stuck in a wall) loses it.
-        let rarity = 0.25 / (1.0 + (self.cells.len() as f32).ln().max(0.0)) / (1.0 + self.visits / 16.0);
-        base + rarity
+        self.beta.sample_with_rarity(rng, self.cells.len())
     }
 }
 
@@ -199,8 +191,8 @@ pub struct Group {
     pub cells: Vec<u32>,
     pub lanes: Vec<Lane>,
     lane_map: HashMap<u64, u32>,
-    pub visits: f32,
-    pub succ: f32,
+    /// P(an expansion reaches new ground).
+    pub beta: BetaPosterior,
     pub best_frames: u32,
     pub max_prog: i64,
 }
@@ -211,8 +203,7 @@ impl Group {
             cells: Vec::new(),
             lanes: Vec::new(),
             lane_map: HashMap::new(),
-            visits: 0.0,
-            succ: 0.0,
+            beta: BetaPosterior::default(),
             best_frames: u32::MAX,
             max_prog: i64::MIN,
         }
@@ -220,7 +211,7 @@ impl Group {
 
     /// Thompson draw of its progress rate, from a uniform Beta(1, 1) prior.
     fn sample(&self, rng: &mut impl Rng) -> f32 {
-        Beta::new(1.0 + self.succ, (1.0 + self.visits - self.succ).max(1e-3)).unwrap().sample(rng)
+        self.beta.sample(rng)
     }
 }
 
@@ -362,15 +353,6 @@ pub struct Rollout {
     pub p: f32,
     pub inputs: Vec<GamePad>,
     pub found: Vec<Found>,
-}
-
-/// Indexed by atlas objective ID: how a lens's tier adds to `sub_prog`.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum LaneRole {
-    Ordinary,
-    SpeedTier,
-    SquishSite,
-    DryExit,
 }
 
 /// What merging a rollout did.
@@ -604,7 +586,7 @@ pub struct StripedBuckets {
     pub(crate) save_budget: usize,
     pub(crate) remat_frames: u32,
     pub corridor: Option<Arc<crate::speed::Corridor>>,
-    stage_ids: Vec<bool>,
+    lenses: Vec<LensMeta>,
     stage_max_frames: Vec<Option<u32>>,
     stage_max_zone_frames: Vec<Option<u32>>,
     enforce_stage_barriers: AtomicBool,
@@ -614,10 +596,15 @@ pub struct StripedBuckets {
     next_terminal_tag: AtomicU32,
 }
 
+/// What lens `id`'s fields mean (`Ordinary` without metadata, as in unit tests).
+fn role_of(lenses: &[LensMeta], id: u16) -> LaneRole {
+    lenses.get(id as usize).map_or(LaneRole::Ordinary, |l| l.role)
+}
+
 impl StripedBuckets {
     #[inline]
     fn is_coin_pareto_entry(&self, e: Entry) -> bool {
-        e.1 == 9 && self.stage_ids.get(e.0 as usize).copied().unwrap_or(false)
+        e.1 == 9 && role_of(&self.lenses, e.0) == LaneRole::Stage
     }
 
     #[inline]
@@ -878,36 +865,8 @@ pub struct Archive {
     /// Sampling groups by objective id, and the route order of each.
     pub groups: Vec<Group>,
     rank: Vec<u16>,
-    /// Per-Lens bitmask of discrete milestone fields (non-spatial/non-distance)
-    /// used to partition each Stage into Milestone Lanes for 3-level selection.
-    milestone_masks: Vec<u32>,
-    lane_roles: Vec<LaneRole>,
-    /// Per-Lens flag: true iff this Lens is a `StarCollect` lens (so states
-    /// standing right next to an uncollected spawned star get a dedicated
-    /// high-priority Near-Star Milestone Lane).
-    star_collect_ids: Vec<bool>,
-    /// Per-Lens flag: true iff this Lens is a `Boss` lens (so lower boss HP
-    /// and spawned Bowser Keys / Grand Star strictly outrank tail-holding).
-    boss_ids: Vec<bool>,
-    /// Per-Lens flag: true iff this Lens is a `PurpleSwitchPress` lens (so
-    /// pressed temporary-staircase switches get a high-priority Milestone Lane).
-    switch_ids: Vec<bool>,
-    /// Per-Lens flag: true iff this Lens is a `Stage` lens (so per-Stage
-    /// star-gated `red_coins` field 4 contributes to `rc_bonus`).
-    stage_ids: Vec<bool>,
-    /// Per-Lens flag: true iff this Lens is a `Lens` node (field 4 = `payoff`).
-    lens_ids: Vec<bool>,
-    /// Per-Lens flag: true iff this Lens is a `Busy` lens (field 0 = `7` is `ACT_IN_CANNON`,
-    /// which gets its own high-priority Milestone Lane so cannon entries immediately trigger `Cannon::Fire`).
-    busy_ids: Vec<bool>,
-    /// Per-Lens optional field index for `held` / `carrying` (local holding).
-    held_fields: Vec<Option<u8>>,
-    /// Per-Lens optional `max_count` for `ObjectCount` lenses (field 0 = remaining count -> `(max_count - count) * 10`).
-    object_count_max: Vec<Option<i32>>,
-    /// Per-Lens optional `max_hp` for field-0 HP boss lenses (`EyerokPunchEye`, `WigglerStomp`, `WhompKingPound`, `BigBooHit`).
-    hp_boss_max: Vec<Option<i32>>,
-    /// Per-Stage optional explicit frontier progression bonus from the Atlas.
-    stage_bonuses: Vec<Option<i32>>,
+    /// What each lens's fields mean, by objective id ([`crate::objective::Tree::lens_meta`]).
+    lenses: Vec<LensMeta>,
     /// Per-Stage optional declarative intra-stage progress & Milestone Lane partitioning.
     stage_progresses: Vec<Option<StageProgress>>,
     /// Per-Stage optional cumulative Frame-0 time barrier (`frames > max_frames` pruned).
@@ -1087,18 +1046,7 @@ impl Archive {
             stale: 0,
             groups: vec![Group::new()],
             rank: vec![0],
-            milestone_masks: Vec::new(),
-            lane_roles: Vec::new(),
-            star_collect_ids: Vec::new(),
-            boss_ids: Vec::new(),
-            switch_ids: Vec::new(),
-            stage_ids: Vec::new(),
-            lens_ids: Vec::new(),
-            busy_ids: Vec::new(),
-            held_fields: Vec::new(),
-            object_count_max: Vec::new(),
-            hp_boss_max: Vec::new(),
-            stage_bonuses: Vec::new(),
+            lenses: Vec::new(),
             stage_progresses: Vec::new(),
             stage_max_frames: Vec::new(),
             stage_max_zone_frames: Vec::new(),
@@ -1168,33 +1116,10 @@ impl Archive {
         self
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn with_milestone_masks(
-        mut self,
-        masks: Vec<u32>,
-        star_collect_ids: Vec<bool>,
-        boss_ids: Vec<bool>,
-        switch_ids: Vec<bool>,
-        stage_ids: Vec<bool>,
-        lens_ids: Vec<bool>,
-        held_fields: Vec<Option<u8>>,
-        stage_bonuses: Vec<Option<i32>>,
-    ) -> Archive {
-        self.milestone_masks = masks;
-        self.star_collect_ids = star_collect_ids;
-        self.boss_ids = boss_ids;
-        self.switch_ids = switch_ids;
-        self.stage_ids = stage_ids;
-        self.lens_ids = lens_ids;
-        self.held_fields = held_fields;
-        self.stage_bonuses = stage_bonuses;
-        self
-    }
-
-    /// Sets per-Lens `Busy` flags so `ACT_IN_CANNON` (`Busy=7`) cells get their own
-    /// Milestone Lane and immediately trigger `Cannon::Fire`.
-    pub fn with_busy_ids(mut self, busy_ids: Vec<bool>) -> Archive {
-        self.busy_ids = busy_ids;
+    /// What the lenses' fields mean ([`crate::objective::Tree::lens_meta`]): which make
+    /// Milestone Lanes, and which lanes lead.
+    pub fn with_lenses(mut self, lenses: Vec<LensMeta>) -> Archive {
+        self.lenses = lenses;
         self
     }
 
@@ -1217,28 +1142,6 @@ impl Archive {
         self
     }
 
-    /// Sets countdown `sub_prog` bonuses for `ObjectCount` (remaining objects) and
-    /// non-Bowser field-0 HP boss lenses (`EyerokPunchEye`, `WigglerStomp`, `WhompKingPound`, `BigBooHit`).
-    pub fn with_countdown_bonuses(
-        mut self,
-        object_count_max: Vec<Option<i32>>,
-        hp_boss_max: Vec<Option<i32>>,
-    ) -> Archive {
-        self.object_count_max = object_count_max;
-        self.hp_boss_max = hp_boss_max;
-        self
-    }
-
-    pub(crate) fn with_lane_roles(mut self, tree: &crate::objective::Tree) -> Self {
-        self.lane_roles = tree.insts.iter().map(|inst| match inst.kind.as_str() {
-            "BitFSBullySpeedTier" | "BljSpeedTier" => LaneRole::SpeedTier,
-            "BitFSSquishSite" => LaneRole::SquishSite,
-            "BitFSDryTiltExit" => LaneRole::DryExit,
-            _ => LaneRole::Ordinary,
-        }).collect();
-        self
-    }
-
     /// The save-state RAM cap in MB (`--save-budget-mb`; 0 = unbounded).
     pub fn with_save_budget_mb(mut self, mb: usize) -> Archive {
         self.save_budget = mb << 20;
@@ -1254,9 +1157,7 @@ impl Archive {
         // of these two lists, or this doesn't compile.
         let Self {
             // Configuration, carried over.
-            save_budget, rank, grouped, milestone_masks, star_collect_ids, boss_ids, switch_ids,
-            stage_ids, lens_ids, held_fields, stage_bonuses, busy_ids, stage_max_frames,
-            stage_max_zone_frames, stage_progresses, object_count_max, hp_boss_max, lane_roles,
+            save_budget, rank, grouped, lenses, stage_max_frames, stage_max_zone_frames, stage_progresses,
             enforce_stage_barriers, trial_from, trial_goal, remat_frames, save_grace_ds,
             pin_frontier, drop_stale, route_policy,
             // Contents and run state, fresh (or set again by the caller).
@@ -1270,21 +1171,9 @@ impl Archive {
         } = self;
         let mut a = Archive::new(power_on, reference, key, zone)
             .with_groups(rank.clone(), *grouped)
-            .with_milestone_masks(
-                milestone_masks.clone(),
-                star_collect_ids.clone(),
-                boss_ids.clone(),
-                switch_ids.clone(),
-                stage_ids.clone(),
-                lens_ids.clone(),
-                held_fields.clone(),
-                stage_bonuses.clone(),
-            )
-            .with_busy_ids(busy_ids.clone())
+            .with_lenses(lenses.clone())
             .with_stage_barriers(stage_max_frames.clone(), stage_max_zone_frames.clone())
-            .with_stage_progresses(stage_progresses.clone())
-            .with_countdown_bonuses(object_count_max.clone(), hp_boss_max.clone());
-        a.lane_roles.clone_from(lane_roles);
+            .with_stage_progresses(stage_progresses.clone());
         a.enforce_stage_barriers = *enforce_stage_barriers;
         a.trial_from = *trial_from;
         a.trial_goal = *trial_goal;
@@ -1298,7 +1187,7 @@ impl Archive {
     }
 
     fn is_coin_pareto_entry(&self, e: Entry) -> bool {
-        e.1 == 9 && self.stage_ids.get(e.0 as usize).copied().unwrap_or(false)
+        e.1 == 9 && role_of(&self.lenses, e.0) == LaneRole::Stage
     }
 
     fn coin_pareto_val(&self, key: &[Entry]) -> Option<i16> {
@@ -1334,6 +1223,11 @@ impl Archive {
         h.finish()
     }
 
+    /// The atlas's `stage_bonus` of a group (0 if it has none).
+    fn stage_bonus(&self, group: u16) -> i32 {
+        self.lenses.get(group as usize).and_then(|l| l.stage_bonus).unwrap_or(0)
+    }
+
     fn lane_sig(&self, key: &[Entry]) -> u64 {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         for &(oid, fld, val) in key {
@@ -1341,26 +1235,20 @@ impl Archive {
                 (oid, fld, (val / 5).clamp(0, 20)).hash(&mut h);
                 continue;
             }
-            let mask = self.milestone_masks.get(oid as usize).copied().unwrap_or(0);
-            if fld < 32 && (mask & (1u32 << fld)) != 0 {
+            let lens = self.lenses.get(oid as usize).copied().unwrap_or_default();
+            if fld < 32 && (lens.milestone_mask & (1u32 << fld)) != 0 {
                 (oid, fld, val).hash(&mut h);
             }
             // Holding something is its own lane, not progress: see `sub_prog` in `add_cell`.
-            if val > 0
-                && ((oid == 0 && fld == 5)
-                    || self.held_fields.get(oid as usize).copied().flatten() == Some(fld))
-            {
+            if val > 0 && ((oid == 0 && fld == 5) || lens.held_field == Some(fld)) {
                 (oid, 96u8, 1i32).hash(&mut h);
             }
-            if fld == 1 && val <= 2 && self.star_collect_ids.get(oid as usize).copied().unwrap_or(false) {
-                (oid, 99u8, 1i32).hash(&mut h);
+            match (lens.role, fld) {
+                (LaneRole::StarCollect, 1) if val <= 2 => (oid, 99u8, 1i32).hash(&mut h),
+                (LaneRole::Boss, 10) if val > 0 => (oid, 98u8, 1i32).hash(&mut h),
+                _ => {}
             }
-            if fld == 10 && val > 0 && self.boss_ids.get(oid as usize).copied().unwrap_or(false) {
-                (oid, 98u8, 1i32).hash(&mut h);
-            }
-            if val == 7 && ((oid == 0 && fld == 251)
-                || (fld == 0 && self.busy_ids.get(oid as usize).copied().unwrap_or(false)))
-            {
+            if val == 7 && ((oid == 0 && fld == 251) || (lens.role == LaneRole::Busy && fld == 0)) {
                 (oid, 97u8, 1i32).hash(&mut h);
             }
         }
@@ -1389,7 +1277,7 @@ impl Archive {
             save_budget: self.save_budget,
             remat_frames: self.remat_frames,
             corridor: self.corridor.clone(),
-            stage_ids: self.stage_ids.clone(),
+            lenses: self.lenses.clone(),
             stage_max_frames: self.stage_max_frames.clone(),
             stage_max_zone_frames: self.stage_max_zone_frames.clone(),
             enforce_stage_barriers: AtomicBool::new(self.enforce_stage_barriers),
@@ -1523,13 +1411,13 @@ impl Archive {
                 if pr.off > max_off {
                     continue;
                 }
-                pr.remaining + 2.0 * pr.off + 380.0 * (c.visits + c.snaps) + rng.random_range(0.0..180.0)
+                pr.remaining + 2.0 * pr.off + 380.0 * (c.beta.visits + c.snaps) + rng.random_range(0.0..180.0)
             } else {
                 let dx = c.pos[0] as f32 - tgt[0];
                 let dy = (c.pos[1] as f32 - tgt[1]) * 1.5;
                 let dz = c.pos[2] as f32 - tgt[2];
                 let dist = (dx * dx + dy * dy + dz * dz).sqrt();
-                dist + 280.0 * (c.visits + c.snaps) + rng.random_range(0.0..120.0)
+                dist + 280.0 * (c.beta.visits + c.snaps) + rng.random_range(0.0..120.0)
             };
             if best_cand.is_none_or(|(_, bs)| score < bs) {
                 best_cand = Some((i, score));
@@ -2611,10 +2499,7 @@ impl Archive {
             key,
             node,
             frames,
-            visits: 0.0,
-            succ: 0.0,
-            a0: 1.0,
-            b0: 1.0,
+            beta: BetaPosterior::default(),
             group,
             busy,
             pos,
@@ -2669,55 +2554,33 @@ impl Archive {
                     _ => {}
                 }
             } else {
-                if self.stage_ids.get(e.0 as usize).copied().unwrap_or(false) {
-                    match e.1 {
-                        4 => rc = rc.max(e.2),
-                        5 => coins_bucket = coins_bucket.max(e.2),
-                        9 => coins_bucket = coins_bucket.max(e.2 / 10),
+                match (role_of(&self.lenses, e.0), e.1) {
+                    (LaneRole::Stage, 4) => rc = rc.max(e.2),
+                    (LaneRole::Stage, 5) => coins_bucket = coins_bucket.max(e.2),
+                    (LaneRole::Stage, 9) => coins_bucket = coins_bucket.max(e.2 / 10),
+                    // A trick that paid off (e.g. BLJ hyperspeed >= 90) leads, except before the
+                    // 100th coin, where 0-coin lenses must not starve the 15c..95c lanes.
+                    (LaneRole::Payoff, 4) if e.2 >= 1 => switch_bonus = switch_bonus.max(if pre_100c { 15 } else { 55 }),
+                    (LaneRole::StarCollect, 1) if e.2 <= 2 && !pre_100c => near_star_bonus = near_star_bonus.max(40 - e.2 * 5),
+                    // `ACT_IN_CANNON`: fire at once.
+                    (LaneRole::Busy, 0) if e.2 == 7 => switch_bonus = switch_bonus.max(35),
+                    (LaneRole::Switch, 2) if e.2 >= 1 => switch_bonus = switch_bonus.max(30),
+                    // Boss HP: 0 (defeated!) > 1 > 2 > 3.
+                    (LaneRole::Boss, 4) => match e.2 {
+                        0 => boss_bonus = boss_bonus.max(35),
+                        1 => boss_bonus = boss_bonus.max(16),
+                        2 => boss_bonus = boss_bonus.max(8),
                         _ => {}
-                    }
-                } else if e.1 == 4 && e.2 >= 1 && self.lens_ids.get(e.0 as usize).copied().unwrap_or(false) {
-                    // Lens `payoff` field (e.g. BLJ hyperspeed >= 90): top priority Milestone Lane,
-                    // capped to 15 in pre-100c `key_coin_pareto` stages so 0c Lenses don't starve 15c..95c lanes.
-                    switch_bonus = switch_bonus.max(if pre_100c { 15 } else { 55 });
-                } else if e.1 == 1 && e.2 <= 2 && self.star_collect_ids.get(e.0 as usize).copied().unwrap_or(false) {
-                    if !pre_100c {
-                        near_star_bonus = near_star_bonus.max(40 - e.2 * 5);
-                    }
-                } else if self.busy_ids.get(e.0 as usize).copied().unwrap_or(false) && e.1 == 0 && e.2 == 7 {
-                    // `ACT_IN_CANNON`: dedicated Milestone Lane priority so Mario immediately fires!
-                    switch_bonus = switch_bonus.max(35);
-                } else if self.switch_ids.get(e.0 as usize).copied().unwrap_or(false) && e.1 == 2 && e.2 >= 1 {
-                    switch_bonus = switch_bonus.max(30);
-                } else if self.boss_ids.get(e.0 as usize).copied().unwrap_or(false) {
-                    if e.1 == 4 {
-                        // Boss HP: 0 (defeated!) > 1 > 2 > 3
-                        match e.2 {
-                            0 => boss_bonus = boss_bonus.max(35),
-                            1 => boss_bonus = boss_bonus.max(16),
-                            2 => boss_bonus = boss_bonus.max(8),
-                            _ => {}
-                        }
-                    } else if e.1 == 10 && e.2 > 0 {
-                        // Bowser Key / Grand Star spawned!
-                        boss_bonus = boss_bonus.max(45);
-                    }
-                } else if e.1 == 0 {
+                    },
+                    (LaneRole::Boss, 10) if e.2 > 0 => boss_bonus = boss_bonus.max(45),
+                    (LaneRole::HpBoss { max }, 0) => boss_bonus = boss_bonus.max((max - e.2).clamp(0, max) * 10),
+                    (LaneRole::Countdown { max }, 0) if !pre_100c => count_bonus = count_bonus.max((max - e.2).clamp(0, max) * 10),
                     // A site breaks ties within a tier. Exit states outrank
                     // even tier 15, regardless of pyramid or compass direction.
-                    match self.lane_roles.get(e.0 as usize) {
-                        Some(LaneRole::SpeedTier) => speed_bonus = speed_bonus.max(5 * e.2),
-                        Some(LaneRole::SquishSite) => site_bonus = 1,
-                        Some(LaneRole::DryExit) => speed_bonus = speed_bonus.max(80 + 5 * e.2),
-                        _ => {}
-                    }
-                    if let Some(max_c) = self.object_count_max.get(e.0 as usize).copied().flatten() {
-                        if !pre_100c {
-                            count_bonus = count_bonus.max((max_c - e.2).clamp(0, max_c) * 10);
-                        }
-                    } else if let Some(max_hp) = self.hp_boss_max.get(e.0 as usize).copied().flatten() {
-                        boss_bonus = boss_bonus.max((max_hp - e.2).clamp(0, max_hp) * 10);
-                    }
+                    (LaneRole::SpeedTier, 0) => speed_bonus = speed_bonus.max(5 * e.2),
+                    (LaneRole::Site, 0) => site_bonus = 1,
+                    (LaneRole::ExitTier, 0) => speed_bonus = speed_bonus.max(80 + 5 * e.2),
+                    _ => {}
                 }
             }
         }
@@ -2725,7 +2588,7 @@ impl Archive {
         let stars_i = st.unwrap_or(0) as i32;
         // Forward-stage tiebreak: the atlas's `stage_bonus`. Ending bonuses (>= 1000) need
         // `busy`, so walking out of the castle never mimics the ending cutscene.
-        let stage_bonus = match self.stage_bonuses.get(group as usize).copied().flatten().unwrap_or(0) {
+        let stage_bonus = match self.stage_bonus(group) {
             b if b >= 1000 && !busy => 0,
             b => b,
         };
@@ -2770,8 +2633,7 @@ impl Archive {
             // Fresh Beta posterior & novelty at the new star/key milestone so
             // hub Stages (Lobby_1to7, Basement_Pre15) never freeze from stale
             // visit counts accumulated at earlier star counts!
-            g.visits = 0.0;
-            g.succ = 0.0;
+            g.beta.discount(0.0);
         }
         if !busy && stage_prog > self.global_max_prog {
             self.global_max_prog = stage_prog;
@@ -2993,7 +2855,7 @@ impl Archive {
     /// never beats or prunes a slightly later lower-Y grab that starts the star dance earlier!
     pub fn star_fall_penalty(&self, key: &[Entry]) -> u32 {
         for &(id, f, v) in key {
-            if f == 0 && v == 6 && self.busy_ids.get(id as usize).copied().unwrap_or(false) {
+            if f == 0 && v == 6 && role_of(&self.lenses, id) == LaneRole::Busy {
                 return key
                     .iter()
                     .find_map(|&(id2, f2, v2)| (id2 == id && f2 == 2 && v2 > 0).then_some(v2 as u32))
@@ -3138,7 +3000,7 @@ impl Archive {
     fn set_lane_prior(&mut self, i: usize, riding: bool) {
         let m = self.lane_base_rate(self.cells[i].group as usize, self.cells[i].lane as usize);
         let c = &mut self.cells[i];
-        (c.a0, c.b0) = cell_prior(m, riding);
+        (c.beta.a0, c.beta.b0) = cell_prior(m, riding);
     }
 
     fn insert_cell(&mut self, mut f: Found, frames: u32, parent: usize, inputs: &[GamePad], entered: bool) -> Option<(usize, bool)> {
@@ -3223,8 +3085,7 @@ impl Archive {
         (c.thinned, c.pressed) = (false, false);
         (c.star_set, c.caps, c.ttc_speed, c.act) = (star_set, f.caps, f.ttc_speed, f.act);
         (c.rng_seed, c.gt_mod64, c.fight_phase) = (f.rng_seed, f.gt_mod64, f.fight_phase);
-        c.visits *= RESET;
-        c.succ *= RESET;
+        c.beta.discount(RESET);
         c.snaps *= RESET;
         let g = &mut self.groups[c.group as usize];
         g.best_frames = g.best_frames.min(frames);
@@ -3406,24 +3267,19 @@ impl Archive {
             0.0
         };
         let c = &mut self.cells[src];
-        c.visits += 1.0;
-        c.succ += cell_hit;
+        c.beta.credit(cell_hit);
         c.pressed |= c.busy;
         self.dirty_gpu.push(src as u32);
         let g = &mut self.groups[src_group];
-        if g.visits >= DISCOUNT_AT {
-            g.visits *= DISCOUNT;
-            g.succ *= DISCOUNT;
+        if g.beta.visits >= DISCOUNT_AT {
+            g.beta.discount(DISCOUNT);
         }
-        g.visits += 1.0;
-        g.succ += m.advanced as u8 as f32;
+        g.beta.credit(m.advanced as u8 as f32);
         if let Some(l) = g.lanes.get_mut(src_lane) {
-            if l.visits >= DISCOUNT_AT {
-                l.visits *= DISCOUNT;
-                l.succ *= DISCOUNT;
+            if l.beta.visits >= DISCOUNT_AT {
+                l.beta.discount(DISCOUNT);
             }
-            l.visits += 1.0;
-            l.succ += lane_hit;
+            l.beta.credit(lane_hit);
         }
     }
 
@@ -3450,8 +3306,8 @@ impl Archive {
             let v_med = median(&mut vs).min(WARM_VISIT_CAP);
             let c = &mut self.cells[cid];
             if v_med > 0.0 {
-                c.visits = v_med;
-                c.succ = (v_med * p_med).clamp(0.0, v_med);
+                c.beta.visits = v_med;
+                c.beta.succ = (v_med * p_med).clamp(0.0, v_med);
                 self.dirty_gpu.push(cid as u32);
                 lane_ps.entry((c.group as usize, c.lane as usize)).or_default().push(p_med);
                 warmed += 1;
@@ -3461,8 +3317,8 @@ impl Archive {
             if let Some(l) = self.groups.get_mut(gi).and_then(|g| g.lanes.get_mut(li)) {
                 let p_med = median(&mut ps);
                 let v_lane = (ps.len() as f32).min(WARM_VISIT_CAP);
-                l.visits = v_lane;
-                l.succ = (v_lane * p_med).clamp(0.0, v_lane);
+                l.beta.visits = v_lane;
+                l.beta.succ = (v_lane * p_med).clamp(0.0, v_lane);
             }
         }
         warmed
@@ -3514,8 +3370,8 @@ impl Archive {
     pub(crate) fn lane_base_rate(&self, group: usize, lane: usize) -> f32 {
         self.groups.get(group)
             .and_then(|g| g.lanes.get(lane))
-            .filter(|l| l.visits >= 8.0)
-            .map_or(LANE_RATE_UNKNOWN, |l| (l.succ / l.visits).clamp(0.05, 0.50))
+            .filter(|l| l.beta.visits >= 8.0)
+            .map_or(LANE_RATE_UNKNOWN, |l| (l.beta.succ / l.beta.visits).clamp(0.05, 0.50))
     }
 
     /// Local replay frames eligible to start an expansion. The route end is
@@ -3556,7 +3412,7 @@ impl Archive {
                     continue;
                 }
                 let unvisited_bonus = if self.unvisited_bonus_eligible(c) {
-                    0.15 / (1.0 + c.visits)
+                    0.15 / (1.0 + c.beta.visits)
                 } else {
                     0.0
                 };
@@ -3657,25 +3513,21 @@ impl Archive {
                 if rng.random_bool(0.25) {
                     active[rng.random_range(0..tied_n)].0
                 } else {
-                    let mut best_g = active[0].0;
-                    let mut best_sc = f32::NEG_INFINITY;
-                    for (pos, &(gi, _, _)) in active[..tied_n].iter().enumerate() {
+                    let mut pos = 0;
+                    let i = select_best_arm(&active[..tied_n], rng, |&(gi, _, _), rng| {
                         let gr = &self.groups[gi];
-                        let rank_bonus = 0.02 * (tied_n.saturating_sub(1 + pos)) as f32;
-                        let novelty = 0.35 / (1.0 + (gr.visits / 150.0).sqrt());
+                        pos += 1;
+                        let rank_bonus = 0.02 * (tied_n - pos) as f32;
+                        let novelty = 0.35 / (1.0 + (gr.beta.visits / 150.0).sqrt());
                         let star_ready: f32 = gr
                             .lanes
                             .iter()
                             .filter(|l| l.prog == best_prog && l.sub_prog >= 30)
-                            .map(|l| 0.25 / (1.0 + (l.visits / 30.0).sqrt()))
+                            .map(|l| 0.25 / (1.0 + (l.beta.visits / 30.0).sqrt()))
                             .fold(0.0, f32::max);
-                        let sc = gr.sample(rng) + rank_bonus + novelty + star_ready;
-                        if sc > best_sc {
-                            best_sc = sc;
-                            best_g = gi;
-                        }
-                    }
-                    best_g
+                        (gr.sample(rng) + rank_bonus + novelty + star_ready) as f64
+                    });
+                    active[i.unwrap_or(0)].0
                 }
             } else {
                 let top_n = active.len().min(3);
@@ -3710,27 +3562,17 @@ impl Archive {
                     .unwrap_or(0);
                 let top_sub_p = if max_sub >= 30 { 0.85 } else if max_sub > 0 { 0.55 } else { 0.0 };
                 let focus_top_sub = top_sub_p > 0.0 && rng.random_bool(top_sub_p);
-                let best_lane = grp
-                    .lanes
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, l)| {
-                        !l.cells.is_empty()
-                            && l.prog == target_prog
-                            && (!focus_top_sub || l.sub_prog >= max_sub)
-                    })
-                    // Redrawing the incumbent on each comparison gives
-                    // the last of N identical lanes a 1/2 chance.
-                    .map(|(idx, lane)| {
-                        let bonus = if max_sub > 0 {
-                            0.45 * (lane.sub_prog as f32 / max_sub as f32) / (1.0 + (lane.visits / 50.0).sqrt())
-                        } else {
-                            0.0
-                        };
-                        (idx, lane.sample(rng) + bonus)
-                    })
-                    .max_by(|a, b| a.1.total_cmp(&b.1))
-                    .map(|(idx, _)| idx);
+                let best_lane = select_best_arm(&grp.lanes, rng, |lane, rng| {
+                    if lane.cells.is_empty() || lane.prog != target_prog || (focus_top_sub && lane.sub_prog < max_sub) {
+                        return f64::NEG_INFINITY;
+                    }
+                    let bonus = if max_sub > 0 {
+                        0.45 * (lane.sub_prog as f32 / max_sub as f32) / (1.0 + (lane.beta.visits / 50.0).sqrt())
+                    } else {
+                        0.0
+                    };
+                    (lane.sample(rng) + bonus) as f64
+                });
                 match best_lane {
                     Some(idx) => &grp.lanes[idx].cells,
                     None => &grp.cells,
@@ -3743,7 +3585,7 @@ impl Archive {
             for _ in 0..n_draw {
                 let i = pool[rng.random_range(0..pool.len())] as usize;
                 let c = &self.cells[i];
-                let bonus = if c.visits == 0.0 && self.unvisited_bonus_eligible(c) {
+                let bonus = if c.beta.visits == 0.0 && self.unvisited_bonus_eligible(c) {
                     0.15
                 } else {
                     0.0
@@ -3759,12 +3601,8 @@ impl Archive {
             }
             return best.0;
         }
-        let g = (self.groups.iter().enumerate())
-            .filter(|(_, g)| !g.cells.is_empty())
-            .map(|(i, g)| (i, g.sample(rng)))
-            .max_by(|a, b| a.1.total_cmp(&b.1))
-            .unwrap()
-            .0;
+        let g = select_best_arm(&self.groups, rng, |g, rng| if g.cells.is_empty() { f64::NEG_INFINITY } else { g.sample(rng) as f64 })
+            .expect("some group holds the power-on cell");
         let cells = &self.groups[g].cells;
         for _ in 0..k {
             let i = cells[rng.random_range(0..cells.len())] as usize;
@@ -3825,7 +3663,7 @@ impl Archive {
         let (ky, st) = crate::speed::progress(c);
         let (stars, keys) = (st.unwrap_or(0), ky.unwrap_or(0));
         let is_ending = (keys >= 1 && stars >= 16 && (lv == 25 || crate::speed::is_peach_ending(lv, area, c.busy, c.pos)))
-            || (c.busy && self.stage_bonuses.get(c.group as usize).copied().flatten().is_some_and(|b| b >= 1000));
+            || (c.busy && self.stage_bonus(c.group) >= 1000);
         if !is_ending {
             return None;
         }
@@ -3867,45 +3705,6 @@ impl Archive {
     pub(crate) fn has_save(&self, node: usize) -> bool {
         self.saves.contains_key(&(node as u32))
     }
-}
-
-/// Writes `pads` as a standard Mupen64 `.m64` file with a valid 0x400-byte SM64
-/// header for the running game's version (its ROM CRC and country code: the
-/// movie's version stamp).
-pub fn write_m64_pads(path: &str, pads: &[GamePad]) -> Result<()> {
-    let mut hdr = vec![0u8; 0x400];
-    hdr[0..4].copy_from_slice(b"M64\x1a");
-    hdr[4..8].copy_from_slice(&3u32.to_le_bytes()); // version 3
-    hdr[0x0C..0x10].copy_from_slice(&(pads.len() as u32).to_le_bytes()); // VIs
-    hdr[0x15] = 1; // 1 controller
-    hdr[0x18..0x1C].copy_from_slice(&(pads.len() as u32).to_le_bytes()); // input samples
-    hdr[0x1C] = 2; // start from power-on
-    hdr[0x20..0x24].copy_from_slice(&1u32.to_le_bytes()); // controller 1 present
-    let rom_name = b"SUPER MARIO 64";
-    hdr[0xC4..0xC4 + rom_name.len()].copy_from_slice(rom_name);
-    // The ROM header's CRC1 and country code ('E' US, 'J' JP).
-    let (crc, country) = match obrrt_core::version::current() {
-        obrrt_core::Version::Us => (0x635A2BFFu32, 0x0045u16),
-        obrrt_core::Version::Jp => (0x4EAA3D0Eu32, 0x004Au16),
-    };
-    hdr[0xE4..0xE8].copy_from_slice(&crc.to_le_bytes());
-    hdr[0xE8..0xEA].copy_from_slice(&country.to_le_bytes());
-    if let Some(parent) = std::path::Path::new(path).parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent)?;
-    }
-    let tmp = format!("{path}.tmp");
-    let mut f = BufWriter::new(File::create(&tmp)?);
-    f.write_all(&hdr)?;
-    for p in pads {
-        let bb = p.button.to_be_bytes();
-        f.write_all(&[bb[0], bb[1], p.stick_x as u8, p.stick_y as u8])?;
-    }
-    f.flush()?;
-    drop(f);
-    fs::rename(&tmp, path)?;
-    Ok(())
 }
 
 impl Archive {
@@ -3959,8 +3758,8 @@ impl Archive {
         for (id, c) in self.cells.iter().enumerate() {
             line.clear();
             let p = c.p();
-            let visits = if c.visits.is_finite() { c.visits } else { 0.0 };
-            let succ = if c.succ.is_finite() { c.succ } else { 0.0 };
+            let visits = if c.beta.visits.is_finite() { c.beta.visits } else { 0.0 };
+            let succ = if c.beta.succ.is_finite() { c.beta.succ } else { 0.0 };
             let p = if p.is_finite() { p } else { 0.0 };
             write!(&mut line, "{{\"id\":{id},\"key\":[")?;
             for (ki, &(o, fld, val)) in c.key.iter().enumerate() {
@@ -4131,6 +3930,13 @@ pub(crate) mod tests {
     use rand::SeedableRng;
     use rand::rngs::SmallRng;
 
+    pub(crate) fn role(role: LaneRole) -> LensMeta {
+        LensMeta { role, ..Default::default() }
+    }
+    pub(crate) fn stage(bonus: i32) -> LensMeta {
+        LensMeta { stage_bonus: Some(bonus), ..role(LaneRole::Stage) }
+    }
+
     pub(crate) fn dummy_save() -> SaveState {
         let mut b = b"SM64SAVE".to_vec();
         b.extend(1u32.to_le_bytes());
@@ -4173,8 +3979,7 @@ pub(crate) mod tests {
         let tree = crate::objective::Tree::load(r#"{"kind":"Root","params":{},"children":[
             {"kind":"Stage","params":{"level":19,"rare_directives":["Tech::SquishCancel"]},
              "children":[{"kind":"BitFSBullySpeedTier","params":{}},{"kind":"BitFSDryTiltExit","params":{}}]}]}"#).unwrap();
-        let mut a = mk_archive().with_lane_roles(&tree)
-            .with_milestone_masks(vec![0, 0, 1, 1], vec![], vec![], vec![], vec![], vec![], vec![], vec![]);
+        let mut a = mk_archive().with_lenses(tree.lens_meta());
         let found = |x, tier| mk_found(vec![(0, 0, 4865), (1, 0, x), (2, 0, tier)], 1, 1, [0; 3], 8, false);
         merge_one(&mut a, found(1, 5));
         let src = 1;
@@ -4185,9 +3990,9 @@ pub(crate) mod tests {
         };
         assert!(expand(&mut a, found(2, 6)).advanced);
         assert_eq!(a.groups[1].lanes[1].sub_prog, 30);
-        assert_eq!((a.cells[src].succ, a.groups[1].lanes[0].succ, a.groups[1].succ), (1., 1., 1.));
+        assert_eq!((a.cells[src].beta.succ, a.groups[1].lanes[0].beta.succ, a.groups[1].beta.succ), (1., 1., 1.));
         assert!(!expand(&mut a, found(3, 5)).advanced);
-        assert_eq!((a.cells[src].succ, a.groups[1].lanes[0].succ, a.groups[1].succ), (1.35, 1., 1.));
+        assert_eq!((a.cells[src].beta.succ, a.groups[1].lanes[0].beta.succ, a.groups[1].beta.succ), (1.35, 1., 1.));
         let mut rng = SmallRng::seed_from_u64(39);
         let picks = (0..1000).filter(|_| a.select_with_frontier(&mut rng, 1, 1.0) == 2).count();
         assert!(picks >= 800, "{picks}");
@@ -4202,8 +4007,7 @@ pub(crate) mod tests {
         let tree = crate::objective::Tree::load(r#"{"kind":"Root","children":[
             {"kind":"Stage","params":{"level":7,"rare_directives":["Tech::FastExit"]},
              "children":[{"kind":"BljSpeedTier"}]}]}"#).unwrap();
-        let mut a = mk_archive().with_lane_roles(&tree)
-            .with_milestone_masks(vec![0, 0, 1], vec![], vec![], vec![], vec![], vec![], vec![], vec![]);
+        let mut a = mk_archive().with_lenses(tree.lens_meta());
         for (i, speed) in [-500., 50_000., -4_000_000.].into_iter().enumerate() {
             let st = obrrt_core::St { level: 7, area: 1, forward_vel: speed, ..Default::default() };
             let key = tree.key(&st);
@@ -4489,16 +4293,7 @@ pub(crate) mod tests {
         let s = dummy_save();
         let mut a = Archive::new(&s, &s, vec![(0, 0, 0)], 0)
             .with_groups(vec![0, 1], true)
-            .with_milestone_masks(
-                vec![0, 0],
-                vec![false, false],
-                vec![false, false],
-                vec![false, false],
-                vec![false, true],
-                vec![false, false],
-                vec![None, None],
-                vec![None, Some(25)],
-            );
+            .with_lenses(vec![LensMeta::default(), stage(25)]);
         // BitFS (level 19) at 40 stars, 1 key, ddd=0, 6 red coins, 70 coins (bucket 7).
         let k = vec![
             (0, 0, (19 << 8) | 1),
@@ -4523,16 +4318,7 @@ pub(crate) mod tests {
         let s = dummy_save();
         let mut a = Archive::new(&s, &s, vec![(0, 0, 0)], 0)
             .with_groups(vec![0, 1], true)
-            .with_milestone_masks(
-                vec![0, 0],
-                vec![false, false],
-                vec![false, false],
-                vec![false, false],
-                vec![false, true],
-                vec![false, false],
-                vec![None, None],
-                vec![None, Some(10)],
-            );
+            .with_lenses(vec![LensMeta::default(), stage(10)]);
         let mk_key = |coins: i32| vec![(0, 0, (9 << 8) | 1), (0, 2, 20), (1, 0, 12345), (1, 9, coins)];
 
         // Insert 8 strictly non-dominated (coins, frames) pairs: (10,100), (20,120), ..., (80,240).
@@ -4574,16 +4360,7 @@ pub(crate) mod tests {
         let s = dummy_save();
         let mut a = Archive::new(&s, &s, vec![(0, 0, 0)], 0)
             .with_groups(vec![0, 1], true)
-            .with_milestone_masks(
-                vec![0, 0],
-                vec![false, false],
-                vec![false, false],
-                vec![false, false],
-                vec![false, true],
-                vec![false, false],
-                vec![None, None],
-                vec![None, Some(10)],
-            );
+            .with_lenses(vec![LensMeta::default(), stage(10)]);
         let mk_key = |coins: i32| vec![(0, 0, (9 << 8) | 1), (0, 2, 20), (1, 0, 12345), (1, 9, coins)];
         merge_one(&mut a, mk_found(mk_key(10), 99, 1, [0; 3], 8, false));
         merge_one(&mut a, mk_found(mk_key(45), 149, 1, [0; 3], 8, false));
@@ -4620,7 +4397,7 @@ pub(crate) mod tests {
         merge_one(&mut a, mk_found(k_src.clone(), 99, 1, [0; 3], 8, false));
         let src = a.find(&k_src).unwrap();
         let src_node = a.cells[src].node as usize;
-        let visits_before = a.cells[src].visits;
+        let visits_before = a.cells[src].beta.visits;
 
         // 1. Stale batch (wrong node ID): must return None with ZERO mutations to archive or visits.
         let stale_part = Rollout {
@@ -4636,7 +4413,7 @@ pub(crate) mod tests {
         assert!(a.merge_batch(src, vec![stale_part]).is_none());
         assert_eq!(a.nodes.len(), nodes_before, "stale batch must not insert any nodes");
         assert_eq!(a.cells.len(), cells_before, "stale batch must not insert any cells");
-        assert_eq!(a.cells[src].visits, visits_before, "stale batch must not credit src");
+        assert_eq!(a.cells[src].beta.visits, visits_before, "stale batch must not credit src");
 
         // 2. Fresh 2-part batch where part 0 improves `k_src` (changing `cells[src].node`!)
         //    and part 1 adds `k_end2`: BOTH parts must commit atomically and credit `src` ONCE!
@@ -4660,7 +4437,7 @@ pub(crate) mod tests {
         assert_eq!(merged.improved, 1);
         assert_eq!(merged.added, 1);
         assert!(a.find(&k_end2).is_some(), "part 1 must NOT be dropped after part 0 self-improved src");
-        assert!((a.cells[src].visits - (visits_before + 1.0)).abs() < 1e-6, "src must be credited once");
+        assert!((a.cells[src].beta.visits - (visits_before + 1.0)).abs() < 1e-6, "src must be credited once");
     }
 
     #[test]
@@ -4669,16 +4446,7 @@ pub(crate) mod tests {
         // obj 0 = Root, obj 1 = Stage (coin_pareto), obj 2 = StarCollect, obj 3 = Lens
         let mut a = Archive::new(&s, &s, vec![(0, 0, 0)], 0)
             .with_groups(vec![0, 1, 1, 1], true)
-            .with_milestone_masks(
-                vec![0, 0, 0, 0],
-                vec![false, false, true, false],
-                vec![false, false, false, false],
-                vec![false, false, false, false],
-                vec![false, true, false, false],
-                vec![false, false, false, true],
-                vec![None, None, None, None],
-                vec![None, Some(50), None, None],
-            );
+            .with_lenses(vec![LensMeta::default(), stage(50), role(LaneRole::StarCollect), role(LaneRole::Payoff)]);
         // 0c near regular star (StarCollect field 1 = 0): near_star_bonus must be 0 while coins < 100!
         let k_star0 = vec![(0, 0, (8 << 8) | 1), (0, 2, 62), (1, 0, 1), (1, 9, 0), (2, 1, 0)];
         // 0c in a BLJ Lens (Lens field 4 = 1): capped at 15 while coins < 100!
@@ -4711,17 +4479,12 @@ pub(crate) mod tests {
         // obj 0 = Root, obj 1 = Stage, obj 2 = ObjectCount(max_count=4), obj 3 = EyerokPunchEye(max_hp=8)
         let a = Archive::new(&s, &s, vec![(0, 0, 0)], 0)
             .with_groups(vec![0, 1, 1, 1], true)
-            .with_milestone_masks(
-                vec![0, 0, 1, 3],
-                vec![false, false, false, false],
-                vec![false, false, false, false],
-                vec![false, false, false, false],
-                vec![false, true, false, false],
-                vec![false, false, false, false],
-                vec![None, None, None, None],
-                vec![None, Some(50), None, None],
-            )
-            .with_countdown_bonuses(vec![None, None, Some(4), None], vec![None, None, None, Some(8)]);
+            .with_lenses(vec![
+                LensMeta::default(),
+                stage(50),
+                LensMeta { milestone_mask: 1, ..role(LaneRole::Countdown { max: 4 }) },
+                LensMeta { milestone_mask: 3, ..role(LaneRole::HpBoss { max: 8 }) },
+            ]);
         let mut a = a.fresh_like(&s, &s, vec![(0, 0, 0)], 0);
 
         let k_p4 = vec![(0, 0, (8 << 8) | 1), (0, 2, 60), (1, 0, 1), (2, 0, 4)];
@@ -4749,7 +4512,7 @@ pub(crate) mod tests {
         let s = dummy_save();
         // obj 0 = Root, obj 1 = Busy
         let mut a = Archive::new(&s, &s, vec![(0, 0, 0)], 0)
-            .with_busy_ids(vec![false, true]);
+            .with_lenses(vec![LensMeta::default(), role(LaneRole::Busy)]);
         a.trial_from = 0;
         let mut req = [0u8; 26];
         req[3] = 0x02; // CCM S2
@@ -4785,7 +4548,7 @@ pub(crate) mod tests {
         // WF S4 case: high-air grab 1f earlier (f=11200, fall=10 -> eff=11210) vs
         // lower-Y grab 1f later (f=11201, fall=5 -> eff=11206 < 11210).
         let mut a2 = Archive::new(&s, &s, vec![(0, 0, 0)], 0)
-            .with_busy_ids(vec![false, true]);
+            .with_lenses(vec![LensMeta::default(), role(LaneRole::Busy)]);
         a2.trial_from = 0;
         let mut req_wf = [0u8; 26];
         req_wf[1] = 0x08; // WF S4
@@ -4874,6 +4637,7 @@ pub(crate) mod tests {
 #[cfg(test)]
 mod v98_riding_harvest_tests {
     use super::*;
+    use super::tests::role;
     use crate::testutil::{obj, st, with_objects};
 
     /// v98 Fix 1: riding a shell with >= 8 live `bhvMovingYellowCoin` and < 100 coins
@@ -4936,7 +4700,7 @@ mod v98_riding_harvest_tests {
             save_budget: 0,
             remat_frames: REMAT_FRAMES,
             corridor: None,
-            stage_ids: vec![false, true],
+            lenses: vec![LensMeta::default(), role(LaneRole::Stage)],
             stage_max_frames: Vec::new(),
             stage_max_zone_frames: Vec::new(),
             enforce_stage_barriers: AtomicBool::new(false),
@@ -4998,7 +4762,7 @@ mod v98_riding_harvest_tests {
             a.credit(c_imp, &miss);
         }
         let lane = &a.groups[0].lanes[a.cells[c_imp].lane as usize];
-        assert!(lane.succ / lane.visits < 0.30, "discounted lane must cool down, got {}/{}", lane.succ, lane.visits);
+        assert!(lane.beta.succ / lane.beta.visits < 0.30, "discounted lane must cool down, got {}/{}", lane.beta.succ, lane.beta.visits);
 
         // 3. Median many-to-one warm-start: outlier (visits=500, p=0.99) cannot hijack median of 5 cells!
         let c_warm = a.add_cell(vec![(0, 0, 3)], &Found { pos: [200, 0, 0], wedges: 8, ..Default::default() }, 0, 10);
@@ -5006,8 +4770,8 @@ mod v98_riding_harvest_tests {
         samples.insert(c_warm, vec![(4.0, 0.10), (6.0, 0.20), (8.0, 0.25), (10.0, 0.30), (500.0, 0.99)]);
         let n = a.apply_median_warm_posteriors(&samples);
         assert_eq!(n, 1);
-        assert!((a.cells[c_warm].visits - 8.0).abs() < 1e-5, "median visits=8.0, got {}", a.cells[c_warm].visits);
-        assert!((a.cells[c_warm].succ - 2.0).abs() < 1e-5, "median succ=8*0.25=2.0, got {}", a.cells[c_warm].succ);
+        assert!((a.cells[c_warm].beta.visits - 8.0).abs() < 1e-5, "median visits=8.0, got {}", a.cells[c_warm].beta.visits);
+        assert!((a.cells[c_warm].beta.succ - 2.0).abs() < 1e-5, "median succ=8*0.25=2.0, got {}", a.cells[c_warm].beta.succ);
     }
 
     #[test]
@@ -5016,16 +4780,16 @@ mod v98_riding_harvest_tests {
         let mut a = Archive::new(&dummy, &dummy, vec![(0, 0, 0)], 0);
         let c0 = a.add_cell(vec![(0, 0, 1)], &Found { pos: [0, 0, 0], wedges: 8, ..Default::default() }, 0, 10);
         let lane_idx = a.cells[c0].lane as usize;
-        // Empty-space novelty/improvement from a GA-fallback pellet does NOT inflate lane.succ.
+        // Empty-space novelty/improvement from a GA-fallback pellet does NOT inflate the lane's successes.
         let m_sprawl = Merged { changed: 2, added: 1, improved: 1, advanced: false };
         a.credit_inner(c0, &m_sprawl, false);
-        assert_eq!(a.groups[0].lanes[lane_idx].visits, 1.0);
-        assert_eq!(a.groups[0].lanes[lane_idx].succ, 0.0);
+        assert_eq!(a.groups[0].lanes[lane_idx].beta.visits, 1.0);
+        assert_eq!(a.groups[0].lanes[lane_idx].beta.succ, 0.0);
         // Real milestone advance STILL earns lane credit even on fallback.
         let m_adv = Merged { changed: 1, added: 1, improved: 0, advanced: true };
         a.credit_inner(c0, &m_adv, false);
-        assert_eq!(a.groups[0].lanes[lane_idx].visits, 2.0);
-        assert_eq!(a.groups[0].lanes[lane_idx].succ, 1.0);
+        assert_eq!(a.groups[0].lanes[lane_idx].beta.visits, 2.0);
+        assert_eq!(a.groups[0].lanes[lane_idx].beta.succ, 1.0);
     }
 
     #[test]
@@ -5033,17 +4797,17 @@ mod v98_riding_harvest_tests {
         let dummy = super::tests::dummy_save();
         let mut a = Archive::new(&dummy, &dummy, vec![(0, 0, 0)], 0);
         let src = a.add_cell(vec![(0, 0, 0)], &Found { wedges: 8, ..Default::default() }, 0, 100);
-        a.cells[src].visits = 10.0;
-        a.cells[src].succ = 8.0;
-        a.cells[src].a0 = 1.0;
-        a.cells[src].b0 = 1.0;
+        a.cells[src].beta.visits = 10.0;
+        a.cells[src].beta.succ = 8.0;
+        a.cells[src].beta.a0 = 1.0;
+        a.cells[src].beta.b0 = 1.0;
         let inflated_p = a.cells[src].p();
         assert!(inflated_p > 0.70, "setup: parent p={inflated_p:.2} should be inflated");
 
         let lane_idx = a.cells[src].lane as usize;
         let group_idx = a.cells[src].group as usize;
-        a.groups[group_idx].lanes[lane_idx].visits = 50.0;
-        a.groups[group_idx].lanes[lane_idx].succ = 13.0;
+        a.groups[group_idx].lanes[lane_idx].beta.visits = 50.0;
+        a.groups[group_idx].lanes[lane_idx].beta.succ = 13.0;
 
         let rate = a.lane_base_rate(group_idx, lane_idx);
         assert!((rate - 0.26).abs() < 0.01, "lane_base_rate={rate:.3}, expected ~0.26");
@@ -5065,11 +4829,11 @@ mod v98_riding_harvest_tests {
         let default_rate = a.lane_base_rate(99, 99);
         assert!((default_rate - 0.25).abs() < 1e-6, "missing lane should default to 0.25");
 
-        a.groups[group_idx].lanes[lane_idx].visits = 20.0;
-        a.groups[group_idx].lanes[lane_idx].succ = 18.0;
+        a.groups[group_idx].lanes[lane_idx].beta.visits = 20.0;
+        a.groups[group_idx].lanes[lane_idx].beta.succ = 18.0;
         assert!(a.lane_base_rate(group_idx, lane_idx) <= 0.50 + 1e-6);
 
-        a.groups[group_idx].lanes[lane_idx].succ = 0.1;
+        a.groups[group_idx].lanes[lane_idx].beta.succ = 0.1;
         assert!(a.lane_base_rate(group_idx, lane_idx) >= 0.05 - 1e-6);
     }
 }
@@ -5077,7 +4841,7 @@ mod v98_riding_harvest_tests {
 /// Regression tests of the core audit's P0 findings.
 #[cfg(test)]
 mod p0_tests {
-    use super::tests::{dummy_save, keyed_coins};
+    use super::tests::{dummy_save, keyed_coins, role, stage};
     use super::*;
     use rand::SeedableRng;
     use rand::rngs::SmallRng;
@@ -5105,10 +4869,7 @@ mod p0_tests {
         let s = dummy_save();
         Archive::new(&s, &s, vec![(0, 0, 0)], 0)
             .with_groups(vec![0, 1, 2], true)
-            .with_milestone_masks(
-                vec![0; 3], vec![], vec![], vec![], vec![false, true, true], vec![], vec![],
-                vec![None, Some(bonus[0]), Some(bonus[1])],
-            )
+            .with_lenses(vec![LensMeta::default(), stage(bonus[0]), stage(bonus[1])])
     }
 
     #[test]
@@ -5155,10 +4916,10 @@ mod p0_tests {
         let src = put(&mut a, at(0, 5).remove(0), 10);
         let expand = |a: &mut Archive, f| {
             let (c, g) = (&a.cells[src], &a.groups[1]);
-            let before = (c.succ, g.lanes[c.lane as usize].succ, g.succ);
+            let before = (c.beta.succ, g.lanes[c.lane as usize].beta.succ, g.beta.succ);
             let m = a.merge_batch(src, vec![rollout(a, src, a.cells[src].node as usize, f)]).unwrap();
             let (c, g) = (&a.cells[src], &a.groups[1]);
-            let gain = (c.succ - before.0, g.lanes[c.lane as usize].succ - before.1);
+            let gain = (c.beta.succ - before.0, g.lanes[c.lane as usize].beta.succ - before.1);
             (m.added, m.advanced, gain)
         };
         assert_eq!(expand(&mut a, at(1, 5)), (1, false, (SIDEWAYS_CREDIT, LANE_SIDEWAYS_CREDIT)));
@@ -5175,10 +4936,7 @@ mod p0_tests {
         // obj 1 = Stage, obj 2 = Boss (field 4 = HP). Root field 5 = holding.
         let mut a = Archive::new(&s, &s, vec![(0, 0, 0)], 0)
             .with_groups(vec![0, 1, 1], true)
-            .with_milestone_masks(
-                vec![0, 0, 1 << 4], vec![], vec![false, false, true], vec![], vec![false, true, false], vec![],
-                vec![None; 3], vec![None, Some(10), None],
-            );
+            .with_lenses(vec![LensMeta::default(), stage(10), LensMeta { milestone_mask: 1 << 4, ..role(LaneRole::Boss) }]);
         // Grab at HP 3, hit, grab at HP 2, hit, grab at HP 1, kill.
         let lanes: Vec<(i32, u32)> = [(1, 3), (0, 2), (1, 2), (0, 1), (1, 1), (0, 0)]
             .into_iter()
@@ -5204,7 +4962,7 @@ mod p0_tests {
         let new = |x| vec![found(vec![(0, 0, x)], 1)];
         let parts = vec![rollout(&a, src, child, new(2))];
         let m = a.merge_batch_for(src, src, parts, true).expect("a detached anchor is not stale");
-        assert_eq!((m.added, a.stale, a.cells[src].visits), (1, 0, 1.0));
+        assert_eq!((m.added, a.stale, a.cells[src].beta.visits), (1, 0, 1.0));
         let c = a.find(&[(0, 0, 2)]).expect("its cell is in the archive");
         assert_eq!((a.cells[c].frames, a.nodes[a.cells[c].node as usize].parent), (16, child as i32));
 
@@ -5220,9 +4978,7 @@ mod p0_tests {
         let s = dummy_save();
         Archive::new(&s, &s, vec![(0, 0, 0)], 0)
             .with_groups(vec![0, 1], true)
-            .with_milestone_masks(
-                vec![0; 2], vec![], vec![], vec![], vec![false, true], vec![], vec![], vec![None, Some(10)],
-            )
+            .with_lenses(vec![LensMeta::default(), stage(10)])
     }
 
     fn coins(c: i32) -> Vec<Entry> {
@@ -5304,7 +5060,7 @@ mod p0_tests {
         assert_eq!(a.next_pending_busy(0, 0), None);
         // A faster star dance: `visits` keeps a quarter, but it needs its own press.
         assert_eq!(put(&mut a, busy(dance, 1), 90), b);
-        assert!(a.cells[b].visits > 0.0 && !a.cells[b].pressed);
+        assert!(a.cells[b].beta.visits > 0.0 && !a.cells[b].pressed);
         assert_eq!(a.next_pending_busy(0, 0), Some(b));
         assert_eq!(a.pending_busy.iter().filter(|&&i| i == b as u32).count(), 1);
         let mut rng = SmallRng::seed_from_u64(3);
@@ -5361,10 +5117,10 @@ mod p0_tests {
             l.cells = vec![0];
             l
         };
-        dead.visits = 200.0;
+        dead.beta.visits = 200.0;
         let mut healthy = Lane::new(0, 0);
         healthy.cells = (0..100).collect();
-        (healthy.visits, healthy.succ) = (200.0, 60.0);
+        (healthy.beta.visits, healthy.beta.succ) = (200.0, 60.0);
         let mut rng = SmallRng::seed_from_u64(7);
         for _ in 0..2000 {
             assert!(dead.sample(&mut rng) < healthy.sample(&mut rng));
@@ -5401,21 +5157,21 @@ mod p0_tests {
     fn new_cells_take_their_prior_from_the_lane_they_land_in() {
         // Root field 3 separates the lanes.
         let mut a = two_stages([0, 0]);
-        a.milestone_masks[0] = 1 << 3;
+        a.lenses[0].milestone_mask = 1 << 3;
         let key = |lane, x| vec![(0, 0, x), (0, 3, lane)];
         let src = put(&mut a, found(key(0, 0), 1), 10);
         let l0 = a.cells[src].lane as usize;
-        (a.groups[1].lanes[l0].visits, a.groups[1].lanes[l0].succ) = (50.0, 1.0);
+        (a.groups[1].lanes[l0].beta.visits, a.groups[1].lanes[l0].beta.succ) = (50.0, 1.0);
         let from_src = |a: &mut Archive, key: Vec<Entry>| {
             let parts = vec![rollout(a, src, a.cells[src].node as usize, vec![found(key.clone(), 1)])];
             a.merge_batch(src, parts).unwrap();
             a.find(&key).unwrap()
         };
-        let prior = |a: &Archive, i: usize| a.cells[i].a0 / (a.cells[i].a0 + a.cells[i].b0);
+        let prior = |a: &Archive, i: usize| a.cells[i].beta.a0 / (a.cells[i].beta.a0 + a.cells[i].beta.b0);
         let first = from_src(&mut a, key(1, 1));
         assert!((prior(&a, first) - LANE_RATE_UNKNOWN).abs() < 1e-6, "a new lane starts at the default, not at 0.05");
         let l1 = a.cells[first].lane as usize;
-        (a.groups[1].lanes[l1].visits, a.groups[1].lanes[l1].succ) = (50.0, 20.0);
+        (a.groups[1].lanes[l1].beta.visits, a.groups[1].lanes[l1].beta.succ) = (50.0, 20.0);
         let second = from_src(&mut a, key(1, 2));
         assert!((prior(&a, second) - 0.4).abs() < 1e-6, "{}", prior(&a, second));
     }
@@ -5430,11 +5186,11 @@ mod p0_tests {
             let parts = vec![rollout(&a, near, a.cells[near].node as usize, hit.into_iter().collect())];
             a.merge_batch_for(selected[job as usize % 4], near, parts, false).unwrap();
         }
-        let visits: f32 = selected.iter().map(|&i| a.cells[i].visits).sum();
+        let visits: f32 = selected.iter().map(|&i| a.cells[i].beta.visits).sum();
         assert_eq!(visits, 100.0, "one visit per job, all on sampled arms");
-        assert!((a.cells[selected[0]].succ - 25.0 * SIDEWAYS_CREDIT).abs() < 1e-3, "with the outcome of the snapped run");
-        assert_eq!(a.cells[selected[1]].succ, 0.0);
-        assert_eq!((a.cells[near].visits, a.cells[near].succ), (0.0, 0.0), "it won no draw");
+        assert!((a.cells[selected[0]].beta.succ - 25.0 * SIDEWAYS_CREDIT).abs() < 1e-3, "with the outcome of the snapped run");
+        assert_eq!(a.cells[selected[1]].beta.succ, 0.0);
+        assert_eq!((a.cells[near].beta.visits, a.cells[near].beta.succ), (0.0, 0.0), "it won no draw");
         assert_eq!(a.cells[near].snaps, 100.0, "but the next snaps spread away from it");
     }
 

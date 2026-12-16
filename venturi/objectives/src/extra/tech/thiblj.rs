@@ -942,6 +942,9 @@ impl Objective for ThiBlj {
     fn kind(&self) -> &'static str {
         "Tech::ThiBlj"
     }
+    fn allows_spatial_snap(&self) -> bool {
+        false
+    }
 
     fn key(&self) -> String {
         format!("Tech::ThiBlj {}", self.spot.name)

@@ -239,6 +239,9 @@ impl Objective for RngSteer {
     fn kind(&self) -> &'static str {
         "Inverse::RngSteer"
     }
+    fn allows_spatial_snap(&self) -> bool {
+        false
+    }
     fn key(&self) -> String {
         format!("{}:{:?}:{:?}", self.kind(), self.zone, self.ttc)
     }

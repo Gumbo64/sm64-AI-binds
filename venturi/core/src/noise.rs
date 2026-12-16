@@ -1,6 +1,6 @@
 //! Random inputs for genetic searches, with a choice of how frames correlate.
 //!
-//! Every kind keeps the per-frame distribution of [`crate::util::random_gamepad`]
+//! Every kind keeps the per-frame distribution of [`random_gamepad`]
 //! (stick axes uniform in -128..=127, A, B and Z each pressed 4% of frames);
 //! they differ only in how one frame relates to the next.
 
@@ -9,7 +9,7 @@ use rand::rngs::SmallRng;
 use sm64_binds::GamePad;
 use sm64_binds::buttons::{A_BUTTON, B_BUTTON, Z_TRIG};
 
-/// [`crate::util::random_gamepad`] on a seeded generator.
+/// One frame of white noise: uniform stick, A, B and Z each pressed 4% of the time.
 pub fn random_gamepad(rng: &mut SmallRng) -> GamePad {
     let stick_x = rng.random_range(-128..=127);
     let stick_y = rng.random_range(-128..=127);

@@ -353,7 +353,7 @@ impl PortState {
                     PortFieldValue::U32(CastleFloor::from_level_area(level, area) as u32)
                 }
                 PortField::CoursePainting => {
-                    let c = if matches!(level, 6 | 16 | 26) {
+                    let c = if obrrt_core::is_hub_level(level) {
                         self.exit_from_level
                     } else {
                         level
@@ -1088,9 +1088,9 @@ impl Segment {
         let exit_from_level = self.sets_exit_from_level.unwrap_or_else(|| {
             let entry_lv = (self.entry_zone >> 8) as u16;
             let exit_lv = (self.exit_zone >> 8) as u16;
-            if matches!(exit_lv, 6 | 16 | 26) && !matches!(entry_lv, 6 | 16 | 26) {
+            if obrrt_core::is_hub_level(exit_lv) && !obrrt_core::is_hub_level(entry_lv) {
                 entry_lv
-            } else if !matches!(exit_lv, 6 | 16 | 26) {
+            } else if !obrrt_core::is_hub_level(exit_lv) {
                 0
             } else {
                 cur.exit_from_level
@@ -1629,9 +1629,9 @@ pub fn extract_segments_from_trace(
     for (i, s) in states.iter().enumerate() {
         if i > 0 {
             let prev_lv = states[i - 1].level;
-            if matches!(s.level, 6 | 16 | 26) && !matches!(prev_lv, 6 | 16 | 26) {
+            if obrrt_core::is_hub_level(s.level) && !obrrt_core::is_hub_level(prev_lv) {
                 last_exit_lv = prev_lv;
-            } else if !matches!(s.level, 6 | 16 | 26) {
+            } else if !obrrt_core::is_hub_level(s.level) {
                 last_exit_lv = 0;
             }
         }

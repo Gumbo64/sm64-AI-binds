@@ -236,6 +236,9 @@ impl Objective for ReachSpot {
             SpotKind::HiddenStar => "Mission::ReachHiddenStar",
         }
     }
+    fn stay_in_lane_on_snap(&self, _red_coins: bool) -> bool {
+        matches!(self.spot.kind, SpotKind::RedCoinStar | SpotKind::HiddenStar)
+    }
     fn key(&self) -> String {
         format!("Mission {}-{} ({})", self.spot.course, self.spot.index, self.spot.name)
     }
@@ -714,6 +717,9 @@ impl Objective for SecretTour {
     fn kind(&self) -> &'static str {
         "Secrets::Tour"
     }
+    fn stay_in_lane_on_snap(&self, _red_coins: bool) -> bool {
+        true
+    }
     fn key(&self) -> String {
         format!("SecretTour {}-{}", self.spot.course, self.spot.index)
     }
@@ -1015,6 +1021,9 @@ impl Objective for BowserCourse {
     }
     fn kind(&self) -> &'static str {
         "Mission::BowserCourse"
+    }
+    fn stay_in_lane_on_snap(&self, red_coins: bool) -> bool {
+        red_coins
     }
     fn key(&self) -> String {
         format!("BowserCourse L{}", self.level)

@@ -347,6 +347,9 @@ impl Objective for MipsDoor1Clip {
         obrrt_core::DenseKeep::Every { n: 2, air: true }
     }
     fn kind(&self) -> &'static str { "Tech::MipsDoor1Clip" }
+    fn stay_in_lane_on_snap(&self, _red_coins: bool) -> bool {
+        true
+    }
     fn key(&self) -> String { "Tech::MipsDoor1Clip".into() }
     fn obj_weight(&self, b: &St) -> f64 {
         if Self::applies(b) { if b.holding { 32.0 } else { 20.0 } } else { 0.0 }
@@ -465,6 +468,9 @@ impl Objective for MipsClip {
         obrrt_core::DenseKeep::Every { n: 2, air: true }
     }
     fn kind(&self) -> &'static str { "Tech::MipsClip" }
+    fn stay_in_lane_on_snap(&self, _red_coins: bool) -> bool {
+        true
+    }
     fn key(&self) -> String { "Tech::MipsClip".into() }
     fn obj_weight(&self, b: &St) -> f64 {
         if Self::applies(b) { if b.holding { 30.0 } else { 18.0 } } else { 0.0 }

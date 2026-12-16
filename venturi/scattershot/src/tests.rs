@@ -875,3 +875,48 @@ fn port_field_stitch_mode_and_port_key_projection_round_trip() {
     assert!(mode_mid.is_soft());
     assert!(pk_mid.get(&PortField::SoftLens(3)).is_some());
 }
+
+/// The archive reads these instead of lens kind names; a gate must not hide them.
+#[test]
+fn lenses_declare_their_lane_role_and_milestones() {
+    use crate::objective::LaneRole::*;
+    let cases = [
+        ("Stage", r#""level": 9"#, Stage),
+        ("Lens", r#""center": [0, 0, 0], "radius": 100"#, Payoff),
+        ("StarCollect", "", StarCollect),
+        ("HeartSpin", "", Ordinary),
+        ("PurpleSwitchPress", "", Switch),
+        ("CapSwitchPress", "", Ordinary),
+        ("Busy", "", Busy),
+        ("Boss", r#""bhv": "bhvBowser""#, Boss),
+        ("EyerokPunchEye", "", HpBoss { max: 8 }),
+        ("WigglerStomp", "", HpBoss { max: 4 }),
+        ("WhompKingPound", "", HpBoss { max: 3 }),
+        ("BigBooHit", "", HpBoss { max: 3 }),
+        ("ObjectCount", r#""bhv": ["bhvBoo"]"#, Countdown { max: 8 }),
+        ("ObjectCount", r#""bhv": ["bhvBoo"], "max_count": 99"#, Countdown { max: 32 }),
+        ("BljSpeedTier", "", SpeedTier),
+        ("BitFSBullySpeedTier", "", SpeedTier),
+        ("BitFSDryTiltExit", "", ExitTier),
+        ("BitFSSquishSite", "", Site),
+        ("DeathWarp", r#""zones": [[4, 1]]"#, DeathWarp),
+    ];
+    for (kind, params, role) in cases {
+        let gated = format!("{params}{}\"gate_min_stars\": 1", if params.is_empty() { "" } else { ", " });
+        let metas = [params, &gated].map(|p| {
+            let t = Tree::load(&format!(r#"{{"kind": "Root", "children": [{{"kind": "{kind}", "params": {{{p}}}}}]}}"#)).unwrap();
+            t.lens_meta()[1]
+        });
+        assert_eq!(metas[0].role, role, "{kind}");
+        assert_eq!(metas[0], metas[1], "{kind} behind a gate");
+    }
+    let mask = |kind: &str, params: &str| {
+        let t = Tree::load(&format!(r#"{{"kind": "Root", "children": [{{"kind": "{kind}", "params": {params}}}]}}"#)).unwrap();
+        let fields = t.insts[1].fields.clone();
+        let m = t.lens_meta()[1].milestone_mask;
+        fields.into_iter().enumerate().filter(|(i, _)| m >> i & 1 == 1).map(|(_, f)| f).collect::<Vec<_>>()
+    };
+    assert_eq!(mask("Side", r#"{"point": [0, 0, 0], "normal": [1, 0, 0], "radius": 9}"#), ["side"]);
+    assert!(mask("ClockHand", "{}").is_empty());
+    assert_eq!(mask("Lens", r#"{"center": [0, 0, 0], "radius": 100}"#), ["payoff", "caught", "y_tier"]);
+}

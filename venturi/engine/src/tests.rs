@@ -6,7 +6,7 @@ use rand::rngs::SmallRng;
 use sm64_binds::SaveState;
 
 use crate::archive::{Archive, Found, Rollout};
-use crate::objective::{Cx, Inst, Key, Objective, Tree};
+use crate::objective::{Cx, Inst, Key, LaneRole, LensMeta, Objective, Tree};
 
 fn st(pos: [f32; 3], fv: f32, level: u16, area: u8, keys: u8) -> St {
     St {
@@ -125,18 +125,18 @@ fn rollout(src: usize, a: &Archive, keys: &[i32]) -> Rollout {
 fn bayes() {
     let mut a = archive();
     // A new cell beside the source: sideways credit.
-    (a.cells[0].visits, a.cells[0].succ) = (10.0, 8.0);
+    (a.cells[0].beta.visits, a.cells[0].beta.succ) = (10.0, 8.0);
     assert!(a.merge(rollout(0, &a, &[1])).changed > 0);
-    assert_eq!((a.cells[0].visits, a.cells[0].succ), (11.0, 8.0 + crate::archive::SIDEWAYS_CREDIT));
+    assert_eq!((a.cells[0].beta.visits, a.cells[0].beta.succ), (11.0, 8.0 + crate::archive::SIDEWAYS_CREDIT));
     // v145: prior comes from lane base rate (default 0.25 for cold lane), not parent.p()
-    assert_eq!((a.cells[1].a0, a.cells[1].b0), (0.5, 1.5));
+    assert_eq!((a.cells[1].beta.a0, a.cells[1].beta.b0), (0.5, 1.5));
     // A faster source earns credit without changing any other cell.
     a.cells[1].frames = 100;
     let mut r = rollout(1, &a, &[1]);
     r.frames = 0;
     assert_eq!(a.merge(r).changed, 0);
     let c = &a.cells[1];
-    assert_eq!((c.visits, c.succ, c.frames), (1.0, 1.0, 1));
+    assert_eq!((c.beta.visits, c.beta.succ, c.frames), (1.0, 1.0, 1));
     // Improving another cell also increments changed.
     a.cells[0].frames = 50;
     assert!(a.merge(rollout(1, &a, &[0])).changed > 0);
@@ -146,11 +146,11 @@ fn bayes() {
 fn thompson_prefers_success() {
     let mut a = archive();
     a.merge(rollout(0, &a, &[1, 2]));
-    (a.cells[0].visits, a.cells[0].succ) = (20.0, 0.0);
-    a.cells[1].visits = 20.0;
-    a.cells[1].succ = 18.0;
-    a.cells[2].visits = 20.0;
-    a.cells[2].succ = 1.0;
+    (a.cells[0].beta.visits, a.cells[0].beta.succ) = (20.0, 0.0);
+    a.cells[1].beta.visits = 20.0;
+    a.cells[1].beta.succ = 18.0;
+    a.cells[2].beta.visits = 20.0;
+    a.cells[2].beta.succ = 1.0;
     let mut rng = SmallRng::seed_from_u64(1);
     let n = (0..1000).filter(|_| a.select(&mut rng, 256) == 1).count();
     assert!(n > 900, "{n}");
@@ -160,23 +160,23 @@ fn thompson_prefers_success() {
 fn replacement_resets_evidence() {
     let mut a = archive();
     a.merge(rollout(0, &a, &[1]));
-    let (v0, s0) = (a.cells[0].visits, a.cells[0].succ);
+    let (v0, s0) = (a.cells[0].beta.visits, a.cells[0].beta.succ);
     // Creation shrinks nothing: the source keeps its evidence (plus this visit).
     a.merge(rollout(0, &a, &[2]));
-    assert_eq!((a.cells[0].visits, a.cells[0].succ), (v0 + 1.0, s0 + crate::archive::SIDEWAYS_CREDIT));
+    assert_eq!((a.cells[0].beta.visits, a.cells[0].beta.succ), (v0 + 1.0, s0 + crate::archive::SIDEWAYS_CREDIT));
     // Cell 1 gathers evidence, then cell 2 finds a faster path to it.
-    (a.cells[1].visits, a.cells[1].succ, a.cells[1].frames) = (8.0, 4.0, 100);
-    (a.cells[2].visits, a.cells[2].succ) = (6.0, 6.0);
+    (a.cells[1].beta.visits, a.cells[1].beta.succ, a.cells[1].frames) = (8.0, 4.0, 100);
+    (a.cells[2].beta.visits, a.cells[2].beta.succ) = (6.0, 6.0);
     assert_eq!(a.replaced, 0);
     assert!(a.merge(rollout(2, &a, &[1])).changed > 0);
     let c = &a.cells[1];
-    assert_eq!((c.visits, c.succ, c.frames, a.replaced), (2.0, 1.0, 2, 1));
+    assert_eq!((c.beta.visits, c.beta.succ, c.frames, a.replaced), (2.0, 1.0, 2, 1));
     // v145: prior comes from the source lane's observed rate, not cell 2's posterior.
     let lane_idx = a.cells[2].lane as usize;
     let group_idx = a.cells[2].group as usize;
     let m = a.lane_base_rate(group_idx, lane_idx);
-    assert!((c.a0 - 2.0 * m).abs() < 1e-6 && (c.b0 - 2.0 * (1.0 - m)).abs() < 1e-6,
-        "v145: prior a0={} b0={} should match lane rate m={m}", c.a0, c.b0);
+    assert!((c.beta.a0 - 2.0 * m).abs() < 1e-6 && (c.beta.b0 - 2.0 * (1.0 - m)).abs() < 1e-6,
+        "v145: prior a0={} b0={} should match lane rate m={m}", c.beta.a0, c.beta.b0);
 }
 
 #[test]
@@ -354,7 +354,7 @@ fn two_groups(n: usize, m: usize, grouped: bool) -> Archive {
     for (group, count) in [(1u16, n), (2, m)] {
         for _ in 0..count {
             let i = a.cells.len();
-            a.cells.push(crate::archive::Cell { key: vec![(0, 1, i as i32)].into(), node: 0, frames: 10, visits: 0.0, succ: 0.0, a0: 1.0, b0: 1.0, group, busy: false, pos: [0; 3], lane: 0, wedges: 8, lava_boost: false, damaged: false, dominated: false, coins: 0, pareto_coins: 0, star_set: 0, caps: 0, ttc_speed: 0, act: 0, rng_seed: 0, gt_mod64: 0, fight_phase: None, stage_prog: 0, pressed: false, thinned: false, snaps: 0.0 });
+            a.cells.push(crate::archive::Cell { key: vec![(0, 1, i as i32)].into(), node: 0, frames: 10, beta: Default::default(), group, busy: false, pos: [0; 3], lane: 0, wedges: 8, lava_boost: false, damaged: false, dominated: false, coins: 0, pareto_coins: 0, star_set: 0, caps: 0, ttc_speed: 0, act: 0, rng_seed: 0, gt_mod64: 0, fight_phase: None, stage_prog: 0, pressed: false, thinned: false, snaps: 0.0 });
             a.groups[group as usize].cells.push(i as u32);
         }
     }
@@ -394,26 +394,26 @@ fn group_reward_needs_new_ground() {
     // Root (group 0) reaches a new cell in group 1: a later group, so progress.
     let r = roll(&a, 0, vec![found(10, 1, 0)]);
     a.merge(r);
-    assert_eq!((a.groups[0].visits, a.groups[0].succ), (1.0, 1.0));
+    assert_eq!((a.groups[0].beta.visits, a.groups[0].beta.succ), (1.0, 1.0));
     assert_eq!(a.groups[1].cells, vec![1]);
     // From that cell (group 1): a new cell in its own group is only sideways.
     let r = roll(&a, 1, vec![found(11, 1, 0)]);
     a.merge(r);
-    assert_eq!((a.groups[1].visits, a.groups[1].succ), (1.0, 0.0));
+    assert_eq!((a.groups[1].beta.visits, a.groups[1].beta.succ), (1.0, 0.0));
     // A new cell in an earlier group does not.
     let r = roll(&a, 1, vec![found(12, 0, 0)]);
     a.merge(r);
-    assert_eq!((a.groups[1].visits, a.groups[1].succ), (2.0, 0.0));
+    assert_eq!((a.groups[1].beta.visits, a.groups[1].beta.succ), (2.0, 0.0));
     // Nor does only improving a known cell, though the cell itself counts that as a success.
     let (cell, frames) = (a.find(&[(0, 0, 11)]).unwrap(), 1);
     a.cells[cell].frames = 1000;
     let mut r = roll(&a, 1, vec![found(11, 1, 0)]);
     r.frames = 0;
-    let before = a.cells[1].succ;
+    let before = a.cells[1].beta.succ;
     a.merge(r);
     assert!(a.cells[cell].frames <= frames + 1);
-    assert_eq!((a.groups[1].visits, a.groups[1].succ), (3.0, 0.0));
-    assert_eq!(a.cells[1].succ, before + 1.0);
+    assert_eq!((a.groups[1].beta.visits, a.groups[1].beta.succ), (3.0, 0.0));
+    assert_eq!(a.cells[1].beta.succ, before + 1.0);
     // best_frames tracks the fewest in the group.
     assert_eq!(a.groups[1].best_frames, a.cells.iter().filter(|c| c.group == 1).map(|c| c.frames).min().unwrap());
 }
@@ -522,9 +522,9 @@ fn a_rollout_from_a_source_replaced_in_the_same_batch() {
     // Default: B is dropped (it started from the slower state), with no credit,
     // and the old node's save, now unused, is freed with the batch.
     let (mut a, b, old) = setup(false);
-    let visits = a.cells[1].visits;
+    let visits = a.cells[1].beta.visits;
     assert_eq!(a.merge(b).changed, 0);
-    assert_eq!((a.stale, a.cells[1].visits), (1, visits));
+    assert_eq!((a.stale, a.cells[1].beta.visits), (1, visits));
     assert_eq!(a.find(&[(0, 0, 2)]), None);
     a.free_pending();
     assert!(!a.has_save(old));
@@ -765,14 +765,14 @@ fn merge_in_parts_credits_once() {
     // Two parts from one source = one expansion: one visit, summed counts.
     let mut a = archive();
     a.merge(rollout(0, &a, &[1]));
-    let (v0, s0) = (a.cells[0].visits, a.cells[0].succ);
+    let (v0, s0) = (a.cells[0].beta.visits, a.cells[0].beta.succ);
     a.cells[1].frames = 100;
     let mut m = crate::archive::Merged::default();
     m.add(&a.merge_part(rollout(0, &a, &[2, 3])).unwrap());
     m.add(&a.merge_part(rollout(0, &a, &[1])).unwrap());
     a.credit(0, &m);
     assert_eq!((m.added, m.improved, m.changed), (2, 1, 3));
-    assert_eq!((a.cells[0].visits, a.cells[0].succ), (v0 + 1.0, s0 + 1.0));
+    assert_eq!((a.cells[0].beta.visits, a.cells[0].beta.succ), (v0 + 1.0, s0 + 1.0));
     assert_eq!(a.replaced, 1);
 }
 
@@ -1394,7 +1394,7 @@ fn ending_export_trial_goal_and_cannon_busy7_lane() {
     //    and NEVER picks Castle front door (16.1 busy, y=900) or JRB (12.1)!
     let mut a = archive()
         .with_groups(vec![0, 1, 2], true)
-        .with_busy_ids(vec![false, true, false]);
+        .with_lenses(vec![LensMeta::default(), LensMeta { role: LaneRole::Busy, ..Default::default() }, LensMeta::default()]);
     let f_door = Found {
         key: vec![(0, 0, (16 << 8) | 1), (0, 1, 2), (0, 2, 120), (1, 0, 1)],
         t: 5,
@@ -1483,7 +1483,7 @@ fn busy_grounds_118_star_is_not_the_ending_and_never_beats_120_grand_star() {
     assert!(!TrialGoal::parse("stars:118@16.1").unwrap().met_cell(&k118, true, p118, &z, 0, 0, 0));
     assert!(TrialGoal::parse("ending").unwrap().met_cell(&k120_peach, true, [0, 8000, 0], &z, 0, 0, 0));
 
-    let mut a = archive().with_groups(vec![0, 1, 2], true).with_busy_ids(vec![false, true, false]);
+    let mut a = archive().with_groups(vec![0, 1, 2], true).with_lenses(vec![LensMeta::default(), LensMeta { role: LaneRole::Busy, ..Default::default() }, LensMeta::default()]);
     let f118 = Found { key: k118, t: 30, group: 2, busy: true, zone: (16 << 8) | 1, pos: p118, wedges: 8, ..Default::default() };
     let f_gs = Found { key: k120_gs, t: 40, group: 2, zone: (34 << 8) | 1, pos: [0, 307, 0], wedges: 8, ..Default::default() };
     a.merge(Rollout { src: 0, node: 0, frames: 0, p: 0.5, inputs: vec![sm64_binds::GamePad::new(0, 0, 0); 45], found: vec![f118, f_gs] });
@@ -1610,7 +1610,7 @@ fn cli_native_search_flags_parse_into_typed_config() {
     assert_eq!(a.corridor, Some(600.0));
 
     // Flags populate Config directly; no env is read (get_env always None).
-    let (c, w) = crate::run::config_from_args(&a, sm64_ai::noise::Variant::named("pink").unwrap(), &|_| None).unwrap();
+    let (c, w) = crate::run::config_from_args(&a, obrrt_core::noise::Variant::named("pink").unwrap(), &|_| None).unwrap();
     assert!(w.is_empty(), "{w:?}");
     assert_eq!(c.trial_from, 23478);
     assert_eq!((c.speed.from_frame, c.speed.to_frame), (50000, 60000));
@@ -1623,7 +1623,7 @@ fn cli_native_search_flags_parse_into_typed_config() {
     assert_eq!(c.save_budget_mb, crate::archive::DEFAULT_SAVE_BUDGET_MB);
 
     let flat = cli(&["a.json", "--select", "flat"]).unwrap();
-    let (c, _) = crate::run::config_from_args(&flat, sm64_ai::noise::Variant::named("pink").unwrap(), &|_| None).unwrap();
+    let (c, _) = crate::run::config_from_args(&flat, obrrt_core::noise::Variant::named("pink").unwrap(), &|_| None).unwrap();
     assert!(!c.grouped && !c.speed.select_route && c.speed.select_explicit);
 
     // Typos in enum/number flags are errors, not silent fallbacks.
@@ -1650,7 +1650,7 @@ fn keep_guide_opts_out_of_live_promotion_only_in_guide_mode() {
             flags.push("--keep-guide");
         }
         let args = cli(&flags).unwrap();
-        let (mut cfg, _) = crate::run::config_from_args(&args, sm64_ai::noise::Variant::named("pink").unwrap(), &|_| None).unwrap();
+        let (mut cfg, _) = crate::run::config_from_args(&args, obrrt_core::noise::Variant::named("pink").unwrap(), &|_| None).unwrap();
         cfg.speed.apply_regime_defaults(Guide);
         assert!(cfg.speed.prop > 0.0, "guide propagation must stay enabled");
         assert_eq!(cfg.speed.allows_live_promotion(Guide), !keep);
@@ -1666,7 +1666,7 @@ fn no_auto_speed_and_promote_under_gate_live_promotion() {
     // --no-auto-speed suppresses live promotion in BOTH Explore and Guide regimes.
     let args = cli(&["a.json", "--guide-m64", "ref.m64", "--no-auto-speed"]).unwrap();
     let (cfg, _) =
-        crate::run::config_from_args(&args, sm64_ai::noise::Variant::named("pink").unwrap(), &|_| None).unwrap();
+        crate::run::config_from_args(&args, obrrt_core::noise::Variant::named("pink").unwrap(), &|_| None).unwrap();
     assert!(!cfg.speed.allows_live_promotion(Explore));
     assert!(!cfg.speed.allows_live_promotion(Guide));
     assert!(!cfg.speed.allows_live_promotion(Solved));
@@ -1676,7 +1676,7 @@ fn no_auto_speed_and_promote_under_gate_live_promotion() {
     // while promoting fast completions (< N).
     let args_u = cli(&["a.json", "--guide-m64", "ref.m64", "--promote-under", "97800"]).unwrap();
     let (cfg_u, _) =
-        crate::run::config_from_args(&args_u, sm64_ai::noise::Variant::named("pink").unwrap(), &|_| None).unwrap();
+        crate::run::config_from_args(&args_u, obrrt_core::noise::Variant::named("pink").unwrap(), &|_| None).unwrap();
     assert_eq!(cfg_u.speed.promote_under, Some(97800));
     assert!(cfg_u.speed.allows_live_promotion(Guide));
     assert!(!cfg_u.speed.allows_live_promotion_frames(Guide, 98424));
@@ -1731,7 +1731,7 @@ fn strict_bool_and_number_parsing() {
     }
     // Deprecated env still read for one cycle, strictly, with a warning; a flag wins.
     let a = cli(&["a.json"]).unwrap();
-    let pink = sm64_ai::noise::Variant::named("pink").unwrap();
+    let pink = obrrt_core::noise::Variant::named("pink").unwrap();
     let env = |k: &str| match k {
         "OSS_TRIAL_FROM" => Some("1234".to_string()),
         "OSS_TRIAL_GOAL" => Some("stars:5".to_string()),
@@ -2051,7 +2051,7 @@ fn forbid_and_hold_buttons_cli_and_input_planners_enforce_masks() {
     let a = cli(&["a.json", "--forbid-buttons", "A,B", "--hold-buttons", "Z"]).unwrap();
     assert_eq!(a.forbid_buttons, A_BUTTON | B_BUTTON);
     assert_eq!(a.hold_buttons, Z_TRIG);
-    let (mut cfg, _) = crate::run::config_from_args(&a, sm64_ai::noise::Variant::named("pink").unwrap(), &|_| None).unwrap();
+    let (mut cfg, _) = crate::run::config_from_args(&a, obrrt_core::noise::Variant::named("pink").unwrap(), &|_| None).unwrap();
     assert_eq!(cfg.buttons.forbid, A_BUTTON | B_BUTTON);
     assert_eq!(cfg.buttons.hold, Z_TRIG);
 
@@ -2316,7 +2316,7 @@ fn live_wasm_thi_overhang_blj_reaches_hyper_speed() -> anyhow::Result<()> {
     };
     let game_gen = obrrt_core::version::generator(rom.to_str().unwrap())?;
     let mut worker = obrrt_search::ga::Worker::new(&game_gen)?;
-    let params = crate::config::Config::unified(sm64_ai::noise::Variant::named("pink").unwrap()).ga.params;
+    let params = crate::config::Config::unified(obrrt_core::noise::Variant::named("pink").unwrap()).ga.params;
     let mut rng = rand::rngs::SmallRng::seed_from_u64(42);
 
     // Part 1: From Site 2 crouch-slide setup (pre204_87 f=97403, (-2309.9, -511.0, 4751.0)),
@@ -2495,7 +2495,7 @@ fn live_wasm_thi_overhang_blj_from_seed_m1_97335_approaches_and_chains_seam() ->
     // Exercise the same movement policies in isolation and in the full suite.
     crate::run::atlas_args(Vec::new());
     let mut worker = obrrt_search::ga::Worker::new(&game_gen)?;
-    let params = crate::config::Config::unified(sm64_ai::noise::Variant::named("pink").unwrap()).ga.params;
+    let params = crate::config::Config::unified(obrrt_core::noise::Variant::named("pink").unwrap()).ga.params;
     let mut rng = rand::rngs::SmallRng::seed_from_u64(42);
     let mut best_fv = 0.0f32;
     let mut best_fv_frame = u32::MAX;
@@ -2620,7 +2620,7 @@ fn live_wasm_thi_overhang_v66_halftilt_from_early_seeds() -> anyhow::Result<()> 
     let game_gen = obrrt_core::version::generator(rom.to_str().unwrap())?;
     crate::run::atlas_args(Vec::new());
     let mut worker = obrrt_search::ga::Worker::new(&game_gen)?;
-    let params = crate::config::Config::unified(sm64_ai::noise::Variant::named("pink").unwrap()).ga.params;
+    let params = crate::config::Config::unified(obrrt_core::noise::Variant::named("pink").unwrap()).ga.params;
 
     let mut results = Vec::new();
     for (label, path) in available {
@@ -2916,7 +2916,7 @@ fn live_wasm_thi_overhang_blj_from_corner_97349_chains_grounded() -> anyhow::Res
         .expect("Tech::ThiBlj thi-overhang must generate from seed_thi_s2_corner_y13281_97349.m64");
 
     let mut worker = obrrt_search::ga::Worker::new(&game_gen)?;
-    let params = crate::config::Config::unified(sm64_ai::noise::Variant::named("pink").unwrap()).ga.params;
+    let params = crate::config::Config::unified(obrrt_core::noise::Variant::named("pink").unwrap()).ga.params;
     let mut rng = rand::rngs::SmallRng::seed_from_u64(42);
     let mut best_ground_fv = 0.0f32;
     let mut best_ground_pos = [0.0f32; 3];
@@ -3348,7 +3348,7 @@ fn live_us_wasm_rr_carpet_blj_zero_decel_dodges_pu_trap() -> anyhow::Result<()> 
 /// `speed_from`, an explicit `--trial-from` still wins.
 #[test]
 fn v107_speed_from_defaults_trial_from() {
-    let pink = sm64_ai::noise::Variant::named("pink").unwrap();
+    let pink = obrrt_core::noise::Variant::named("pink").unwrap();
     let a = cli(&["a.json", "--speed-from", "104626"]).unwrap();
     let (c, w) = crate::run::config_from_args(&a, pink, &|_| None).unwrap();
     assert_eq!((c.trial_from, c.speed.from_frame), (104626, 104626));

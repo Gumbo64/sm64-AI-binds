@@ -48,7 +48,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::util::{bucket, dist, in_box, pack_pos, yaw_bucket, yaw_sector};
-use crate::objective::{Cx, Objective};
+use crate::objective::{Cx, LaneRole, Objective};
 
 const ACT_LONG_JUMP: u32 = 0x0300_0888;
 const ACT_LONG_JUMP_LAND: u32 = 0x0000_0479;
@@ -998,6 +998,9 @@ impl Objective for BljSpeedTier {
             cx.put(0, THRESHOLDS.partition_point(|&v| speed >= v) as i32);
             cx.all_children();
         }
+    }
+    fn lane_role(&self) -> LaneRole {
+        LaneRole::SpeedTier
     }
 }
 

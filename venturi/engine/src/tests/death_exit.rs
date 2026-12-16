@@ -150,7 +150,7 @@ fn replay_us_death_exit_first_control() -> anyhow::Result<()> {
         let start_zone = crate::search::zone(&source);
         let mut archive = crate::archive::Archive::new(&save, &save, tree.key(&source), start_zone);
         archive.trial_goal = Some(goal);
-        let cfg = crate::config::Config::unified(sm64_ai::noise::Variant::named("pink").unwrap());
+        let cfg = crate::config::Config::unified(obrrt_core::noise::Variant::named("pink").unwrap());
         let r = crate::search::play_on_loaded(
             &mut game,
             &archive,
@@ -195,7 +195,7 @@ fn v135_ssl_entries_grow_the_bobomb_and_climb_with_it() -> anyhow::Result<()> {
             .unwrap_or_else(|| panic!("no {kind} {end}"))
     };
     // Through the search's own GA attempt, which is how a trial meets them.
-    let params = crate::config::Config::unified(sm64_ai::noise::Variant::named("pink").unwrap()).ga.params;
+    let params = crate::config::Config::unified(obrrt_core::noise::Variant::named("pink").unwrap()).ga.params;
     let mut ga = obrrt_search::ga::Worker::new(&generator)?;
     let mut rng = <rand::rngs::SmallRng as rand::SeedableRng>::seed_from_u64(1);
     let mut game = generator.create_game()?;

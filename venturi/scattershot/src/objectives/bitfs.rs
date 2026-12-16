@@ -4,7 +4,7 @@ use obrrt_objectives::inverse::{bullyfst, lipsquish};
 use serde::Deserialize;
 
 use super::util::dist;
-use crate::objective::{Cx, Objective};
+use crate::objective::{Cx, LaneRole, Objective};
 
 fn bully(st: &St) -> Option<&Obj> {
     st.objects().iter().find(|o| {
@@ -103,6 +103,9 @@ impl Objective for BitFSBullySpeedTier {
         cx.put(0, SPEEDS[1..].partition_point(|&v| speed >= v) as i32);
         cx.all_children();
     }
+    fn lane_role(&self) -> LaneRole {
+        LaneRole::SpeedTier
+    }
 }
 
 #[derive(Deserialize)]
@@ -147,6 +150,9 @@ impl Objective for BitFSSquishSite {
         };
         cx.put(0, 4 * i32::from(p.slot == 83) + side);
         cx.all_children();
+    }
+    fn lane_role(&self) -> LaneRole {
+        LaneRole::Site
     }
 }
 
@@ -203,6 +209,9 @@ impl Objective for BitFSDryTiltExit {
         };
         cx.put(0, phase);
         cx.all_children();
+    }
+    fn lane_role(&self) -> LaneRole {
+        LaneRole::ExitTier
     }
 }
 

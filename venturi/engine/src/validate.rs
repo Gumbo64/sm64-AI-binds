@@ -840,7 +840,7 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
                 .get("controllable_only")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            if matches!(lv, Some(6 | 16 | 26)) && (has_targets || has_gt_targets) && !ctrl_only {
+            if lv.is_some_and(obrrt_core::is_hub_level) && (has_targets || has_gt_targets) && !ctrl_only {
                 findings.push(Finding {
                     severity: Severity::Warning,
                     code: "hub_rng_lens_not_controllable_only",
@@ -858,7 +858,7 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
                 .and_then(Value::as_u64)
                 .unwrap_or(16);
             let effective_states = rng_buckets.saturating_mul(gt_mod.max(1));
-            let is_hub = matches!(lv, Some(6 | 16 | 26));
+            let is_hub = lv.is_some_and(obrrt_core::is_hub_level);
             let span_u = {
                 let box_span = match (
                     inst.params.get("min").and_then(Value::as_array),

@@ -8,7 +8,7 @@
 
 use crate::archive::Entry;
 use obrrt_search::ga::{Fitness, GaParams};
-use sm64_ai::noise::Variant;
+use obrrt_core::noise::Variant;
 
 /// Exact arrival filter attached to any `--trial-goal` with `&rng=` and/or
 /// `&gt64=` suffixes (e.g. `zone:4.2&rng=0xba8d`, `stars:30@4.2&rng=0xba8d,0x3f3e`,
@@ -586,7 +586,7 @@ pub fn premature_course_exit(
     }
     // During a warp the castle level can already be live while the course
     // number still names the previous visit. Never archive that as in-course.
-    let course = |st: &obrrt_core::St| if matches!(st.level, 6 | 16 | 26) { 0 } else { st.course };
+    let course = |st: &obrrt_core::St| if obrrt_core::is_hub_level(st.level) { 0 } else { st.course };
     let c = course(start);
     let e = course(cur);
     if let Some(TrialGoal::Coins { zone: Some((level, _)), .. }) = trial_goal {

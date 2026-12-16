@@ -378,6 +378,9 @@ impl Objective for PuDeathPlaneHop {
     fn kind(&self) -> &'static str {
         "Inverse::PuDeathPlaneHop"
     }
+    fn allows_spatial_snap(&self) -> bool {
+        false
+    }
     fn key(&self) -> String {
         format!(
             "{} {:?} {:?} {}",

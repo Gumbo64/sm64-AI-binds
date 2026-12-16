@@ -208,6 +208,12 @@ impl Objective for BooOverlap {
     fn kind(&self) -> &'static str {
         "Tech::BooOverlap"
     }
+    fn allows_spatial_snap(&self) -> bool {
+        false
+    }
+    fn opt_in_only(&self) -> bool {
+        true
+    }
 
     fn key(&self) -> String {
         format!("BooOverlap {:?} {} + {}", self.zone, self.boo_a, self.boo_b)

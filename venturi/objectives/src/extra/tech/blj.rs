@@ -972,6 +972,9 @@ impl Objective for Blj {
     fn kind(&self) -> &'static str {
         if self.run { "Tech::BljRun" } else { "Tech::Blj" }
     }
+    fn allows_spatial_snap(&self) -> bool {
+        false
+    }
     fn key(&self) -> String {
         if self.fast() {
             return format!("{} {} v{}", self.kind(), self.spot.name, self.var);

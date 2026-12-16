@@ -745,6 +745,9 @@ impl Objective for VcutmBasementSblj {
     fn kind(&self) -> &'static str {
         "Tech::VcutmBasementSblj"
     }
+    fn allows_spatial_snap(&self) -> bool {
+        false
+    }
 
     fn key(&self) -> String {
         match self.phase {

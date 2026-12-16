@@ -6,7 +6,7 @@ use obrrt_core::{ACT_JUMBO_STAR_CUTSCENE, St};
 use serde::{Deserialize, Serialize};
 
 use super::util::pack_pos;
-use crate::objective::{Cx, Objective};
+use crate::objective::{Cx, LaneRole, Objective, discrete_fields};
 use crate::trick_pool::ResolvedStageTrick;
 
 fn lookup_directive_weight(map: &BTreeMap<String, f64>, kind: &str) -> Option<f64> {
@@ -852,6 +852,12 @@ impl Objective for Stage {
             cx.put(11, i32::from(st.delayed_warp_op != 0));
         }
         cx.all_children();
+    }
+    fn lane_role(&self) -> LaneRole {
+        LaneRole::Stage
+    }
+    fn milestone_mask(&self) -> u32 {
+        discrete_fields(self.fields(), &["health", "coin_pareto", "supply_sig", "bully_orbit"])
     }
 }
 

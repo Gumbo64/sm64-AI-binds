@@ -23,7 +23,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Copy workspace sources (NEVER copy ROMs, .m64s, or keys; see .dockerignore)
 COPY sm64-binds/rust ./sm64-binds/rust
-COPY sm64-AI-binds/rust ./sm64-AI-binds/rust
 COPY sm64-AI-binds/venturi ./sm64-AI-binds/venturi
 
 WORKDIR /build/sm64-AI-binds/venturi

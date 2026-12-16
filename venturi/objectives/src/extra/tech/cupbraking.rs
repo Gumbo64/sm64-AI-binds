@@ -441,6 +441,9 @@ impl Objective for BrakingHsg {
     fn kind(&self) -> &'static str {
         "Tech::BrakingHsg"
     }
+    fn allows_spatial_snap(&self) -> bool {
+        false
+    }
 
     fn key(&self) -> String {
         if self.uphill_decel {

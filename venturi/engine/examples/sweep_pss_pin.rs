@@ -9,7 +9,7 @@ use obrrt_objectives::extra::tech::pssabc::{
     ACT_BRAKING, ACT_CROUCH_SLIDE, ACT_FREEFALL, ACT_FREEFALL_LAND, PSS_HSG_PIN,
 };
 use obrrt_search::ga::Worker as GaWorker;
-use venturi::archive::write_m64_pads;
+use venturi::m64::write_m64_pads;
 use venturi::config::obrrt2_ga_params;
 use rand::SeedableRng;
 use rand::rngs::SmallRng;

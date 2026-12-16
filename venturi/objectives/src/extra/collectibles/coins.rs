@@ -426,6 +426,9 @@ impl Objective for RedNext {
     fn kind(&self) -> &'static str {
         "RedCoin::Next"
     }
+    fn stay_in_lane_on_snap(&self, _red_coins: bool) -> bool {
+        true
+    }
     fn key(&self) -> String {
         if self.rank == 0 {
             format!("RedNext {:?}", self.zone)
@@ -586,6 +589,9 @@ impl Objective for RedChain2 {
     }
     fn kind(&self) -> &'static str {
         "RedCoin::Chain2"
+    }
+    fn stay_in_lane_on_snap(&self, _red_coins: bool) -> bool {
+        true
     }
     fn key(&self) -> String {
         format!("RedChain2 {:?}", self.zone)
@@ -1970,6 +1976,9 @@ impl Objective for WingRed {
     fn kind(&self) -> &'static str {
         "WingRed::Next"
     }
+    fn stay_in_lane_on_snap(&self, _red_coins: bool) -> bool {
+        true
+    }
     fn key(&self) -> String {
         format!("WingRed {:?}", self.zone)
     }
@@ -2182,6 +2191,9 @@ impl Objective for RedRide {
     }
     fn kind(&self) -> &'static str {
         "RedCoin::Ride"
+    }
+    fn stay_in_lane_on_snap(&self, _red_coins: bool) -> bool {
+        true
     }
     fn key(&self) -> String {
         format!("RedRide {:?}", self.zone)
