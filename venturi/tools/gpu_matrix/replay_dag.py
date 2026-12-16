@@ -16,11 +16,8 @@ Key properties:
   1. Unified `edges` table handles concrete boundary transitions, sub-segment
      prefix/divergent/suffix edges, AND parametric invariant edges
      (`is_parametric_inv=1`, carrying `delta_rng`, `delta_gt_mod64`, `frame_time`).
-  2. Automatic Prefix/Suffix Deduplication (`>= 16` identical frames): when a
-     variant (e.g. Class-C `HMC:100c`/`THI:100c` `0f` absorbers, or multi-visit
-     super-edges `V002..V013`) shares common prefix/suffix frames with base
-     visits, it splits into `prefix -> divergent -> suffix`, storing shared
-     chunks ONCE by `sha256(raw_pads)` inside `Vxxx.pack`.
+  2. Actionable visits share whole chunks by SHA-256. Legacy partitions
+     also deduplicate common prefixes and suffixes of at least 16 frames.
   3. On-demand byte-exact `.m64` reconstruction: fetches ONLY the needed
      `(pack_id, byte_offset, byte_len)` slices (locally or on-demand from
      `gdrive:sm64_rclone/replays/packs/{rom}/` via `rclone`).
@@ -592,8 +589,7 @@ def insert_edge(
 #   the effective VIs of edges it borrows from other solutions (shared
 #   prefix/suffix); owned edges split the remainder proportionally to frames
 #   (cumulative rounding => exact sum). Unsplit whole-visit edges get the exact
-#   measured values. Any other edge of the same sol with an identical frame_time
-#   (e.g. `@t` transfer-map edges) receives the full measurement too.
+#   measured values. Only legacy DAGs propagate these to probe transfers.
 
 OBJECTIVES = ("frames", "vi")
 VIS_EXPR = "COALESCE(e.dur_vis, 2 * e.frame_time)"
@@ -659,6 +655,11 @@ def _apportion(total: int, weights: Sequence[int]) -> List[int]:
     return out
 
 
+def _actionable_dag(conn: sqlite3.Connection) -> bool:
+    row = conn.execute("SELECT value FROM meta WHERE key='boundary_mode'").fetchone()
+    return row is not None and row[0] == "castle_actionable"
+
+
 def apply_vi_to_solution(
     conn: sqlite3.Connection,
     sol_id: str,
@@ -714,6 +715,10 @@ def apply_vi_to_solution(
     for r, dv, lv in zip(owned, vis_parts, lag_parts):
         _set_edge_vi(conn, r["edge_id"], dv, lv)
         updated.append(r["edge_id"])
+    # Probe transfers use different entry states. A VI trace measures only
+    # the played run, even when a probe used identical controller inputs.
+    if _actionable_dag(conn):
+        return updated
     # Whole-solution sibling edges (e.g. `@t` transfer-map edges) with identical frame_time
     in_path = {r["edge_id"] for r in rows}
     for r in conn.execute("SELECT edge_id FROM edges WHERE sol_id = ? AND frame_time = ?", (sol_id, total_f)):
@@ -777,6 +782,8 @@ def load_vi_measurements(
     """Bulk-apply a VI-scorer JSON (`{"rom","movie","visits":[{visit,dur_frames,dur_vis,lag_vis}]}`)."""
     if meas.get("rom") and str(meas["rom"]).lower() != rom:
         raise ValueError(f"Measurement ROM `{meas.get('rom')}` != DAG ROM `{rom}`")
+    if meas.get("deterministic") is False:
+        raise ValueError("Refusing non-deterministic VI measurements")
     movie = movie or meas.get("movie") or ""
     by_idx: Dict[int, Dict[str, Any]] = {}
     for k, mv in enumerate(meas.get("visits", [])):
@@ -784,8 +791,17 @@ def load_vi_measurements(
             continue
         by_idx[_visit_index(mv.get("visit", k), k)] = mv
 
+    solutions = _solution_table(conn, rom)
+    if _actionable_dag(conn):
+        # Legacy scorer files often have *some* matching durations. Reject
+        # stale partitions as a unit, even with --loose, before writing any VI.
+        for sol in solutions:
+            i = sol["span_start"]
+            if i == sol["span_end"] and i in by_idx and _same_movie(sol["source_m64"], movie):
+                if by_idx[i].get("dur_frames", sol["dur_frames"]) != sol["dur_frames"]:
+                    raise ValueError(f"VI boundaries differ at V{i:03d}. Re-score the movie with vi_scorer.")
     groups: Dict[Tuple[int, int], List[Dict[str, Any]]] = {}
-    for sol in _solution_table(conn, rom):
+    for sol in solutions:
         s0, s1 = int(sol["span_start"]), int(sol["span_end"])
         span = [by_idx.get(i) for i in range(s0, s1 + 1)]
         if any(m is None for m in span):
@@ -917,48 +933,66 @@ def shortest_path_dag(
     src: Optional[str] = None,
     dst: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Dijkstra over exact node-matched DAG edges minimizing `frames` or effective `vi` (ties -> other objective)."""
+    """Dijkstra over matched states. Prefer measured VI costs and minimize splices on ties."""
     import heapq
 
     if objective not in OBJECTIVES:
         raise ValueError(f"Unknown objective `{objective}`")
     other = "vi" if objective == "frames" else "frames"
     d_src, d_dst = _default_endpoints(conn, rom)
+    # A Grand Star is terminal regardless of its final RNG, camera or timer.
+    # Do not include diagnostic transfers, whose final pose may be incomplete.
+    actionable = _actionable_dag(conn)
+    targets = {dst or d_dst}
+    if actionable and dst is None:
+        targets.update(r[0] for r in conn.execute(
+            "SELECT e.to_node FROM edges e JOIN nodes n ON n.node_id=e.to_node "
+            "JOIN solution_paths p ON p.edge_id=e.edge_id WHERE n.visit_id='V_END' AND e.rom=?", (rom,)
+        ))
     src = src or d_src
     dst = dst or d_dst
     if not src or not dst:
         raise ValueError("Could not determine DAG start/end nodes (pass src/dst)")
     adj: Dict[str, List[Dict[str, Any]]] = {}
     for r in conn.execute(
-        f"SELECT e.edge_id, e.visit_id, e.sol_id, e.from_node, e.to_node, e.frame_time, {VIS_EXPR} AS dur_vis, "
+        f"SELECT e.edge_id, e.visit_id, e.sol_id, e.source_m64, e.from_node, e.to_node, e.frame_time, {VIS_EXPR} AS dur_vis, "
         f"{LAG_EXPR} AS lag_vis, COALESCE(e.vi_measured, 0) AS vi_measured FROM edges e WHERE e.rom = ?",
         (rom,),
     ):
         adj.setdefault(r["from_node"], []).append(dict(r))
-    best: Dict[str, Tuple[int, int]] = {src: (0, 0)}
-    prev: Dict[str, Dict[str, Any]] = {}
-    pq: List[Tuple[int, int, str]] = [(0, 0, src)]
+    # An unscored edge's 2*f estimate has zero lag. Prefer measured paths
+    # for VI, or as a tiebreaker for equal-length paths, when available.
+    # Include the incoming movie so an equal-cost intact recording wins
+    # over an unnecessary splice between movies with equal visit costs.
+    start = (src, "")
+    best = {start: (0, 0, 0, 0)}
+    prev = {}
+    pq = [(best[start], start)]
     while pq:
-        c1, c2, u = heapq.heappop(pq)
-        if best.get(u) != (c1, c2):
+        cost, state = heapq.heappop(pq)
+        if best.get(state) != cost:
             continue
-        if u == dst:
+        u, source = state
+        if u in targets:
+            dst = u
             break
         for e in sorted(adj.get(u, []), key=lambda x: x["edge_id"]):
-            nk = (c1 + objective_cost(e, objective), c2 + objective_cost(e, other))
-            v = e["to_node"]
+            missing = int(bool(actionable) and not e["vi_measured"])
+            primary = objective_cost(e, objective)
+            a, b = (missing, primary) if objective == "vi" else (primary, missing)
+            switch = int(bool(source) and source != e["source_m64"])
+            nk = (cost[0] + a, cost[1] + b, cost[2] + objective_cost(e, other), cost[3] + switch)
+            v = (e["to_node"], e["source_m64"])
             if v not in best or nk < best[v]:
                 best[v] = nk
-                prev[v] = e
-                heapq.heappush(pq, (nk[0], nk[1], v))
-    if dst not in best:
+                prev[v] = state, e
+                heapq.heappush(pq, (nk, v))
+    else:
         return {"feasible": False, "objective": objective, "src": src, "dst": dst, "edges": []}
     path: List[Dict[str, Any]] = []
-    cur = dst
-    while cur != src:
-        e = prev[cur]
+    while state != start:
+        state, e = prev[state]
         path.append(e)
-        cur = e["from_node"]
     path.reverse()
     res: Dict[str, Any] = {"feasible": True, "objective": objective, "src": src, "dst": dst, "edges": path}
     res.update(cost_totals(path))
@@ -997,6 +1031,7 @@ def bootstrap_dag(
     if not os.path.isfile(sdb_path):
         raise FileNotFoundError(f"segment_db not found: {sdb_path}")
     sdb = json.load(open(sdb_path, "r", encoding="utf-8"))
+    mode = sdb.get("boundary_mode", "castle_landing")
     visits: List[Dict[str, Any]] = sdb["visits"]
     n_visits = len(visits)
 
@@ -1061,10 +1096,14 @@ def bootstrap_dag(
         ref_frames = len(ref_raw) // FRAME_BYTES
         sol_frames = len(sraw) // FRAME_BYTES
 
-        lcp = longest_common_prefix_frames(ref_raw, sraw)
+        # Actionable visits are the atomic unit of composition, VI scoring and
+        # seed censuses. Equal pad prefixes/suffixes don't imply equal state.
+        # PackStore still deduplicates identical whole visits by SHA-256.
+        atomic = mode == "castle_actionable"
+        lcp = 0 if atomic else longest_common_prefix_frames(ref_raw, sraw)
         if lcp < min_split_frames:
             lcp = 0
-        lcs = longest_common_suffix_frames(ref_raw, sraw, min(ref_frames - lcp, sol_frames - lcp))
+        lcs = 0 if atomic else longest_common_suffix_frames(ref_raw, sraw, min(ref_frames - lcp, sol_frames - lcp))
         if lcs < min_split_frames:
             lcs = 0
 
@@ -1446,6 +1485,7 @@ def bootstrap_dag(
     meta_items = {
         "schema": SCHEMA_VERSION,
         "rom": rom,
+        "boundary_mode": mode,
         "master_m64": master_rel,
         "master_frames": str(sum(base_lens)),
         "master_sha256": master_sha256,
@@ -1809,6 +1849,7 @@ def collect_stats(conn: sqlite3.Connection, rom: str, dbp: str, pdir: str) -> Di
     return {
         "rom": rom,
         "schema": meta.get("schema", SCHEMA_VERSION),
+        "boundary_mode": meta.get("boundary_mode", "castle_landing"),
         "db_path": dbp,
         "db_bytes": db_bytes,
         "packs_dir": pdir,
@@ -1885,11 +1926,17 @@ def ingest_census(conn: sqlite3.Connection, rom: str, cen: Dict[str, Any]) -> Di
         return row["pose_hash"] if row is not None else fallback
 
     added = skipped_dup = 0
+    added_by_gt: Dict[int, int] = {}
     sol_id = f"{CENSUS_SOL_PREFIX}{vid}:{cen['ref_chunk_hash'][:8]}"
     if ch is not None:
+        exact = full_visit and _actionable_dag(conn)
         pin = pose_for(f"B{idx:03d}:" if full_visit else f"C:{vid}:f{cen['from']}:", ch[:16])
         pout = pose_for(f"B{idx + 1:03d}:" if full_visit else f"C:{vid}:f{cen['to']}:", ch[16:32])
         for p in cen.get("passing", []):
+            # A tolerated early/late arrival is useful diagnostic evidence,
+            # but does not describe the fixed-length chunk's exact exit.
+            if exact and p.get("exit_frame") != r["exit_frame"]:
+                continue
             gm_in = int(p["gt_mod64"]) % 64
             fn_, tn_ = from_id(int(p["seed"]), gm_in), to_id(int(p["rng_out"]), int(p["gt_out"]), int(p["cf_out"]))
             if conn.execute("SELECT 1 FROM edges WHERE from_node = ? AND to_node = ? AND chunk_hash = ? "
@@ -1910,6 +1957,7 @@ def ingest_census(conn: sqlite3.Connection, rom: str, cen: Dict[str, Any]) -> Di
                         delta_gt_mod64=(int(p["gt_out"]) - (int(e["gt"]) + int(p["dgt"]))) % 64,
                         sol_id=sol_id, source_m64=str(cen.get("m64", "")))
             added += 1
+            added_by_gt[gm_in] = added_by_gt.get(gm_in, 0) + 1
 
     pass_by_gt: Dict[int, List[Dict[str, Any]]] = {}
     for p in cen.get("passing", []):
@@ -1933,7 +1981,7 @@ def ingest_census(conn: sqlite3.Connection, rom: str, cen: Dict[str, Any]) -> Di
             (rom, vid, gm, cen["ref_chunk_hash"], int(b["dgt"]), int(cen["from"]), int(cen["to"]),
              int(cen.get("exit_tol", 0)), int(b["tested"]), int(b["pass"]), float(b["pass_rate"]), top_frame,
              json.dumps(top, separators=(",", ":")), json.dumps(pass_by_gt.get(gm, []), separators=(",", ":")),
-             sum(1 for p in cen.get("passing", []) if int(p["gt_mod64"]) % 64 == gm) if ch else 0,
+             added_by_gt.get(gm, 0),
              str(cen.get("m64", "")), cen.get("created_at") or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
              int((cen.get("entry") or {}).get("entry_mode", 0))),
         )
@@ -2216,13 +2264,16 @@ def run_self_test() -> Dict[str, Any]:
     for rom in ("jp", "us"):
         if not os.path.isfile(seg_db_path(rom)):
             continue
-        st = bootstrap_dag(rom, verify_roundtrip=True)
-        # Warm indexed query latency check (< 5 ms, typically < 1 ms)
-        q1 = query_dag(rom, visit_id="V037")
-        q2 = query_dag(rom, zone="6.3", in_gt=10)
+        # Never erase live seed censuses or rewrite packs during a self-test.
         with tempfile.TemporaryDirectory(prefix=f"venturi_dag_rt_{rom}_") as td:
+            shutil.copyfile(seg_db_path(rom), seg_db_path(rom, td))
+            packs = os.path.join(td, "packs")
+            st = bootstrap_dag(rom, gates_dir=td, packs_root=packs, verify_roundtrip=True)
+            q1 = query_dag(rom, gates_dir=td, visit_id="V037")
+            q2 = query_dag(rom, gates_dir=td, zone="6.3", in_gt=10)
             out_m64 = os.path.join(td, f"reconstructed_{rom}.m64")
-            rec = reconstruct_m64(rom, use_master=True, out_path=out_m64, allow_remote=False)
+            rec = reconstruct_m64(rom, use_master=True, out_path=out_m64, allow_remote=False,
+                                  gates_dir=td, packs_root=packs)
             assert rec["sha256"] == st["master_sha256"], f"{rom} master SHA-256 mismatch!"
         report["checks"].append({
             "name": f"live_{rom}_bootstrap_and_roundtrip",
@@ -2287,7 +2338,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p_q.add_argument("--parametric-only", action="store_true", help="only return parametric invariant edges")
     p_q.add_argument("--limit", type=int, default=40)
     p_q.add_argument("--objective", choices=OBJECTIVES, default="frames",
-                     help="sort/cost by input frames or effective real-N64 VIs (unmeasured = 2*frames)")
+                     help="minimize frames or VI (actionable VI paths prefer fully measured runs)")
     p_q.add_argument("--best-path", action="store_true",
                      help="also print the objective-optimal start->end path through the DAG")
     p_q.add_argument("--json", action="store_true")
@@ -2444,6 +2495,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             res = load_vi_measurements(conn, args.rom, meas, movie=args.movie, loose=args.loose, dry_run=args.dry_run)
             if args.segment_db and not args.dry_run:
                 res["segment_db_patched"] = patch_segment_db_vi(args.segment_db, res["applied"])
+                # archive sync-db uses mtimes to decide whether to re-bootstrap.
+                # Checkpoint after writing the JSON so a VI update alone cannot
+                # trigger a destructive rebuild of the seed-census tables.
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         else:
             ap.error("update-vi needs a measurements JSON or --edge/--dur-vis")
         conn.close()

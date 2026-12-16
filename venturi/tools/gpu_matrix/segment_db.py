@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
 """General Segment-Solutions Mapping Database (`tools/gpu_matrix/segment_db.py`).
 
-Never loses information: for every chronological visit boundary `V000..V_N`
-(castle-landing warp reset to castle-landing warp reset, where Mario's full 3D
-pose resets to bit-exact 0.000u and only `(rng, gt, save_mask)` carries across!),
-stores a persistent portfolio `solutions[]` mapping input `(in_rng, in_gt_mod)`
+For every first actionable castle state after a course, store a persistent portfolio `solutions[]` mapping input `(in_rng, in_gt_mod)`
 states to compact binary pad slices + exact `(out_rng, out_gt_mod, dur)`.
 
 Adding a faster solution NEVER overwrites an older solution that covers a
@@ -13,15 +10,14 @@ key it passes while keeping existing solutions for keys where the new one fails!
 
 Subcommands (run in WASM venv, `nice -n 10`, <=4 `spawn` workers):
   - `init --rom jp|us --workers 4`:
-      Bootstraps all ~106 chronological visits from `master_live_120star_jp.m64`
+      Bootstraps all chronological visits from `master_live_120star_jp.m64`
       or `tasvideos-7310M-120star.m64`, measures exact `gt_mod`, `pass_gt_mods`,
       `is_rng_invariant`, and `transfer_map` for every visit, and imports existing
       passing basins & `0f` toggle banks from `runs/gpu_gates/`.
   - `ingest --rom jp|us --m64 <path> [--tag NAME] [--workers 4]`:
       Automatically aligns `<path>` from Frame 0 against the DB's chronological
-      visit boundaries, extracts the exact changed visit (or multi-visit super-edge
-      `[V_a..V_b]`), re-applies/tests it against diverse `(in_rng, in_gt_mod)`
-      states on `<=4` `spawn` workers, and appends it into `segment_db_{jp,us}.json`.
+      visit boundaries, recording each observed transfer (including neutral and
+      slower links). Use seed-census for additional RNG/GT observations.
   - `ingest-class-c --rom us --workers 4`:
       Ingests verified Class-C mid-level `0f` `gt-1` absorber variants (`HMC:100c`
       `f=57236` and `THI:100c` `f=96145`) directly into `segment_db_us.json`.
@@ -38,6 +34,7 @@ import os
 import struct
 import sys
 import time
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -53,6 +50,7 @@ sys.path.insert(0, TOOLS_DIR)
 import jp_core as jc
 from sm64_binds import GamePad, SM64GameGenerator
 
+BOUNDARY_MODE = "castle_actionable"
 HUB_LEVELS = (6, 16, 26)
 LEVEL_NAMES = {
     4: "BBH", 5: "CCM", 6: "Castle", 7: "HMC", 8: "SSL", 9: "BoB",
@@ -167,76 +165,133 @@ def _db_path(rom: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Canonical Castle-Landing Segment Extraction
+# Canonical Castle-Actionable Segment Extraction
 # ---------------------------------------------------------------------------
 
-def extract_visit_boundaries(rom: str, m64_path: str) -> Tuple[List[Dict[str, Any]], List[GamePad]]:
-    """Partition an entire 120* `.m64` into chronological castle-landing-to-castle-landing segments."""
-    rom_path = jc.JP_ROM if rom == "jp" else jc.US_ROM
-    addr = jc.JP if rom == "jp" else jc.US
-    _, pads = jc.load_m64(m64_path)
-    gen = SM64GameGenerator.from_file(rom_path)
-    g = gen.create_game()
-    st = jc.FastState(g, addr)
+def is_hub_actionable(st) -> bool:
+    """Same first controllable castle frame as generate_star_delta.py (v3)."""
+    return (
+        st.level in HUB_LEVELS
+        and not st.transition
+        and (st.action & 0x000001C0) != 0x00000100
+        and st.action not in (0x00020467, 0x00020460)
+        and st.dialog < 0
+        and (st.time_stop & 0x08) == 0
+    )
 
-    # Detect every frame where Mario returns to a Hub (L6/L16/L26) from a non-Hub course
-    # AND stars or save_flags changed (or after Bowser1/Bowser2 key!).
-    boundaries: List[Dict[str, Any]] = []
-    # Initial boundary at f=0
-    boundaries.append({
-        "frame": 0, "level": st.level, "area": st.area, "stars": st.stars,
-        "sf": st.save_flags, "cs": st.course_stars.hex(),
-        "rng": int(st.rng), "gt": int(st.gt), "cf": int(st.camera_selection_flags),
-        "pos": [round(x, 2) for x in st.pos],
-        "course_visited": None, "course_entry_f": None, "max_coins": 0,
-    })
 
-    prev_lv = st.level
-    cur_course = None
-    cur_course_entry_f = None
-    cur_max_coins = 0
-    last_sf = st.save_flags
-    last_cs = st.course_stars
-    last_stars = st.stars
+def iter_boundaries(g, st, pads, *, finish_with=None):
+    """Yield states after F inputs. A course pair such as BitS/B3 is one visit."""
+    course = entry = None
+    coins = 0
+    grand = None
 
-    for f, p in enumerate(pads):
-        g.step_game(p)
-        lv = st.level
-        if lv not in HUB_LEVELS and lv != 1:
-            if prev_lv in HUB_LEVELS or cur_course is None:
-                cur_course = lv
-                cur_course_entry_f = f + 1
-            if st.coins > cur_max_coins:
-                cur_max_coins = st.coins
-        elif lv in HUB_LEVELS and prev_lv not in HUB_LEVELS and prev_lv != 1:
-            # Returned to Hub from a course! Record boundary if progress occurred (star/key/cap/flag)
-            if st.stars != last_stars or st.save_flags != last_sf or st.course_stars != last_cs:
-                boundaries.append({
-                    "frame": f + 1, "level": lv, "area": st.area, "stars": st.stars,
-                    "sf": st.save_flags, "cs": st.course_stars.hex(),
-                    "rng": int(st.rng), "gt": int(st.gt), "cf": int(st.camera_selection_flags),
-                    "pos": [round(x, 2) for x in st.pos],
-                    "course_visited": cur_course, "course_entry_f": cur_course_entry_f,
-                    "max_coins": cur_max_coins,
-                })
-                last_stars = st.stars
-                last_sf = st.save_flags
-                last_cs = st.course_stars
-                cur_course = None
-                cur_course_entry_f = None
-                cur_max_coins = 0
-        prev_lv = lv
-
-    # Final boundary at movie end (Bowser3 / Grand Star / Credits)
-    if boundaries[-1]["frame"] < len(pads):
-        boundaries.append({
-            "frame": len(pads), "level": st.level, "area": st.area, "stars": st.stars,
-            "sf": st.save_flags, "cs": st.course_stars.hex(),
+    def snapshot(frame, kind):
+        return {
+            "frame": frame, "kind": kind, "level": st.level, "area": st.area,
+            "stars": st.stars, "sf": st.save_flags, "cs": st.course_stars.hex(),
             "rng": int(st.rng), "gt": int(st.gt), "cf": int(st.camera_selection_flags),
-            "pos": [round(x, 2) for x in st.pos],
-            "course_visited": cur_course or 21, "course_entry_f": cur_course_entry_f,
-            "max_coins": cur_max_coins,
-        })
+            "pos": list(st.pos), "action": st.action,
+            "course_visited": course, "course_entry_f": entry, "max_coins": coins,
+            "grand_star_f": grand,
+        }
+
+    last = snapshot(0, "boot")
+    yield last
+    pending = None
+    frame = 0
+    original_len = len(pads)
+    for frame, pad in enumerate(pads, 1):
+        g.step_game(pad)
+        lv = st.level
+        if lv == 34 and st.area == 1 and grand is None and st.action == jc.ACT_JUMBO_STAR_CUTSCENE:
+            grand = frame
+        if lv not in HUB_LEVELS and lv != 1:
+            if pending is not None:
+                # Another load preempted control. Preserve the previous exit,
+                # but never advertise it as an actionable splice point.
+                last = pending
+                yield last
+                pending = course = None
+            if course is None:
+                course, entry, coins = lv, frame, 0
+            coins = max(coins, st.coins)
+        elif lv in HUB_LEVELS and course is not None:
+            if pending is None:
+                if (st.stars, st.save_flags, st.course_stars.hex()) == (last["stars"], last["sf"], last["cs"]):
+                    course = entry = None
+                    coins = 0
+                    continue
+                pending = snapshot(frame, "course_exit")
+                if finish_with and frame > original_len:
+                    # Different fall times shift the save-dialog inputs. Align
+                    # the borrowed tail again at the actual hub load.
+                    tail = _master_tail(st, finish_with, frame, on_return=True)
+                    if tail:
+                        pads[frame:] = tail
+            if is_hub_actionable(st):
+                last = snapshot(frame, BOUNDARY_MODE)
+                yield last
+                course = entry = pending = None
+                coins = 0
+        if finish_with and frame == original_len and last["frame"] != frame and grand is None:
+            # Only ingest may extend a truncated input list. The same loop
+            # checks the borrowed inputs against the live candidate state.
+            pads.extend(_master_tail(st, finish_with, frame))
+    if last["frame"] < frame:
+        yield snapshot(frame, "movie_end")
+
+
+def _join_key(st):
+    return (st.level, st.area, st.stars, st.action, st.action_state, st.action_timer)
+
+
+@lru_cache(maxsize=1)
+def _master_joins(rom, path, ends):
+    """Index the master once for a bank of mid-hub or star-grab prefixes."""
+    _, pads = jc.load_m64(path)
+    g = SM64GameGenerator.from_file(jc.JP_ROM if rom == "jp" else jc.US_ROM).create_game()
+    st = jc.FastState(g, jc.JP if rom == "jp" else jc.US)
+    joins = {}
+    start = 0
+    for end in ends:
+        for f in range(start, end):
+            was_hub = st.level in HUB_LEVELS
+            g.step_game(pads[f])
+            if f + 1 < end and (st.level in HUB_LEVELS or st.action & 0x1C0 == 0x100):
+                joins.setdefault(_join_key(st), []).append((f + 1, end, st.pos))
+                if not was_hub and st.level in HUB_LEVELS:
+                    joins.setdefault((st.level, st.area, st.stars), []).append((f + 1, end, st.pos))
+        start = end
+    return joins, pads
+
+
+def _master_tail(st, db, frame_count, *, on_return=False):
+    """Try one aligned master suffix. The live replay still has to reach a matching exit."""
+    if st.level == 34 or not (st.level in HUB_LEVELS or st.action & 0x1C0 == 0x100):
+        return []
+    ends = tuple(v["end_f"] for v in db["visits"])
+    joins, master = _master_joins(db["rom"], os.path.join(BASE_DIR, db["master_m64"]), ends)
+    key = (st.level, st.area, st.stars) if on_return else _join_key(st)
+    matches = joins.get(key, [])
+    if not matches:
+        return []
+    # Star dance positions can differ within a course. A hub splice needs
+    # a matching position, too. Never borrow inputs past the next boundary.
+    frame, end, pos = min(matches, key=lambda item: (math.dist(st.pos, item[2]), abs(item[0] - frame_count)))
+    if st.level in HUB_LEVELS and math.dist(st.pos, pos) > 2.0:
+        return []
+    return master[frame:end]
+
+
+def extract_visit_boundaries(rom: str, m64_path: str, *, finish_with=None) -> Tuple[List[Dict[str, Any]], List[GamePad]]:
+    """Partition into half-open input slices at the first actionable hub states."""
+    _, pads = jc.load_m64(m64_path)
+    gen = SM64GameGenerator.from_file(jc.JP_ROM if rom == "jp" else jc.US_ROM)
+    g = gen.create_game()
+    st = jc.FastState(g, jc.JP if rom == "jp" else jc.US)
+    original_len = len(pads)
+    boundaries = list(iter_boundaries(g, st, pads, finish_with=finish_with))
 
     visits: List[Dict[str, Any]] = []
     for i in range(len(boundaries) - 1):
@@ -256,6 +311,9 @@ def extract_visit_boundaries(rom: str, m64_path: str) -> Tuple[List[Dict[str, An
             "start_f": b0["frame"],
             "course_entry_f": b1["course_entry_f"],
             "end_f": b1["frame"],
+            "end_kind": b1["kind"],
+            "grand_star_f": b1["grand_star_f"],
+            "master_tail_frames": max(0, b1["frame"] - max(b0["frame"], original_len)),
             "dur": b1["frame"] - b0["frame"],
             "entry_state": {
                 "level": b0["level"], "area": b0["area"], "stars": b0["stars"],
@@ -314,7 +372,8 @@ def _probe_solution_batch(jobs):
                 ok = (st.stars == ref_exit["stars"] and st.level == ref_exit["level"])
                 return ok, int(st.rng), int(st.gt), int(st.camera_selection_flags), 0.0 if ok else 999.0
             ok_meta = (
-                st.level == ref_exit["level"]
+                is_hub_actionable(st)
+                and st.level == ref_exit["level"]
                 and st.area == ref_exit["area"]
                 and st.stars == ref_exit["stars"]
                 and st.save_flags == ref_exit["sf"]
@@ -418,15 +477,15 @@ def _probe_solution_batch(jobs):
 # Subcommand 1: `init` — Bootstrap Entire 120* DB from Incumbent Master
 # ---------------------------------------------------------------------------
 
-def cmd_init(rom: str, workers: int = 4) -> None:
+def cmd_init(rom: str, workers: int = 4, master: Optional[str] = None) -> None:
     t0 = time.perf_counter()
-    m64_path = _master_path(rom)
+    m64_path = master or _master_path(rom)
     rom_path = jc.JP_ROM if rom == "jp" else jc.US_ROM
     addr = jc.JP if rom == "jp" else jc.US
 
     print(f"=== Initializing Segment-Solutions DB [{rom.upper()}] from {os.path.basename(m64_path)} ===", flush=True)
     visits, pads = extract_visit_boundaries(rom, m64_path)
-    print(f"  Extracted {len(visits)} chronological castle-landing visits (total {len(pads)} frames) in {time.perf_counter()-t0:.1f}s", flush=True)
+    print(f"  Extracted {len(visits)} chronological castle-actionable visits (total {len(pads)} frames) in {time.perf_counter()-t0:.1f}s", flush=True)
 
     # Save baseline binary slices & capture exact entry snapshots in one single forward stream!
     gen = SM64GameGenerator.from_file(rom_path)
@@ -513,6 +572,7 @@ def cmd_init(rom: str, workers: int = 4) -> None:
 
     db = {
         "schema": "venturi_segment_db_v1",
+        "boundary_mode": BOUNDARY_MODE,
         "rom": rom,
         "master_m64": os.path.relpath(m64_path, BASE_DIR),
         "master_frames": len(pads),
@@ -545,220 +605,86 @@ def _recompute_db_stats(db: Dict[str, Any]) -> None:
     db["stats"]["multi_solution_visits"] = sum(1 for v in db["visits"] if len(v["solutions"]) > 1)
 
 
-def cmd_ingest(rom: str, m64_path: str, tag: Optional[str] = None, workers: int = 4) -> None:
-    t0 = time.perf_counter()
-    db_p = _db_path(rom)
-    db = json.load(open(db_p))
-    rom_path = jc.JP_ROM if rom == "jp" else jc.US_ROM
-    addr = jc.JP if rom == "jp" else jc.US
+def _progress(state):
+    return tuple(state[k] for k in ("level", "area", "stars", "sf", "cs"))
 
-    cand_visits, cand_pads = extract_visit_boundaries(rom, m64_path)
-    master_visits = db["visits"]
-    m_by_sig = {(v["exit_state"]["stars"], v["exit_state"]["sf"], v["exit_state"]["cs"]): v["idx"] for v in master_visits}
 
-    # Find EVERY visit boundary in cand_m64 that matches a master visit boundary!
-    matched: List[Tuple[int, int]] = []  # (cand_idx, master_idx)
-    for cv in cand_visits:
-        sig = (cv["exit_state"]["stars"], cv["exit_state"]["sf"], cv["exit_state"]["cs"])
-        if sig in m_by_sig:
-            matched.append((cv["idx"], m_by_sig[sig]))
+def aligned_spans(master, candidate):
+    """Yield the shortest consecutive spans between compatible *observed* exits.
 
-    if not matched:
-        print(f"  [SKIP] {os.path.basename(m64_path)}: no matching castle-landing save boundary found!", flush=True)
-        return
-
-    # Load master pads to locate the exact changed span [span_start .. span_end]!
-    _, m_pads = jc.load_m64(os.path.join(BASE_DIR, db["master_m64"]))
-    m_tups = [(p.button & 0xFFFF, int(p.stick_x), int(p.stick_y)) for p in m_pads]
-    c_tups = [(p.button & 0xFFFF, int(p.stick_x), int(p.stick_y)) for p in cand_pads]
-
-    # Find first frame where candidate differs from master
-    first_diff = 0
-    for i in range(min(len(m_tups), len(c_tups))):
-        if m_tups[i] != c_tups[i]:
-            first_diff = i
-            break
-    else:
-        first_diff = min(len(m_tups), len(c_tups))
-
-    # Map first_diff -> span_start (master visit containing first_diff)
-    span_start = 0
-    for mv in master_visits:
-        if mv["start_f"] <= first_diff < mv["end_f"]:
-            span_start = mv["idx"]
-            break
-
-    # Pick the LAST matched boundary in cand_m64 that is >= span_start AND strictly faster (or equal) vs master!
-    best_pair = None
-    for ci, mi in reversed(matched):
-        if mi < span_start:
+    An unfinished prefix with the right star mask isn't a splice. Conversely
+    equal/slower links are essential to carry a winner's RNG and timer forward.
+    """
+    by_progress = {_progress(v["exit_state"]): v for v in master}
+    start = first = 0
+    for i, cv in enumerate(candidate):
+        end = cv["exit_state"]
+        mv = by_progress.get(_progress(end))
+        if mv is None or mv["idx"] < start:
             continue
-        c_end_f = cand_visits[ci]["end_f"]
-        m_end_f = master_visits[mi]["end_f"]
-        pos_dist = math.dist(cand_visits[ci]["exit_state"]["pos"], master_visits[mi]["exit_state"]["pos"])
-        if pos_dist <= 2.0 and c_end_f <= m_end_f:
-            best_pair = (ci, mi)
-            break
+        if mv["grand_star_f"] is not None:
+            if cv["grand_star_f"] is None:
+                continue
+        elif (cv["end_kind"] != BOUNDARY_MODE or mv["end_kind"] != BOUNDARY_MODE
+              or math.dist(end["pos"], mv["exit_state"]["pos"]) >= 1.0):
+            continue
+        yield start, mv["idx"], candidate[first], cv
+        first, start = i + 1, mv["idx"] + 1
 
-    if best_pair is None:
-        # Also allow matching at the very end of cand_m64 if cand_m64 stops right before a painting (e.g. ccm_zone1_minus30f)!
-        # Check last matched boundary regardless of pos_dist <= 2.0
-        for ci, mi in reversed(matched):
-            if mi >= span_start and cand_visits[ci]["end_f"] < master_visits[mi]["end_f"]:
-                best_pair = (ci, mi)
-                break
-    if best_pair is None:
-        # Fallback for mid-hub / pre-painting prefix wins (e.g. us_h29_vcutm_sblj_v75_m1f_39856.m64):
-        # Match cand's final frame against master's exact (level, area, stars, sf, cs, pos<=2.0u),
-        # then splice master[m_align : master_visits[span_end]["end_f"]] to form a complete visit slice!
-        gen_al = SM64GameGenerator.from_file(rom_path)
-        g_c = gen_al.create_game(); s_c = jc.FastState(g_c, addr)
-        for p in cand_pads:
-            g_c.step_game(p)
-        c_end_sig = (s_c.level, s_c.area, s_c.stars, s_c.save_flags, s_c.course_stars.hex())
-        c_end_pos = s_c.pos
-        g_m = gen_al.create_game(); s_m = jc.FastState(g_m, addr)
-        m_align = None
-        lo_m = max(0, len(cand_pads))
-        hi_m = min(len(m_pads), len(cand_pads) + 250)
-        for f in range(hi_m):
-            g_m.step_game(m_pads[f])
-            if f + 1 > len(cand_pads):
-                if (s_m.level, s_m.area, s_m.stars, s_m.save_flags, s_m.course_stars.hex()) == c_end_sig:
-                    if math.dist(s_m.pos, c_end_pos) <= 2.0:
-                        m_align = f + 1
-                        break
-        if m_align is not None:
-            # Find which master visit contains m_align!
-            span_end = next((mv["idx"] for mv in master_visits if mv["start_f"] <= m_align <= mv["end_f"]), None)
-            if span_end is not None and span_end >= span_start:
-                c_start_f = master_visits[span_start]["start_f"]
-                seg_pads = list(cand_pads[c_start_f:]) + list(m_pads[m_align : master_visits[span_end]["end_f"]])
-                delta_f = len(cand_pads) - m_align
-                if delta_f < 0:
-                    clean_tag = tag or Path(m64_path).stem[:40]
-                    sol_id = f"V{span_start:03d}_V{span_end:03d}_{clean_tag}"
-                    rel_slice = save_slice_bin(os.path.join(SLICES_DIR, rom, f"{sol_id}.bin"), seg_pads)
-                    g_sp = gen_al.create_game()
-                    for p in m_pads[:c_start_f]:
-                        g_sp.step_game(p)
-                    snap = _save_snap(g_sp)
-                    tups = [(p.button & 0xFFFF, int(p.stick_x), int(p.stick_y)) for p in seg_pads]
-                    dgt_tests = [-1, 1, -2, 2, -4, 4, -8, 8, -16, 16, -32, 32, -64, 64] if span_start > 0 else []
-                    rng_tests = [RNG_FROM_INDEX[(i * (RNG_CYCLE_LEN // 8) + 77) % RNG_CYCLE_LEN] for i in range(8)] if span_start > 0 else []
-                    with mp.get_context("spawn").Pool(1, initializer=_init_probe_worker, initargs=(rom_path, rom)) as pool:
-                        pr = pool.map(
-                            _probe_solution_batch,
-                            [[(sol_id, snap, tups, master_visits[span_end]["exit_state"], dgt_tests, rng_tests, False)]],
-                        )[0][0]
-                    if pr["baseline_ok"]:
-                        sols = master_visits[span_start]["solutions"]
-                        sols[:] = [s for s in sols if s["sol_id"] != sol_id]
-                        sols.append({
-                            "sol_id": sol_id, "span_start": span_start, "span_end": span_end,
-                            "slice_path": rel_slice, "dur": pr["dur"], "delta_vs_base": delta_f,
-                            "entry_cf": pr["entry_cf"], "exit_cf": pr["exit_cf"],
-                            "gt_mod": pr["gt_mod"], "pass_dgts": pr["pass_dgts"], "pass_gt_mods": pr["pass_gt_mods"],
-                            "is_rng_invariant": pr["is_rng_invariant"], "is_rng_linear": pr["is_rng_linear"],
-                            "base_in_rng": pr["base_in_rng"], "base_out_rng": pr["base_out_rng"],
-                            "base_in_gt": pr["base_in_gt"], "base_out_gt": pr["base_out_gt"],
-                            "base_delta_rng": pr["base_delta_rng"], "transfer_map": pr["transfer_map"],
-                            "zero_f_toggles": [], "source_m64": os.path.relpath(m64_path, BASE_DIR),
-                        })
-                        _recompute_db_stats(db)
-                        _atomic_write_json(db_p, db, indent=2)
-                        print(
-                            f"  [INGESTED HUB-ALIGN] {sol_id}: V{span_start:03d}..V{span_end:03d} "
-                            f"dur={pr['dur']} ({delta_f:+d}f!) | gt_mod={pr['gt_mod']} rng_inv={pr['is_rng_invariant']} "
-                            f"cf={hex(pr['entry_cf'])}->{hex(pr['exit_cf'])} | {time.perf_counter()-t0:.1f}s",
-                            flush=True,
-                        )
-                        return
-                    else:
-                        print(f"  [SKIP] {os.path.basename(m64_path)}: hub-aligned at {m_align} ({delta_f:+d}f) but splice through V{span_end:03d} failed (ed={pr['end_dist']}u)!", flush=True)
-                        return
-        print(f"  [SKIP] {os.path.basename(m64_path)}: no faster matched boundary >= V{span_start:03d}!", flush=True)
-        return
 
-    ci_end, span_end = best_pair
-    c_start_f = master_visits[span_start]["start_f"]
-    c_end_f = cand_visits[ci_end]["end_f"]
-    m_dur = master_visits[span_end]["end_f"] - master_visits[span_start]["start_f"]
-    c_dur = c_end_f - c_start_f
-    delta_f = c_dur - m_dur
-
-    if delta_f >= 0:
-        print(f"  [SKIP] {os.path.basename(m64_path)}: V{span_start:03d}..V{span_end:03d} delta={delta_f:+d}f (not faster)", flush=True)
-        return
-
-    # Save binary slice & probe its exact (gt_mod, pass_gt_mods, is_rng_invariant, transfer_map)!
-    clean_tag = tag or Path(m64_path).stem[:40]
-    sol_id = f"V{span_start:03d}_V{span_end:03d}_{clean_tag}"
-    slice_dir = os.path.join(SLICES_DIR, rom)
-    seg_pads = cand_pads[c_start_f:c_end_f]
-    rel_slice = save_slice_bin(os.path.join(slice_dir, f"{sol_id}.bin"), seg_pads)
-
-    # Snapshot exact state at c_start_f (from master prefix 0..c_start_f, which is bit-identical to cand[:c_start_f]!)
-    gen = SM64GameGenerator.from_file(rom_path)
-    g = gen.create_game()
-    for p in m_pads[:c_start_f]:
-        g.step_game(p)
-    snap = _save_snap(g)
-
-    tups = [(p.button & 0xFFFF, int(p.stick_x), int(p.stick_y)) for p in seg_pads]
-    dgt_tests = [-1, 1, -2, 2, -4, 4, -8, 8, -16, 16, -32, 32, -64, 64]
-    rng_tests = [RNG_FROM_INDEX[(i * (RNG_CYCLE_LEN // 8) + 77) % RNG_CYCLE_LEN] for i in range(8)]
-    if span_start == 0:
-        dgt_tests = []
-        rng_tests = []
-
-    w = 1
-    with mp.get_context("spawn").Pool(w, initializer=_init_probe_worker, initargs=(rom_path, rom)) as pool:
-        pr = pool.map(
-            _probe_solution_batch,
-            [[(sol_id, snap, tups, master_visits[span_end]["exit_state"], dgt_tests, rng_tests, False)]],
-        )[0][0]
-
-    if not pr["baseline_ok"]:
-        print(f"  [WARN] {sol_id}: replay baseline_ok=False (ed={pr['end_dist']}u) — skipped!", flush=True)
-        return
-
-    # Deduplicate by sol_id (replace only same sol_id; NEVER overwrite other solutions!)
-    sols = master_visits[span_start]["solutions"]
-    sols[:] = [s for s in sols if s["sol_id"] != sol_id]
-    sols.append({
-        "sol_id": sol_id,
-        "span_start": span_start,
-        "span_end": span_end,
-        "slice_path": rel_slice,
-        "dur": pr["dur"],
-        "delta_vs_base": delta_f,
-        "entry_cf": pr["entry_cf"],
-        "exit_cf": pr["exit_cf"],
-        "gt_mod": pr["gt_mod"],
-        "pass_dgts": pr["pass_dgts"],
-        "pass_gt_mods": pr["pass_gt_mods"],
-        "is_rng_invariant": pr["is_rng_invariant"],
-        "is_rng_linear": pr["is_rng_linear"],
-        "base_in_rng": pr["base_in_rng"],
-        "base_out_rng": pr["base_out_rng"],
-        "base_in_gt": pr["base_in_gt"],
-        "base_out_gt": pr["base_out_gt"],
-        "base_delta_rng": pr["base_delta_rng"],
-        "transfer_map": pr["transfer_map"],
-        "zero_f_toggles": [],
-        "source_m64": os.path.relpath(m64_path, BASE_DIR),
-    })
-
-    _recompute_db_stats(db)
-    _atomic_write_json(db_p, db, indent=2)
-    export_hashmap(rom, db)
-    print(
-        f"  [INGESTED] {sol_id}: V{span_start:03d}..V{span_end:03d} ({master_visits[span_start]['course']}..{master_visits[span_end]['course']}) "
-        f"dur={pr['dur']} ({delta_f:+d}f!) | gt_mod={pr['gt_mod']} rng_inv={pr['is_rng_invariant']} "
-        f"out_rng=0x{pr['base_out_rng']:04x} (vs base 0x{master_visits[span_end]['exit_state']['rng']:04x}) | {time.perf_counter()-t0:.1f}s",
-        flush=True,
-    )
+def cmd_ingest(rom: str, m64_path: str, tag: Optional[str] = None, workers: int = 4) -> None:
+    """Index exact Frame-0 transfers. Extra seeds are measured separately by seed-census."""
+    db_p = _db_path(rom)
+    with open(db_p) as fp:
+        db = json.load(fp)
+    if db.get("boundary_mode") != BOUNDARY_MODE:
+        raise ValueError("Reinitialize segment_db with castle_actionable boundaries before ingest")
+    master = db["visits"]
+    visits, pads = extract_visit_boundaries(rom, m64_path, finish_with=db)
+    source = os.path.relpath(m64_path, BASE_DIR)
+    clean_tag = Path(tag or Path(m64_path).stem).name
+    complete = bool(visits and visits[-1]["grand_star_f"] is not None)
+    added = []
+    for start, stop, first, last in aligned_spans(master, visits):
+        es, xs = first["entry_state"], last["exit_state"]
+        seg = pads[first["start_f"]:last["end_f"]]
+        delta = len(seg) - (master[stop]["end_f"] - master[start]["start_f"])
+        sol_id = f"V{start:03d}_V{stop:03d}_{clean_tag}"
+        sols = master[start]["solutions"]
+        # Keep distinct full-run sources for source-specific VI measurements.
+        # Prefix banks often repeat dozens of identical transfers.
+        if not complete or any(s["sol_id"] == sol_id for s in sols):
+            raw = b"".join(struct.pack(">Hbb", p.button & 0xFFFF, p.stick_x, p.stick_y) for p in seg)
+            if any((not complete or s["sol_id"] == sol_id) and s["span_end"] == stop and s["dur"] == len(seg)
+                   and (s["base_in_rng"], s["base_in_gt"], s["entry_cf"]) == (es["rng"], es["gt"], es["cf"])
+                   and (s["base_out_rng"], s["base_out_gt"], s["exit_cf"]) == (xs["rng"], xs["gt"], xs["cf"])
+                   and (Path(BASE_DIR) / s["slice_path"]).read_bytes() == raw for s in sols):
+                continue
+        path = save_slice_bin(os.path.join(SLICES_DIR, rom, sol_id + ".bin"), seg)
+        sols[:] = [s for s in sols if s["sol_id"] != sol_id]
+        sols.append({
+            "sol_id": sol_id, "span_start": start, "span_end": stop,
+            "slice_path": path, "dur": len(seg), "delta_vs_base": delta,
+            "entry_cf": es["cf"], "exit_cf": xs["cf"],
+            "gt_mod": 2048, "pass_dgts": [0], "pass_gt_mods": [es["gt"] % 64],
+            "is_rng_invariant": False, "is_rng_linear": False,
+            "base_in_rng": es["rng"], "base_out_rng": xs["rng"],
+            "base_in_gt": es["gt"], "base_out_gt": xs["gt"],
+            "base_delta_rng": (RNG_INDEX[xs["rng"]] - RNG_INDEX[es["rng"]]) % RNG_CYCLE_LEN,
+            "transfer_map": [{
+                "in_rng": es["rng"], "in_gt_mod64": es["gt"] % 64, "dgt": 0,
+                "out_rng": xs["rng"], "out_gt_mod64": xs["gt"] % 64,
+                "out_cf": xs["cf"], "dur": len(seg),
+            }],
+            "zero_f_toggles": [], "source_m64": source,
+            "master_tail_frames": last["master_tail_frames"],
+        })
+        added.append(f"V{start:03d}-V{stop:03d}({delta:+d})")
+    if added:
+        _recompute_db_stats(db)
+        _atomic_write_json(db_p, db, indent=2)
+        export_hashmap(rom, db)
+    print(f"[INGEST] {clean_tag}: {len(added)} transfers {' '.join(added)}", flush=True)
 
 
 # ---------------------------------------------------------------------------
@@ -931,6 +857,7 @@ def main() -> None:
 
     p_init = sub.add_parser("init")
     p_init.add_argument("--rom", required=True, choices=("jp", "us"))
+    p_init.add_argument("--master", help="Override the default reference movie")
     p_init.add_argument("--workers", type=int, default=4)
 
     p_ing = sub.add_parser("ingest")
@@ -947,7 +874,7 @@ def main() -> None:
 
     args = ap.parse_args()
     if args.cmd == "init":
-        cmd_init(args.rom, workers=args.workers)
+        cmd_init(args.rom, workers=args.workers, master=args.master)
         export_hashmap(args.rom)
     elif args.cmd == "ingest":
         cmd_ingest(args.rom, args.m64, tag=args.tag, workers=args.workers)

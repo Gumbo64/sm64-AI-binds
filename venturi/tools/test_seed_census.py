@@ -21,7 +21,7 @@ CLI = os.path.join(THIS, "venturi_cli.py")
 DAG = os.path.join(THIS, "gpu_matrix", "replay_dag.py")
 LIVE_JP = os.environ.get("SEED_CENSUS_TEST_M64",
                          "/workspaces/sm64-combined/sm64-AI-binds/venturi/runs/ds_swarm/master_live_120star_jp.m64")
-# master_live JP at v90 (2026-12-10): V081 = SL 100c-adjacent visit, 64 seeds -> 60 pass, culprit bhvCirclingAmp.
+# master_live JP at v90 (2026-12-10): V081 = WDW. The old warp window and actionable window differ by 158f.
 PINNED_SHA = "b7c8a7a1189e6557475e9cd441ce3248606f17063c8e5a8e4bb135a19c4323d8"
 
 
@@ -138,10 +138,11 @@ class TestIngestCensus(unittest.TestCase):
                              "WHERE edge_id='V005_census:0042:gt10'").fetchone()
             self.assertEqual(e, ("B005:0x0042:gt10:cf4", "B006:0x0bad:gt50:cf4", ch, 40))
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0], 1)
-            rows = conn.execute("SELECT gt_mod64, pass_count, top_div_frame, passing_seeds_json FROM seed_censuses "
+            rows = conn.execute("SELECT gt_mod64, pass_count, top_div_frame, passing_seeds_json, edges_added FROM seed_censuses "
                                 "ORDER BY gt_mod64").fetchall()
             self.assertEqual([(r[0], r[1], r[2]) for r in rows], [(9, 1, 1020), (10, 2, 1020)])
             self.assertEqual(len(json.loads(rows[1][3])), 2)
+            self.assertEqual([r[4] for r in rows], [1, 1])
             conn.close()
             st = subprocess.run([sys.executable, DAG, "stats", "--rom", "jp", "--gates-dir", gates, "--json"],
                                 capture_output=True, text=True)
@@ -151,6 +152,19 @@ class TestIngestCensus(unittest.TestCase):
             txt = subprocess.run([sys.executable, DAG, "stats", "--rom", "jp", "--gates-dir", gates],
                                  capture_output=True, text=True).stdout
             self.assertIn("Seed censuses:   2", txt)
+
+    def test_tolerated_late_arrival_is_diagnostic_only(self):
+        with tempfile.TemporaryDirectory() as gates:
+            dbp, ch = _synthetic_dag(gates)
+            conn = rd.open_dag(dbp)
+            conn.execute("INSERT INTO meta VALUES ('boundary_mode', 'castle_actionable')")
+            cen = _census_json(ch, [
+                dict(seed=42, dgt=0, gt_mod64=10, rng_out=2, gt_out=50, cf_out=4, exit_frame=1041)])
+            cen["exit_tol"] = 1
+            result = rd.ingest_census(conn, "jp", cen)
+            self.assertEqual(result["edges_added"], 0)
+            self.assertEqual(result["census_rows"], 2)
+            conn.close()
 
     def test_unknown_chunk_stores_census_only(self):
         with tempfile.TemporaryDirectory() as gates:
@@ -186,7 +200,7 @@ class TestLiveSmoke(unittest.TestCase):
         v = sc.resolve_visit("jp", pads, "V081")
         self.assertLess(v["from"], v["to"])
         seeds = sc.parse_seeds("64")
-        res = sc.census(LIVE_JP, "jp", v["from"], v["to"], seeds, [0], workers=8, top_divs=2, visit=v,
+        res = sc.census(LIVE_JP, "jp", v["from"], v["to"], seeds, [0], workers=1, top_divs=2, visit=v,
                         progress=False)
         self.assertEqual(res["jobs"], 64)
         self.assertEqual(res["pass_count"] + sum(c for m, c in res["modes"].items() if m != "pass"), 64)
@@ -206,9 +220,17 @@ class TestLiveSmoke(unittest.TestCase):
         self.assertIn("NEXT:", txt)
         with open(LIVE_JP, "rb") as fp:
             if hashlib.sha256(fp.read()).hexdigest() == PINNED_SHA:
-                self.assertEqual(res["pass_count"], 60)
-                self.assertEqual(res["pareto"][0]["fdiv"], 108056)
-                self.assertEqual(res["pareto"][0]["object_diff"]["top"]["name"], "bhvCirclingAmp")
+                self.assertEqual((v["from"], v["to"]), (107697, 108451))
+                self.assertEqual(res["pass_count"], 64)
+                self.assertEqual({p["exit_frame"] for p in res["passing"]}, {108451})
+                self.assertEqual(ref["passing"][0]["rng_out"], 43237)
+                # Explicit frame windows still use zone arrival. Keep the
+                # old Amp divergence as an independent object-diff fixture.
+                warp = sc.census(LIVE_JP, "jp", 107539, 108293, seeds, [0], workers=1,
+                                 top_divs=1, progress=False)
+                self.assertEqual(warp["pass_count"], 60)
+                self.assertEqual(warp["pareto"][0]["fdiv"], 108056)
+                self.assertEqual(warp["pareto"][0]["object_diff"]["top"]["name"], "bhvCirclingAmp")
 
 
 if __name__ == "__main__":

@@ -199,46 +199,22 @@ def behavior_name(rom: str, bhv: int) -> str:
 # Window resolution (visit ids identical to segment_db / replay_dag / vi_scorer)
 # ---------------------------------------------------------------------------
 
-def _boundary(f: int, s, course=None, entry_f=None) -> Dict[str, Any]:
-    sf, cs = _save_bits(s)
-    return {"frame": f, "level": s.level, "area": s.area, "stars": s.stars, "sf": sf, "cs": cs,
-            "rng": int(s.rng), "gt": int(s.gt), "cf": int(s.camera_selection_flags),
-            "course_visited": course, "course_entry_f": entry_f}
-
-
 def resolve_visit(rom: str, pads: Sequence[Any], visit: str) -> Dict[str, Any]:
-    """Castle-landing -> castle-landing visit window, identical to segment_db.extract_visit_boundaries
-    (but stops replaying as soon as the requested visit's exit boundary is found)."""
+    """Stop the shared Segment DB boundary iterator at the requested exit."""
+    from segment_db import iter_boundaries
     want = int(visit.upper().lstrip("V"))
     g, s = _new_game(rom)
-    bounds = [_boundary(0, s)]
-    prev_lv = s.level
-    cur_course = cur_entry = None
-    last = (s.stars, bounds[0]["sf"], bounds[0]["cs"])
-    for f, p in enumerate(pads):
-        g.step_game(p)
-        lv = s.level
-        if lv not in HUB_LEVELS and lv != 1:
-            if prev_lv in HUB_LEVELS or cur_course is None:
-                cur_course, cur_entry = lv, f + 1
-        elif lv in HUB_LEVELS and prev_lv not in HUB_LEVELS and prev_lv != 1:
-            sf, cs = _save_bits(s)
-            if (s.stars, sf, cs) != last:
-                bounds.append(_boundary(f + 1, s, cur_course, cur_entry))
-                last = (s.stars, sf, cs)
-                cur_course = cur_entry = None
-                if len(bounds) > want + 1:
-                    break
-        prev_lv = lv
-    if len(bounds) <= want + 1:
-        if len(bounds) == want + 1 and bounds[-1]["frame"] < len(pads):
-            bounds.append(_boundary(len(pads), s, cur_course or 21, cur_entry))
-        else:
-            raise ValueError(f"{visit}: movie has only {len(bounds) - 1} visits")
-    b0, b1 = bounds[want], bounds[want + 1]
-    return {"visit_id": f"V{want:03d}", "idx": want, "from": b0["frame"], "to": b1["frame"],
-            "course_level": b1["course_visited"] or b1["level"], "course_entry_f": b1["course_entry_f"],
-            "entry_state": b0, "exit_state": b1}
+    boundaries = iter_boundaries(g, s, pads)
+    b0 = next(boundaries)
+    count = 0
+    for b1 in boundaries:
+        if count == want:
+            return {"visit_id": f"V{want:03d}", "idx": want, "from": b0["frame"], "to": b1["frame"],
+                    "course_level": b1["course_visited"] or b1["level"], "course_entry_f": b1["course_entry_f"],
+                    "entry_state": b0, "exit_state": b1}
+        b0 = b1
+        count += 1
+    raise ValueError(f"{visit}: movie has only {count} visits")
 
 
 # ---------------------------------------------------------------------------
@@ -337,6 +313,10 @@ def run_one(job: Tuple[int, ...]) -> Dict[str, Any]:
     x_state = None
     aborted = None
     ab_c, ab_f = G["abort_coins"], G["abort_frames"]
+    actionable = ref.get("actionable", False)
+    grand_star = ref.get("grand_star", False)
+    if actionable:
+        from segment_db import is_hub_actionable
     ref_course = ref.get("course_level")
     pin = force_mode is not None and ref_course in (LEVEL_TTC, LEVEL_WDW)
     lv0 = int(s.level)
@@ -372,8 +352,13 @@ def run_one(job: Tuple[int, ...]) -> Dict[str, Any]:
             died = True
         zone = (s.level, s.area)
         if zone != prev_zone:
-            arr = f + 1 if zone == ez else None
+            arr = f + 1 if not (actionable or grand_star) and zone == ez else None
             prev_zone = zone
+        if arr is None and zone == ez:
+            if actionable and e_mode is not None and is_hub_actionable(s):
+                arr = f + 1
+            elif grand_star and act == 0x1909 and zone == (34, 1):
+                arr = f + 1
         if f + 1 == X:
             sf, cs = _save_bits(s)
             x_state = (int(s.stars), sf, cs, int(s.coins), zone, int(s.rng), int(s.gt), int(s.camera_selection_flags))
@@ -541,6 +526,10 @@ def census(m64: str, rom: str, E: int, X: int, seeds: Sequence[int], gt_mods: Se
     _init_worker(rom, m64, E, X, tol, abort_coins, abort_frames)  # ONE prefix replay (parent)
     G = _worker_ref()
     tol = G["tol"]
+    if visit and visit["exit_state"]["kind"] == "castle_actionable":
+        G["ref"].update(actionable=True, exit_frame=X)
+    elif visit and visit["exit_state"]["grand_star_f"] is not None:
+        G["ref"].update(grand_star=True, exit_frame=visit["exit_state"]["grand_star_f"])
     payload = {k: _G[k] for k in ("snap", "rng0", "gt0", "cf0", "entry_zone", "tr", "ref", "E", "X", "tol",
                                   "abort_coins", "abort_frames")}
     with ctx.Pool(workers, initializer=_init_from_payload, initargs=(rom, m64, payload)) as pool:
@@ -587,7 +576,8 @@ def census(m64: str, rom: str, E: int, X: int, seeds: Sequence[int], gt_mods: Se
         "rom": rom,
         "visit_id": visit["visit_id"] if visit else None,
         "visit_idx": visit["idx"] if visit else None,
-        "is_full_visit": bool(visit),
+        "is_full_visit": bool(visit and (visit["exit_state"]["kind"] == "castle_actionable"
+                                         or visit["exit_state"]["grand_star_f"] is not None)),
         "from": E, "to": X, "frames": X - E, "exit_tol": tol,
         "ref_chunk_hash": hashlib.sha256(raw).hexdigest(),
         "entry": {"rng": G["rng0"], "gt": G["gt0"], "gt_mod64": G["gt0"] % 64, "cf": G["cf0"],
@@ -669,7 +659,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("m64", help="reference movie (.m64); its inputs are replayed unchanged")
     ap.add_argument("--rom", choices=["us", "jp"], required=True)
     w = ap.add_mutually_exclusive_group(required=True)
-    w.add_argument("--visit", help="visit id (V000..), castle-landing -> castle-landing (same ids as segment_db/DAG)")
+    w.add_argument("--visit", help="visit id (V000..), castle-actionable -> castle-actionable (same ids as segment_db/DAG)")
     w.add_argument("--from", dest="frm", type=int, help="window entry frame F_entry (state after F inputs)")
     ap.add_argument("--to", type=int, help="window exit frame F_exit (with --from)")
     ap.add_argument("--seeds", default="512", help="N evenly-spaced seeds, 'all' (65536), list:0x1,0x2 or a file (default 512)")
