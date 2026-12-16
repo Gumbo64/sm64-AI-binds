@@ -26,6 +26,7 @@ Python: `python3 tools/venturi_cli.py ...` auto-re-execs into the project venv. 
    - **Layer 1:** `engine/tests/core_purity.rs` counts the leaks still in core. Its ceilings only go down. CI runs it with the other unit tests.
    - **Layer 2:** after a core change, run `python3 tools/venturi_cli.py review-core` and answer its findings before merging.
    - Run `cargo test` locally with `-- --test-threads=4`, under `nice -n 15`.
+   - `engine/src/bin/venturi_mini.rs` shows the whole method in one file. It is for reading and porting to other games. Real searches use `venturi_cli.py run`.
 
 ## The 5-Step Unattended Loop
 
