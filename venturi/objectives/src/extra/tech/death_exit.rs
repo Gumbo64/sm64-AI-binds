@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use obrrt_core::buttons::{A_BUTTON as A, B_BUTTON as B, Z_TRIG as Z};
 use obrrt_core::layout::{ACT_FLAG_AIR, INTERACT_STAR_OR_KEY};
-use obrrt_core::{DenseKeep, Eta, GaBudget, GamePad, Mem, Obj, ObjId, Objective, PadOverlay, St};
+use obrrt_core::{DenseKeep, Eta, GaBudget, GamePad, Mem, Obj, ObjId, Objective, PadOverlay, PadPolicy, St};
 
 use super::bombclip::{self, Wall, fetchable, is_bobomb};
 use super::{chasegrow, pushcarry};
@@ -215,6 +215,41 @@ impl DeathExit {
             _ => HORIZON,
         }
     }
+    /// Lines for the rules: bombclip's and pushcarry's read the stick's x as a
+    /// turn off their own line.
+    fn dials(&self) -> Vec<Vec<GamePad>> {
+        let turn = |x| vec![GamePad::new(0, x, 0); self.horizon()];
+        match self.mode {
+            Mode::Arm | Mode::Carry(_, false) => Vec::new(),
+            Mode::Carry(..) if self.path.len() > 1 => {
+                let mut lines = [0, -60, 60].map(turn).to_vec();
+                lines.extend(PYRAMID_LINES.map(|line| {
+                    let at = |i| line.iter().find(|l| i < l.0 as usize).unwrap();
+                    (0..CLIMB_HORIZON).map(at).map(|&(_, x, y, b)| GamePad::new(b, x, y)).collect()
+                }));
+                lines
+            }
+            Mode::Grow | Mode::Carry(..) => [0, -60, 60, -90, 90].map(turn).to_vec(),
+            // The rule's dials before and after the light, then as the chase
+            // nears the box (live sweeps from v135's entry picked them; where
+            // he stands sets where the pickup's shoves leave him), and a
+            // neutral line.
+            Mode::Bait => [
+                ((32, 60), (-12, -45), (-36, -45)),
+                ((16, 40), (0, -60), (0, -60)),
+                ((20, 60), (30, -120), (30, -120)),
+                ((30, 60), (15, -90), (15, -90)),
+                ((0, 0), (0, 0), (0, 0)),
+            ]
+            .map(|(run, hop, stand)| {
+                (0..BAIT_HORIZON)
+                    .map(|i| if i < BAIT_LIT { run } else if i < BAIT_STAND { hop } else { stand })
+                    .map(|(x, y)| GamePad::new(0, x, y))
+                    .collect()
+            })
+            .to_vec(),
+        }
+    }
     /// The entry until the warp is live, then the star.
     fn goal(&self, s: &St) -> [f32; 3] {
         self.entry.filter(|_| !s.death_warp_armed()).unwrap_or(self.target)
@@ -383,37 +418,8 @@ impl Objective for DeathExit {
     }
 
     fn gen0_seeds(&self, s: &St) -> Vec<Vec<GamePad>> {
-        // bombclip's rules read the stick's x as a turn off their own line.
-        if matches!(self.mode, Mode::Grow | Mode::Carry(_, true)) {
-            let mut lines = [0, -60, 60, -90, 90].map(|x| vec![GamePad::new(0, x, 0); self.horizon()]).to_vec();
-            if matches!(self.mode, Mode::Carry(..)) && self.path.len() > 1 {
-                lines.truncate(3);
-                lines.extend(PYRAMID_LINES.map(|line| {
-                    let at = |i| line.iter().find(|l| i < l.0 as usize).unwrap();
-                    (0..CLIMB_HORIZON).map(at).map(|&(_, x, y, b)| GamePad::new(b, x, y)).collect()
-                }));
-            }
-            return lines;
-        }
-        if self.mode == Mode::Bait {
-            // The rule's dials before and after the light, then as the chase
-            // nears the box (live sweeps from v135's entry picked them; where
-            // he stands sets where the pickup's shoves leave him), and a
-            // neutral line.
-            return [
-                ((32, 60), (-12, -45), (-36, -45)),
-                ((16, 40), (0, -60), (0, -60)),
-                ((20, 60), (30, -120), (30, -120)),
-                ((30, 60), (15, -90), (15, -90)),
-                ((0, 0), (0, 0), (0, 0)),
-            ]
-            .map(|(run, hop, stand)| {
-                (0..BAIT_HORIZON)
-                    .map(|i| if i < BAIT_LIT { run } else if i < BAIT_STAND { hop } else { stand })
-                    .map(|(x, y)| GamePad::new(0, x, y))
-                    .collect()
-            })
-            .to_vec();
+        if matches!(self.mode, Mode::Grow | Mode::Bait | Mode::Carry(_, true)) {
+            return Vec::new(); // gen0_policies
         }
         let goal = self.goal(s);
         let [x, _, z] = goal;
@@ -452,6 +458,23 @@ impl Objective for DeathExit {
                         }
                     })
                     .collect()
+            })
+            .collect()
+    }
+
+    /// The rules read their genome as dials, and a seed's pads are played raw,
+    /// so their lines go through the rule here.
+    fn gen0_policies(&self, _s: &St) -> Vec<(usize, PadPolicy)> {
+        let Some(overlay) = self.pad_overlay() else { return Vec::new() };
+        self.dials()
+            .into_iter()
+            .map(|line| {
+                let overlay = overlay.clone();
+                let policy = move |states: &[St], pads: &[GamePad]| {
+                    let dial = line.get(pads.len()).or(line.last()).copied().unwrap_or_default();
+                    overlay.pad(states, pads, dial)
+                };
+                (self.horizon(), PadPolicy::new(policy))
             })
             .collect()
     }
@@ -731,10 +754,12 @@ mod tests {
         let mut out = Vec::new();
         generate_level(&s, &mut out);
         let [line, hops] = &out[..] else { panic!("{}", out.len()) };
-        let lens = |o: &Arc<dyn Objective>| o.gen0_seeds(&s).iter().map(Vec::len).max().unwrap();
-        assert_eq!((line.ga_budget().unwrap().horizon, lens(line)), (CLIMB_HORIZON, CLIMB_HORIZON));
-        assert_eq!((hops.ga_budget().unwrap().horizon, lens(hops)), (HORIZON, HORIZON));
-        assert!(line.gen0_seeds(&s).len() <= line.ga_budget().unwrap().population);
+        // The engine plays seeds raw, so dials may only go out as policies.
+        assert!(line.gen0_seeds(&s).is_empty() && hops.gen0_policies(&s).is_empty());
+        let lines = line.gen0_policies(&s);
+        assert!((3..=line.ga_budget().unwrap().population).contains(&lines.len()));
+        assert!(lines.iter().all(|l| l.0 == CLIMB_HORIZON) && line.ga_budget().unwrap().horizon == CLIMB_HORIZON);
+        assert_eq!(hops.ga_budget().unwrap().horizon, HORIZON);
         for l in PYRAMID_LINES {
             assert!(l.is_sorted_by_key(|l| l.0) && l.last().unwrap().0 as usize == CLIMB_HORIZON);
         }

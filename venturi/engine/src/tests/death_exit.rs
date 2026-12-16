@@ -175,43 +175,6 @@ fn replay_us_death_exit_first_control() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Plays `kind`'s own seed lines closed-loop from `save`, as a GA attempt does,
-/// and returns each line's best end: (frames, ETA, end state, inputs).
-fn play_seeds(
-    game: &mut sm64_binds::SM64Game,
-    save: &sm64_binds::SaveState,
-    from: &St,
-    objective: &dyn obrrt_core::Objective,
-    frames: usize,
-) -> anyhow::Result<Vec<(usize, f64, St, Vec<sm64_binds::GamePad>)>> {
-    let overlay = objective.pad_overlay().unwrap();
-    let mut ends = Vec::new();
-    for seed in objective.gen0_seeds(from) {
-        game.load_state(save)?;
-        let (mut traj, mut played) = (vec![from.clone()], Vec::new());
-        let mut mem = obrrt_core::Mem::default();
-        let mut best = (0, objective.eta(from, from, &mut mem).frames());
-        for i in 0..frames {
-            let genome = seed[i % seed.len()];
-            let pad = overlay.pad(&traj, &played, genome);
-            game.step_game(pad)?;
-            played.push(pad);
-            let s = obrrt_core::read_state(game, from.frame + i as u32 + 1, true);
-            let eta = objective.eta(&s, from, &mut mem);
-            traj.push(s);
-            if eta.frames() < best.1 {
-                best = (i + 1, eta.frames());
-            }
-            if matches!(eta, obrrt_core::Eta::Done | obrrt_core::Eta::Lost) {
-                break;
-            }
-        }
-        ends.push((best.0, best.1, traj[best.0].clone(), played[..best.0].to_vec()));
-    }
-    ends.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
-    Ok(ends)
-}
-
 /// Both SSL visits enter in the same state, so one set of seed lines must grow
 /// the Bob-omb from either and carry it up the pyramid, hands free before the
 /// fuse makes a hold action drop it (about 121 frames into the carry).
@@ -231,6 +194,10 @@ fn v135_ssl_entries_grow_the_bobomb_and_climb_with_it() -> anyhow::Result<()> {
             .find(|o| o.kind() == kind && o.key().contains("(8, 1) (8, 1)") && o.key().ends_with(end) && o.base_criteria(s))
             .unwrap_or_else(|| panic!("no {kind} {end}"))
     };
+    // Through the search's own GA attempt, which is how a trial meets them.
+    let params = crate::config::Config::unified(sm64_ai::noise::Variant::named("pink").unwrap()).ga.params;
+    let mut ga = obrrt_search::ga::Worker::new(&generator)?;
+    let mut rng = <rand::rngs::SmallRng as rand::SeedableRng>::seed_from_u64(1);
     let mut game = generator.create_game()?;
     let mut at = 0;
     for start in [68577, 73887] {
@@ -241,32 +208,32 @@ fn v135_ssl_entries_grow_the_bobomb_and_climb_with_it() -> anyhow::Result<()> {
         let entry = game.save_state();
         let s = obrrt_core::read_state(&game, start as u32, true);
         let bait = offered(&s, "Tech::GrowHeldBobomb", "Bait");
-        let (n, eta, _, inputs) = play_seeds(&mut game, &entry, &s, bait.as_ref(), 75)?.swap_remove(0);
-        assert_eq!((eta, n), (0., 54), "f{start}");
-        game.load_state(&entry)?;
-        for pad in inputs {
-            game.step_game(pad)?;
-        }
-        let s = obrrt_core::read_state(&game, (start + n) as u32, true);
+        let grown = ga.attempt(&[bait.as_ref()], &s, &entry, &mut rng, params)?.segments.swap_remove(0);
+        assert!(grown.success && grown.inputs.len() <= 54, "f{start}: {}", grown.inputs.len());
+        let (s, save) = grown.end.unwrap();
         assert_eq!(s.held_radius, 117.);
-        let save = game.save_state();
         let carry = offered(&s, "Tech::HeldCarryStar", "true)");
-        assert!(carry.ga_budget().unwrap().horizon >= 190);
-        let (k, _, _, inputs) = play_seeds(&mut game, &save, &s, carry.as_ref(), 190)?.swap_remove(0);
-        game.load_state(&save)?;
-        let (mut thrown, mut top) = (None, f32::MIN);
-        for (i, pad) in inputs.into_iter().enumerate() {
-            game.step_game(pad)?;
-            let t = obrrt_core::read_state(&game, 0, false);
-            assert!(t.holding && t.held_radius == 117., "f{start} c+{}", i + 1);
-            if pad.button & B_BUTTON != 0 {
-                thrown = thrown.or(Some(i + 1));
+        let (mut thrown, mut top, mut n) = (None, f32::MIN, 0);
+        let (mut from, mut from_save) = (s, save);
+        for segment in ga.attempt(&[carry.as_ref()], &from, &from_save, &mut rng, params)?.segments {
+            game.load_state(&from_save)?;
+            for pad in segment.inputs {
+                game.step_game(pad)?;
+                n += 1;
+                let t = obrrt_core::read_state(&game, 0, false);
+                assert!(t.holding && t.held_radius == 117., "f{start} c+{n}");
+                if pad.button & B_BUTTON != 0 {
+                    thrown = thrown.or(Some(n));
+                }
+                if n > 125 {
+                    top = top.max(t.pos[1]);
+                }
             }
-            if i > 125 {
-                top = top.max(t.pos[1]);
+            if let Some(end) = segment.end {
+                (from, from_save) = end;
             }
         }
-        println!("f{start}: held +{n}, thrown c+{thrown:?}, y {top} by c+{k}");
+        println!("f{start}: held +{}, thrown c+{thrown:?}, y {top} by c+{n} at {:?}", from.frame as usize - start - n, from.pos);
         assert!(thrown.is_some_and(|f| f <= 121) && top > 930., "{thrown:?} {top}");
         game.load_state(&entry)?;
     }
