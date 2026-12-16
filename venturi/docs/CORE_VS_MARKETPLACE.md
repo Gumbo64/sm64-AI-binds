@@ -32,7 +32,7 @@ Keep this boundary strict. **Fast experimentation belongs in the Marketplace; ma
 ## 3. Two-Layer CI Gate
 
 ### Layer 1 — Automated in `cargo test` (Always Enforced)
-- **Static Core-Purity (`tests/core_purity.rs`):** fails on `"bhv*"`, directive `"::"` literals, SM64 level/coord branches, raw key-field integers (`e.1 == 4`), `rng` inside `.max_by` / `.sort_by`, and `#[allow(dead_code)]` in core files (outside `#[cfg(test)]`).
+- **Static Core-Purity (`tests/core_purity.rs`):** fails on `rng` inside `.max_by` / `.sort_by`, resurrected legacy 16★/BitFS/non-monotone hacks (`in_bitdw_hall`, `hold * 12`, etc.), `sm64_ai::` external deps, `#[allow(dead_code)]`, and any increase above the ratcheted baseline for `"bhv*"`, directive `"::"` literals, or raw key-entry integer checks (`e.1 ==`) in core files (outside `#[cfg(test)]`).
 - **Behavioral Property Tests:**
   - Lexicographic `stage_prog` (`51★` hub always outranks `50★` course regardless of `stage_bonus`),
   - Non-monotone release/throw safety (`(no-hold, HP2) >= (hold, HP3)`),
