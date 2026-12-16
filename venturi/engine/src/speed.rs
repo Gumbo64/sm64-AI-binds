@@ -3410,8 +3410,41 @@ fn carry_and_repair(
     Ok((pads, extra_frames))
 }
 
+/// Fraction of nominal ReachRoute attempts to keep. Charge actual GA and
+/// speed attempts only, excluding propagation, pellets and borrowed counts.
+fn reach_route_probability(kinds: &crate::directive_bandit::KindMap) -> f64 {
+    let Some(reach) = kinds.get("Speed::ReachRoute").filter(|s| s.tried >= 40 && s.frames > 0) else {
+        return 1.0;
+    };
+    let total: f64 = kinds.values().map(|s| s.frames as f64).sum();
+    let share = reach.frames as f64 / total;
+    if share <= 0.35 {
+        return 1.0;
+    }
+    let rate = reach.archive_yield();
+    if rate >= 0.08 / 1000.0 {
+        let mut peers: Vec<_> = kinds.iter()
+            .filter(|(k, s)| !k.starts_with("Speed::") && s.tried > 0 && s.frames > 0)
+            .map(|(_, s)| s.archive_yield()).collect();
+        if peers.is_empty() || rate >= 0.5 * crate::ga::median(&mut peers) {
+            return 1.0;
+        }
+    }
+    // Ramp from full priority at 35% to one recovery probe in five at 45%.
+    (1.0 - 8.0 * (share - 0.35)).max(0.20)
+}
+
+pub(crate) fn keep_reach_route(kinds: &crate::directive_bandit::KindMap, rng: &mut SmallRng) -> bool {
+    let p = reach_route_probability(kinds);
+    p == 1.0 || rng.random_bool(p)
+}
+
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn expand_route(w: &mut Worker, archive: &Archive, tree: &Tree, cfg: &Config, route: &Route, src: usize, mut rng: SmallRng) -> Result<GaOut> {
+pub(crate) fn expand_route(
+    w: &mut Worker, archive: &Archive, tree: &Tree, cfg: &Config, route: &Route,
+    src: usize, mut rng: SmallRng, kinds: &crate::directive_bandit::KindMap,
+    directive: impl FnOnce(&mut Worker, SmallRng) -> Result<GaOut>,
+) -> Result<GaOut> {
     let cell = &archive.cells[src];
     let p = cell.p();
     let start_node = &archive.nodes[cell.node as usize];
@@ -3531,6 +3564,10 @@ pub(crate) fn expand_route(w: &mut Worker, archive: &Archive, tree: &Tree, cfg: 
         Ok(GaOut { src, p, op, parts: vec![r], kind: None, met: false, eligible: 0, frames })
     };
     let Some((a, t, record)) = pick else { return fallback(w, &mut rng) };
+    // Trim and guide grafts above have their own costs and yields.
+    if !keep_reach_route(kinds, &mut rng) {
+        return directive(w, rng);
+    }
     archive.restore(&mut w.ga.base, cell.node as usize)?;
     let st = read_state(&w.ga.base, cell.frames, true);
     let obj = ReachRoute::new(tree, route, a, t, record);
@@ -5372,6 +5409,26 @@ pub fn write_m64(path: &str, inputs: &[GamePad]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reach_route_tapers_only_after_costly_unproductive_trials() {
+        use crate::ga::KindStats;
+        let probability = |tried, frames, improved, added, peer_improved| {
+            reach_route_probability(&crate::directive_bandit::KindMap::from([
+                ("Speed::ReachRoute", KindStats { tried, frames, improved, added, ..Default::default() }),
+                ("Coins::Reach100", KindStats {
+                    tried: 100, frames: 1_000_000 - frames, improved: peer_improved, ..Default::default()
+                }),
+            ]))
+        };
+        assert_eq!(probability(39, 800_000, 0, 0, 20), 1.0);
+        assert_eq!(probability(40, 350_000, 0, 0, 20), 1.0);
+        assert!((probability(40, 400_000, 0, 0, 20) - 0.6).abs() < 1e-9);
+        assert_eq!(probability(40, 800_000, 48, 0, 20), 0.2);
+        assert_eq!(probability(40, 800_000, 48, 100, 20), 1.0);
+        assert_eq!(probability(40, 800_000, 80, 0, 60), 0.2);
+        assert_eq!(probability(40, 800_000, 160, 0, 60), 1.0);
+    }
     use crate::testutil::st;
 
     const ROOT: &str = r#"{"kind": "Root", "params": {"grid_log2": 10}}"#;

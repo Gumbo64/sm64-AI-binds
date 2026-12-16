@@ -87,13 +87,20 @@ pub fn generate(b: &St, o: &Obj, out: &mut Vec<Arc<dyn Objective>>) {
     if enabled("kinghits") { kinghits::generate(b, o, out); }
     if enabled("whomphits") { whomphits::generate(b, o, out); }
     if enabled("lakituskip") { lakituskip::generate(b, o, out); }
-    if enabled("fastexit") { fastexit::generate(b, o, out); }
+    if !fastexit::long_range(b) { fastexit::generate(b, o, out); }
 }
 
 /// Objectives from the technique files in this directory, once per `b`.
 /// Each technique adds one line here, guarded by `enabled("name")`.
 #[allow(unused_variables)]
 pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
+    // PU stars can be outside OBJECT_RADIUS. Scan loaded objects once here
+    // for long-range FastExit only, bypassing the generic distance filter.
+    if fastexit::long_range(b) && fastexit::on() {
+        for o in b.objects() {
+            fastexit::generate(b, o, out);
+        }
+    }
     if enabled("wftop") { out.extend(wftop::TopKick::new(b).map(|x| Arc::new(x) as Arc<dyn Objective>)); }
     if enabled("ccmslideskip") { out.extend(ccmslideskip::SlideSkip::new(b).map(|x| Arc::new(x) as Arc<dyn Objective>)); }
     if enabled("wfcless") { out.extend(wfcless::Cless::new(b).map(|x| Arc::new(x) as Arc<dyn Objective>)); }

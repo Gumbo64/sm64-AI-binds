@@ -3403,9 +3403,29 @@ fn v109_sl_course_anti_hijack_rules_and_last_coin_lens() {
                 }
             }
         }
-        // US v148 parity-aware: coin_tiers=6 x red_buckets=3. JP retains v116.
-        let expected = if rom == "us" { 6 * 3 } else { 4 * 2 };
+        // Keep all six US parity tiers. The Stage already owns the exact red count.
+        let expected = if rom == "us" { 6 * 2 } else { 4 * 2 };
         assert_eq!(seen.len(), expected, "{rom} SLMeadowLastCoin: {seen:?}");
+        if rom == "us" {
+            use crate::testutil::{obj, with_objects};
+            let sid = id("SLStar");
+            let mut phases = std::collections::BTreeSet::new();
+            for dist in [0., 600., 1200.] {
+                for action in 0..=3 {
+                    for flight in [0., 400., 3000.] {
+                        let mut s = sl(0, false);
+                        s.pos = [dist, 0., 0.];
+                        let mut star = obj("bhvSpawnedStar", 1, [flight, 0., 0.]);
+                        star.home = [0.; 3];
+                        star.beh_params = 4 << 24;
+                        star.action = action;
+                        let key = t.key(&with_objects(s, vec![star]));
+                        phases.insert(key.into_iter().filter(|e| e.0 == sid).collect::<Vec<_>>());
+                    }
+                }
+            }
+            assert_eq!(phases.len(), 12, "SLStar needs only distance and spawn action");
+        }
         // Use 91c so the lens is active on both ROMs (US min_coins=91, JP min_coins=85).
         let mut five = sl(91, false);
         five.red_coins = 5;

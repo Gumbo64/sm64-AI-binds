@@ -6152,11 +6152,14 @@ impl Search {
                     Job::Ga { src, mut rng } => {
                         let g = archive.cells[src].group;
                         let route_p = tree.group_route_share(g as usize).unwrap_or(0.73);
+                        let mut directive = |w: &mut Worker, rng| {
+                            crate::ga::expand(w, archive, tree, cfg, kinds, ctx_by_group.get(&g).map(|m| m.as_ref()), guide, src, rng, &mut obs)
+                        };
                         Done::Ga(match route {
                             Some(r) if !cfg.speed.ga_hybrid || rng.random_bool(route_p) => {
-                                crate::speed::expand_route(w, archive, tree, cfg, r, src, rng)?
+                                crate::speed::expand_route(w, archive, tree, cfg, r, src, rng, kinds, directive)?
                             }
-                            _ => crate::ga::expand(w, archive, tree, cfg, kinds, ctx_by_group.get(&g).map(|m| m.as_ref()), guide, src, rng, &mut obs)?,
+                            _ => directive(w, rng)?,
                         })
                     }
                 };
@@ -6581,6 +6584,7 @@ impl Search {
                     && self.speed.is_some()
                     && self.cfg.speed.ga_route
                     && (macro_escape || !self.cfg.speed.ga_hybrid || rng.random_bool(route_p));
+                let mut pick_directive = !use_route;
                 if use_route {
                     let plan = {
                         let route = self.speed.as_ref().unwrap().route.as_ref();
@@ -6590,7 +6594,11 @@ impl Search {
                             crate::speed::plan_route_job(&self.archive, &self.cfg, route, src, &mut rng)
                         }
                     };
-                    if let Some(plan) = plan {
+                    if matches!(plan, Some(crate::speed::RoutePlan::Reach { .. }))
+                        && !crate::speed::keep_reach_route(&self.kinds, &mut rng)
+                    {
+                        pick_directive = true;
+                    } else if let Some(plan) = plan {
                         let coin_sig = self.archive.nodes[node].coin_sig;
                         let area_mask = self.archive.nodes[node].area_mask;
                         let meta = StartMeta::from_archive(&self.archive, node);
@@ -6613,7 +6621,8 @@ impl Search {
                             false,
                         )));
                     }
-                } else {
+                }
+                if pick_directive {
                     let guide_anchor = self
                         .speed
                         .as_ref()

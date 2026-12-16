@@ -73,10 +73,17 @@ impl KindStats {
         (self.met as f64 + met + 0.15 * (self.succ as f64 + succ) + 1.0) / (self.tried as f64 + tried + 2.0)
     }
 
-    /// At least one added or improved cell per real try in this context.
+    /// Reward sustained frame improvements even below one cell per try.
     /// Borrowed pseudo-tries have no corresponding archive yield.
     fn productive(&self) -> bool {
-        self.tried > 0 && self.added.saturating_add(self.improved) >= self.tried
+        self.tried > 0 && (self.added.saturating_add(self.improved) >= self.tried
+            || (self.improved >= 10 && self.improved.saturating_mul(4) >= self.tried))
+    }
+
+    /// Match Archive::credit's discount for additions. A trivial completion
+    /// loop alone earns no archive yield.
+    pub(crate) fn archive_yield(&self) -> f64 {
+        (self.improved as f64 + 0.35 * self.added as f64) / self.frames.max(1) as f64
     }
 
     fn loses_explicit_floor(&self) -> bool {
@@ -1585,6 +1592,11 @@ fn allocate_frames(
     }
 }
 
+pub(crate) fn median(values: &mut [f64]) -> f64 {
+    values.sort_unstable_by(f64::total_cmp);
+    (values[(values.len() - 1) / 2] + values[values.len() / 2]) * 0.5
+}
+
 /// Each kind gets one budget, even when it offers several targets. The
 /// existing weights (including exploration floors) are a prior on *frames*.
 /// Only real observations in this context have a matching cost and reward.
@@ -1598,18 +1610,16 @@ fn allocate_by_cost(scored: &mut [(Arc<dyn Objective>, f64)], stats: &crate::dir
         *mass.entry(obj.kind()).or_insert(0.0) += weight;
     }
     let mut total = 0.0;
-    let mut rates = 0.0;
+    let mut positive = Vec::with_capacity(mass.len());
     let mut frames = 0.0;
     let mut tries = 0.0;
-    // Use Archive::credit's addition discount. Completion already informs
-    // the prior. A trivial completion loop alone earns no archive yield.
-    let rate = |s: &KindStats| {
-        (s.improved as f64 + 0.35 * s.added as f64) / s.frames as f64
-    };
     for (&kind, &weight) in &mass {
         if let Some(s) = stats.get(kind).filter(|s| s.frames > 0 && s.tried > 0) {
             total += weight;
-            rates += rate(s);
+            let rate = s.archive_yield();
+            if rate > 0.0 {
+                positive.push(rate);
+            }
             frames += s.frames as f64;
             tries += s.tried as f64;
         }
@@ -1617,6 +1627,14 @@ fn allocate_by_cost(scored: &mut [(Arc<dyn Objective>, f64)], stats: &crate::dir
     if tries == 0.0 {
         return;
     }
+    // Limit short, high-churn outliers in both the numerator and denominator.
+    // Count each eligible kind once and exclude zeros from the median.
+    let cap = if positive.len() >= 3 {
+        3.0 * median(&mut positive)
+    } else {
+        f64::INFINITY
+    };
+    let rates: f64 = positive.iter().map(|r| r.min(cap)).sum();
     // Keep cold kinds at their original weight (estimated pooled cost).
     // Dividing by mean cost is essential: proportional picks alone would
     // multiply a long kind's desired frame share by its duration again.
@@ -1627,7 +1645,7 @@ fn allocate_by_cost(scored: &mut [(Arc<dyn Objective>, f64)], stats: &crate::dir
             continue;
         };
         let n = s.tried as f64;
-        let target = if rates > 0.0 { total * rate(s) / rates } else { *weight };
+        let target = if rates > 0.0 { total * s.archive_yield().min(cap) / rates } else { *weight };
         let budget = (PRIOR_TRIES * *weight + n * target) / (PRIOR_TRIES + n);
         let cost = (s.frames as f64 / n).max(COST_MIN_FRAMES);
         *weight = (budget / *weight) * (typical / cost);
@@ -3089,6 +3107,25 @@ mod speedbuild_ga_tests {
     }
 
     #[test]
+    fn frame_budget_caps_micro_churn_at_three_times_median() {
+        let stats = BTreeMap::from([
+            ("Mario::Settle", KindStats { tried: 1000, improved: 3145, frames: 185_000, ..Default::default() }),
+            ("Coins::Reach100", KindStats { tried: 1000, improved: 1000, frames: 4_000_000, ..Default::default() }),
+            ("RedCoin::Chain2", KindStats { tried: 1000, improved: 500, frames: 2_000_000, ..Default::default() }),
+        ]);
+        let mut scored: Vec<(Arc<dyn Objective>, f64)> = stats.keys()
+            .map(|k| (Arc::new(Arm(k)) as Arc<dyn Objective>, 1.0)).collect();
+        allocate_frames(&mut scored, Some(&stats), &[]);
+        let budget = |(obj, w): &(Arc<dyn Objective>, f64)| w * stats[obj.kind()].frames as f64;
+        let total: f64 = scored.iter().map(budget).sum();
+        for entry in &scored {
+            let share = budget(entry) / total;
+            let expected = if entry.0.kind() == "Mario::Settle" { 0.60 } else { 0.20 };
+            assert!((share - expected).abs() < 0.002, "{} {share}", entry.0.kind());
+        }
+    }
+
+    #[test]
     fn frame_budget_overcomes_large_prior_and_preserves_productive_long_arms() {
         for (cost, cells, prior) in [(500, 5, 100.0), (200, 40, 0.01)] {
             let stats = BTreeMap::from([("long", measured(cost, cells)), ("fast", measured(25, 2))]);
@@ -3176,6 +3213,25 @@ mod speedbuild_ga_tests {
                 assert!(!s.is_dead_throttled() && !s.loses_explicit_floor());
                 assert_eq!(kind_bandit_mult(Some(&s), s.rate(), 10.0, true, false), (10.0, 0.55));
             }
+        }
+    }
+
+    #[test]
+    fn sustained_improvements_protect_zero_met_kinds() {
+        for (tried, added, improved, active) in [
+            (308, 102, 150, true), // Tech::LongJumpChain
+            (929, 293, 421, true), // Tech::ArmDeathWarp
+            (256, 98, 128, true),  // Tech::SlideKick
+            (40, 0, 10, true),
+            (41, 0, 10, false),
+            (36, 0, 9, false),
+            (60, 5, 2, false),
+        ] {
+            let s = KindStats { tried, added, improved, ..Default::default() };
+            assert_eq!(s.is_dead_throttled(), !active);
+            assert_eq!(s.loses_explicit_floor(), !active);
+            let expected = if active { (10.0, 0.55) } else { (1.0, s.rate() * 0.02) };
+            assert_eq!(kind_bandit_mult(Some(&s), s.rate(), 10.0, true, false), expected);
         }
     }
 
