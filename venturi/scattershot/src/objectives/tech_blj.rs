@@ -979,10 +979,33 @@ impl Objective for TechVcutmBasementSblj {
     }
 }
 
+/// Signed BLJ launches and forward PU returns share one bounded milestone.
+/// The Stage owns all position and heading fields.
+struct BljSpeedTier;
+
+impl Objective for BljSpeedTier {
+    fn fields(&self) -> &[&'static str] {
+        &["blj_tier"]
+    }
+
+    fn eval(&self, st: &St, cx: &mut Cx) {
+        const THRESHOLDS: [f32; 10] = [
+            500., 2_000., 10_000., 50_000., 200_000., 500_000.,
+            1_000_000., 1_500_000., 2_500_000., 4_000_000.,
+        ];
+        let speed = st.forward_vel.abs();
+        if speed.is_finite() && speed >= THRESHOLDS[0] {
+            cx.put(0, THRESHOLDS.partition_point(|&v| speed >= v) as i32);
+            cx.all_children();
+        }
+    }
+}
+
 /// The kinds of this family: `Some(objective)` for a kind name it knows, else `None`.
 pub fn build(kind: &str, params: &Value) -> Option<Result<Box<dyn Objective>>> {
     let p = params.clone();
     Some(match kind {
+        "BljSpeedTier" => Ok(Box::new(BljSpeedTier) as Box<dyn Objective>),
         "TechBlj" => serde_json::from_value::<TechBlj>(p).map(|b| Box::new(b) as Box<dyn Objective>).map_err(Into::into),
         "TechBljAny" => TechBljAny::build(p).map(|b| Box::new(b) as Box<dyn Objective>),
         "TechLblj" => TechLblj::build(p).map(|b| Box::new(b) as Box<dyn Objective>),
@@ -1023,6 +1046,21 @@ mod tests {
         s.holding = false;
         s.play_mode = 4;
         assert!(key_of(&j, 0, &s).is_empty());
+    }
+
+    #[test]
+    fn blj_speed_tiers_are_symmetric_bounded_and_silent_below_500() {
+        let j = schema("BljSpeedTier", "{}");
+        let key = |v| key_of(&j, 0, &lj([0.; 3], v, ACT_LONG_JUMP));
+        for v in [0., -499.99, f32::NAN, f32::INFINITY] {
+            assert!(key(v).is_empty());
+        }
+        for (i, v) in [500., 2e3, 1e4, 5e4, 2e5, 5e5, 1e6, 1.5e6, 2.5e6, 4e6].into_iter().enumerate() {
+            assert_eq!(key(v), vec![(0, i as i32 + 1)]);
+            assert_eq!(key(-v), key(v));
+            assert_ne!(key(v - 1.), key(v));
+        }
+        assert_eq!(key(-1e8), key(4e6));
     }
 
     #[test]

@@ -90,13 +90,20 @@ pub fn generate(b: &St, o: &Obj, out: &mut Vec<Arc<dyn Objective>>) {
     if enabled("kinghits") { kinghits::generate(b, o, out); }
     if enabled("whomphits") { whomphits::generate(b, o, out); }
     if enabled("lakituskip") { lakituskip::generate(b, o, out); }
-    if enabled("fastexit") { fastexit::generate(b, o, out); }
+    if !fastexit::long_range(b) { fastexit::generate(b, o, out); }
 }
 
 /// Objectives from the technique files in this directory, once per `b`.
 /// Each technique adds one line here, guarded by `enabled("name")`.
 #[allow(unused_variables)]
 pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
+    // PU stars can be outside OBJECT_RADIUS. Scan loaded objects once here
+    // for long-range FastExit only, bypassing the generic distance filter.
+    if fastexit::long_range(b) && fastexit::on() {
+        for o in b.objects() {
+            fastexit::generate(b, o, out);
+        }
+    }
     if enabled("wftop") { out.extend(wftop::TopKick::new(b).map(|x| Arc::new(x) as Arc<dyn Objective>)); }
     if enabled("ccmslideskip") { out.extend(ccmslideskip::SlideSkip::new(b).map(|x| Arc::new(x) as Arc<dyn Objective>)); }
     if enabled("wfcless") { out.extend(wfcless::Cless::new(b).map(|x| Arc::new(x) as Arc<dyn Objective>)); }
@@ -664,6 +671,7 @@ pub(crate) mod testkit {
             health: 0x880,
             play_mode: 0,
             delayed_warp_op: 0,
+            delayed_warp_timer: 0,
             transition: 0,
             dialog: -1,
             dialog_choice: false,
@@ -715,7 +723,7 @@ pub(crate) mod testkit {
             intangible_timer: 0, timer: 0,
             yaw: 0,
             pitch_roll: [0; 2], raw_1ac: [0; 4],
-            pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0,
+            pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0, forward_vel: 0.,
         }
     }
 

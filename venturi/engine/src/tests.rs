@@ -12,7 +12,7 @@ fn st(pos: [f32; 3], fv: f32, level: u16, area: u8, keys: u8) -> St {
     St {
         frame: 0, pos, vel: [0.0; 3], forward_vel: fv, slide_vel: [0.0; 2], yaw: 0, pitch: 0, angle_vel: [0; 3], water_level: -11000,
         cam_yaw: 0, cam_selection: 0, cam_movement_flags: 0, action: 0x0400_0440, mario_flags: 0, holding: false, invinc_timer: 0, holp: [0.; 3], held_slot: None, held_radius: 0.0, red_coins: 0, level, area,
-        act: 0, course: 0, stars: 0, keys, coins: 0, lives: 4, health: 0x880, play_mode: 0, delayed_warp_op: 0, transition: 0, dialog: -1,
+        act: 0, course: 0, stars: 0, keys, coins: 0, lives: 4, health: 0x880, play_mode: 0, delayed_warp_op: 0, delayed_warp_timer: 0, transition: 0, dialog: -1,
         dialog_choice: false, menu_line: 0, menu_mode: -1, act_select: false, act_init: 0, act_cursor: 0,
         dialog_state: 0, dialog_last_page: false, menu_timer: 0, floor_y: 0.0, ceil_y: 20000.0, floor_type: 0,
         floor_normal: [0.0, 1.0, 0.0], ceil_normal: [0.0; 3], floor_obj: None, ceil_obj: None, floor_obj_vy: None, floor_obj_y: None, squish_timer: 0, action_timer: 0, action_state: 0, prev_action: 0, cannon_base_yaw: None, cap_timer: 0,
@@ -231,7 +231,7 @@ fn boss_keys_the_boss_and_the_hold() {
     let bowser = |slot: u16, pos: [f32; 3], health: i32| Obj {
         id: ObjId { bhv, home: [0; 3] }, slot, bhv, pos, home: [0.0; 3], interact_type: 0, interact_status: 0, action: 7,
         health, value: 0, loot_coins: 0, beh_params: 0, held_state: 0, intangible_timer: 0, timer: 0, yaw: 0x4000, pitch_roll: [0; 2], raw_1ac: [0; 4],
-        pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0,
+        pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0, forward_vel: 0.,
     };
     let t = Tree::load(r#"{"kind": "Boss", "params": {"bhv": "bhvBowser"}}"#).unwrap();
     let mut s = st([0.0, 100.0, 0.0], 0.0, 30, 1, 0);
@@ -279,7 +279,7 @@ fn lens_only_while_its_object_exists() {
         id: ObjId { bhv, home: [0; 3] }, slot: 1, bhv, pos: [0.0; 3], home: [0.0; 3], interact_type: 0, interact_status: 0,
         action: 0, health: 0, value: 0, loot_coins: 0, beh_params: param2 << 16, held_state: 0, intangible_timer: 0, timer: 0, yaw: 0,
         pitch_roll: [0; 2], raw_1ac: [0; 4],
-        pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0,
+        pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0, forward_vel: 0.,
     };
     let t = Tree::load(r#"{"kind": "Lens", "params": {"center": [0, 0, 0], "radius": 100, "while_object": "bhvCameraLakitu", "while_param2": 1}}"#).unwrap();
     assert!(t.objects, "the tree asks for objects");
@@ -1061,7 +1061,7 @@ fn thi_koopa_talk_only_keys_nearby_talk_phases() {
                     interact_type: 0, interact_status: 0, action, health: 1, value: 0, loot_coins: 0,
                     beh_params: (2 << 24) | (param << 16), held_state: 0, intangible_timer: 0,
                     timer: 0, yaw: 0, pitch_roll: [0; 2], raw_1ac: [0; 4],
-                    pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0,
+                    pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0, forward_vel: 0.,
                 };
                 s.objects = Some(std::sync::Arc::new(vec![koopa]));
                 for d in [0., 249., 250., 400., 401., 1600.] {
@@ -3428,9 +3428,33 @@ fn v109_sl_course_anti_hijack_rules_and_last_coin_lens() {
                 }
             }
         }
-        // US v148 parity-aware: coin_tiers=6 x red_buckets=3. JP retains v116.
-        let expected = if rom == "us" { 6 * 3 } else { 4 * 2 };
+        // Keep all six US parity tiers. The Stage already owns the exact red count.
+        let expected = if rom == "us" { 6 * 2 } else { 4 * 2 };
         assert_eq!(seen.len(), expected, "{rom} SLMeadowLastCoin: {seen:?}");
+        if rom == "us" {
+            use crate::testutil::{obj, with_objects};
+            let sid = id("SLStar");
+            let mut phases = std::collections::BTreeSet::new();
+            for dist in [0., 350., 700., 701.] {
+                for action in 0..=3 {
+                    for flight in [0., 400., 3000.] {
+                        let mut s = sl(0, false);
+                        s.pos = [dist, 0., 0.];
+                        let mut star = obj("bhvSpawnedStar", 1, [flight, 0., 0.]);
+                        star.home = [0.; 3];
+                        star.beh_params = 4 << 24;
+                        star.action = action;
+                        let key = t.key(&with_objects(s, vec![star]));
+                        let phase = key.into_iter().filter(|e| e.0 == sid).collect::<Vec<_>>();
+                        assert_eq!(phase.is_empty(), dist > 700., "SLStar at {dist}");
+                        if !phase.is_empty() {
+                            phases.insert(phase);
+                        }
+                    }
+                }
+            }
+            assert_eq!(phases.len(), 12, "SLStar needs only distance and spawn action");
+        }
         // Use 91c so the lens is active on both ROMs (US min_coins=91, JP min_coins=85).
         let mut five = sl(91, false);
         five.red_coins = 5;

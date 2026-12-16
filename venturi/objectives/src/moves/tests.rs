@@ -33,6 +33,7 @@ fn st(zone: u16, action: u32, pos: [f32; 3], fv: f32, yaw: i16, floor_n: [f32; 3
         health: 0x880,
         play_mode: 0,
         delayed_warp_op: 0,
+        delayed_warp_timer: 0,
         transition: 0,
         dialog: -1,
         dialog_choice: false,

@@ -257,7 +257,31 @@ fn over_pyramid2(s: &St, ctx: &LipCtx) -> bool {
 /// Pyramid 1 pivot (slot 84) in BitFS area 1.
 const PYRAMID1_PIVOT: [f32; 3] = [-1945.0, -3225.0, -715.0];
 
-/// Phase-1 steep tilt target (`|nx| >= 0.52`) before committing an uphill rim transit.
+const SLOT83_PIVOT: [f32; 3] = [-2866., -3225., -715.];
+
+/// Align the raised rim with the controller's first axis. Swapping X and Z
+/// is its own inverse. Collision queries always use the original world frame.
+#[derive(Clone, Copy, Debug)]
+struct Rim {
+    pivot: [f32; 3],
+    along_z: bool,
+}
+
+impl Rim {
+    fn axes(self, [x,y,z]: [f32; 3]) -> [f32; 3] {
+        if self.along_z { [z,y,x] } else { [x,y,z] }
+    }
+
+    fn yaw(self, dx: f32, dz: f32) -> i16 {
+        if self.along_z { world_yaw(dz, dx) } else { world_yaw(dx, dz) }
+    }
+}
+
+fn valid_pyramid_normal([x, y, z]: [f32; 3]) -> bool {
+    (0.1..=1.01).contains(&y) && x.hypot(z) <= 1.0
+}
+
+/// Phase-1 steep tilt target before committing an uphill rim transit.
 pub const STEEP_PRE_RIM_NX: f32 = 0.52;
 
 /// Maximum smooth single-frame yaw delta (in SM64 angle units) when walking
@@ -286,10 +310,14 @@ pub fn off_rim_bully_dx(nx: f32) -> f32 {
 /// World X coordinate of Pyramid 1's raised top-face rim (`X_local = ±307`)
 /// at surface normal `normal`.
 pub fn raised_rim_x(normal: [f32; 3]) -> f32 {
+    raised_rim_at(PYRAMID1_PIVOT[0], normal)
+}
+
+fn raised_rim_at(origin: f32, normal: [f32; 3]) -> f32 {
     let raised_sx = if normal[0] < 0.0 { 1.0f32 } else { -1.0f32 };
     let ny = normal[1].max(0.1);
     let edge_dx = (307.0 * ny - 307.0 * normal[0].abs()).max(70.0);
-    PYRAMID1_PIVOT[0] + raised_sx * edge_dx
+    origin + raised_sx * edge_dx
 }
 
 /// Minimum Bully 27 `oForwardVel` for zero-OOB-hold Pyramid-Top Pull-Through `3×`
@@ -305,6 +333,7 @@ pub const PULLTHROUGH_MARIO_Y_MAX: f32 = -2935.0;
 /// Live context for the Pyramid 1 open-air stomp-squish and Pull-Through `3×` modes.
 #[derive(Clone, Copy, Debug)]
 pub struct StompSquishCtx {
+    rim: Rim,
     pub pyramid_slot: u16,
     pub pyramid_normal: [f32; 3],
     pub bully_slot: u16,
@@ -320,43 +349,99 @@ pub struct StompSquishCtx {
     pub pullthrough_pocket: Option<[f32; 3]>,
 }
 
+// World yaw 95 degrees gives the push vector. Stand west of B27 so
+// contact sends it east, then face against the push
+// before the cancel. North is -Z in the course coordinate system.
+const EAST_PUSH: i16 = 17_294;
+const WEST_FACE: i16 = EAST_PUSH.wrapping_add(i16::MIN);
+
+fn west_facing(yaw: i16) -> bool {
+    (32768..=54613).contains(&(yaw as u16))
+}
+
+impl StompSquishCtx {
+    fn north_contact(&self, s: &St) -> Option<[f32; 3]> {
+        if self.pyramid_slot != 84 || !self.rim.along_z || self.pyramid_normal[2] <= 0.
+            || !s.objects().iter().any(|o| o.slot == 85 && o.bhv_name() == "bhvPlatformOnTrack")
+        {
+            return None;
+        }
+        let a = EAST_PUSH as f32 * TAU / 65536.;
+        let [x, y, z] = self.bully_pos;
+        Some([x - 55. * a.sin(), y.max(-2943.), z - 55. * a.cos()])
+    }
+}
+
+/// B27 can orbit just under the lava for thousands of frames. It cannot
+/// be stomped there. Load the dipping side from a dry spot until the
+/// pyramid can lift it out. Match the v39 squish-site tilt and radius.
+fn extraction_aim(s: &St) -> Option<[f32; 3]> {
+    if s.zone() != (19, 1) || lipsquish::on_lava(s) || !matches!(s.floor_obj, Some(83 | 84)) {
+        return None;
+    }
+    let p = s.objects().iter().find(|p| Some(p.slot) == s.floor_obj
+        && p.bhv_name() == "bhvBitfsTiltingInvertedPyramid"
+        && p.pos == if p.slot == 84 { PYRAMID1_PIVOT } else { SLOT83_PIVOT })?;
+    let [nx, _, nz] = p.pyramid_normal;
+    if !valid_pyramid_normal(p.pyramid_normal) || nx.abs() + nz.abs() < 0.30 || s.dist(p.pos) > 309. {
+        return None;
+    }
+    let b = s.objects().iter().find(|b| b.slot == 27 && b.bhv_name() == "bhvSmallBully"
+        && b.action == bullyfst::BULLY_ACT_KNOCKBACK && bullyfst::is_oob_battery(b)
+        && s.hdist(b.pos) <= 500.)?;
+    let (dx, dz) = (b.pos[0] - p.pos[0], b.pos[2] - p.pos[2]);
+    let r = dx.hypot(dz);
+    if !(180.0..=500.0).contains(&r) || nx * dx + nz * dz <= 0. {
+        return None;
+    }
+    let off = dyngeo::pyramid_top_offset(p.pyramid_normal, [180. * dx / r, 180. * dz / r]);
+    let target = [p.pos[0] + off[0], p.pos[1] + off[1], p.pos[2] + off[2]];
+    (target[1] > lipsquish::LAVA_Y).then_some(target)
+}
+
 /// Whether Bully 27 is on Pyramid 1's raised top-face corridor
 /// (`raised_sx * b_dx ∈ [80..160]`) in knockback and heading INWARD
 /// (`raised_sx * sin(yaw) < -0.5`), the exact Pull-Through `3×` setup.
 pub fn is_pullthrough_bully_window(normal: [f32; 3], bully: &obrrt_core::Obj) -> bool {
-    let nx = normal[0];
-    if !(0.27..=0.42).contains(&nx.abs()) {
-        return false;
-    }
-    if bully.action != bullyfst::BULLY_ACT_KNOCKBACK || bully.pos[1] < -2960.0 {
-        return false;
-    }
-    let raised_sx = if nx < 0.0 { 1.0f32 } else { -1.0f32 };
-    let b_dx = raised_sx * (bully.pos[0] - PYRAMID1_PIVOT[0]);
-    if !(PULLTHROUGH_BULLY_DX_MIN..=PULLTHROUGH_BULLY_DX_MAX).contains(&b_dx) {
-        return false;
-    }
-    let sin_yaw = (bully.yaw as f32 * TAU / 65536.0).sin();
-    raised_sx * sin_yaw < -0.5
+    let rim = Rim { pivot: PYRAMID1_PIVOT, along_z: false };
+    pullthrough_window(rim, normal, bully)
+}
+
+fn pullthrough_window(rim: Rim, normal: [f32; 3], bully: &obrrt_core::Obj) -> bool {
+    let nx = rim.axes(normal)[0];
+    let dx = rim.axes(bully.pos)[0] - rim.axes(rim.pivot)[0];
+    let yaw = bully.yaw as i16 as f32 * TAU / 65536.0;
+    let velocity = if rim.along_z { yaw.cos() } else { yaw.sin() };
+    (0.27..=0.42).contains(&nx.abs())
+        && bully.action == bullyfst::BULLY_ACT_KNOCKBACK && bully.pos[1] >= -2960.
+        && (PULLTHROUGH_BULLY_DX_MIN..=PULLTHROUGH_BULLY_DX_MAX).contains(&(-nx.signum() * dx))
+        && nx.signum() * velocity > 0.5
 }
 
 /// Optimal Pull-Through `3×` underside pocket (`raised_sx * m_dx ∈ [137..168]`,
 /// `m_y ∈ [-2955..-2935]`, outward of Bully 27 so `push_mario_out_of_object` pushes
 /// Mario outward while `4.132 * V` launches Mario inward through Bully 27).
 pub fn pullthrough_pocket_target(normal: [f32; 3], bully_pos: [f32; 3]) -> Option<[f32; 3]> {
+    pullthrough_target(Rim { pivot: PYRAMID1_PIVOT, along_z: false }, normal, bully_pos)
+}
+
+fn pullthrough_target(rim: Rim, normal: [f32; 3], bully_pos: [f32; 3]) -> Option<[f32; 3]> {
+    let normal = rim.axes(normal);
+    let bully_pos = rim.axes(bully_pos);
+    let pivot = rim.axes(rim.pivot);
     let nx = normal[0];
     if !(0.27..=0.42).contains(&nx.abs()) {
         return None;
     }
     let raised_sx = if nx < 0.0 { 1.0f32 } else { -1.0f32 };
-    let b_dx = raised_sx * (bully_pos[0] - PYRAMID1_PIVOT[0]);
+    let b_dx = raised_sx * (bully_pos[0] - pivot[0]);
     if !(PULLTHROUGH_BULLY_DX_MIN..=PULLTHROUGH_BULLY_DX_MAX).contains(&b_dx) {
         return None;
     }
     let m_dx = (b_dx + 60.0).clamp(PULLTHROUGH_MARIO_DX_MIN, PULLTHROUGH_MARIO_DX_MAX);
     let m_y = if nx.abs() <= 0.31 { -2940.0f32 } else { -2938.0f32 }
         .clamp(PULLTHROUGH_MARIO_Y_MIN, PULLTHROUGH_MARIO_Y_MAX);
-    let cand = [PYRAMID1_PIVOT[0] + raised_sx * m_dx, m_y, bully_pos[2]];
+    let cand = rim.axes([pivot[0] + raised_sx * m_dx, m_y, bully_pos[2]]);
     quarter_step::in_collision_cells(cand).then_some(cand)
 }
 
@@ -374,30 +459,38 @@ pub fn traj_bully_speed(traj: &[St], bully_slot: u16) -> Option<f32> {
 /// Whether `(s, ctx, bully_fv)` satisfies the live-proven Pyramid-Top Pull-Through `3×`
 /// configuration (`V >= 55 u/f`, `b_dx ∈ [80..160]` inward, `m_dx ∈ [137..168]` outward of Bully).
 pub fn is_pullthrough_3x_ready(s: &St, ctx: &StompSquishCtx, bully_fv: Option<f32>) -> bool {
-    let Some(pocket) = ctx.pullthrough_pocket else {
+    let Some(pocket) = ctx.pullthrough_pocket.map(|p| ctx.rim.axes(p)) else {
         return false;
     };
     if bully_fv.is_some_and(|v| v.abs() < PULLTHROUGH_MIN_BULLY_FV) {
         return false;
     }
-    let nx = ctx.pyramid_normal[0];
+    let normal = ctx.rim.axes(ctx.pyramid_normal);
+    let pivot = ctx.rim.axes(ctx.rim.pivot);
+    let pos = ctx.rim.axes(s.pos);
+    let bully_pos = ctx.rim.axes(ctx.bully_pos);
+    let nx = normal[0];
     let raised_sx = if nx < 0.0 { 1.0f32 } else { -1.0f32 };
-    let m_dx = raised_sx * (s.pos[0] - PYRAMID1_PIVOT[0]);
-    let b_dx = raised_sx * (ctx.bully_pos[0] - PYRAMID1_PIVOT[0]);
+    let m_dx = raised_sx * (pos[0] - pivot[0]);
+    let b_dx = raised_sx * (bully_pos[0] - pivot[0]);
     m_dx > b_dx
         && (PULLTHROUGH_MARIO_DX_MIN - 15.0..=PULLTHROUGH_MARIO_DX_MAX + 25.0).contains(&m_dx)
-        && (s.pos[2] - pocket[2]).abs() <= 109.0
+        && (pos[2] - pocket[2]).abs() <= 109.0
 }
 
 /// Computes the steep-ceiling (`cny > -0.5`) underside squish pocket (`CRUSH_GAP <= ceil - lava <= 150`)
 /// on Pyramid 1's raised side using exact SM64 pyramid surfaces (`lipsquish::Ceilings`)
 /// and quarter-step collision bounds (`quarter_step::in_collision_cells`).
 pub fn find_underside_squish_pocket(normal: [f32; 3], bully_pos: [f32; 3]) -> Option<[f32; 3]> {
-    let ceils = lipsquish::Ceilings::new(normal, PYRAMID1_PIVOT);
+    underside_at(PYRAMID1_PIVOT, normal, bully_pos)
+}
+
+fn underside_at(pivot: [f32; 3], normal: [f32; 3], bully_pos: [f32; 3]) -> Option<[f32; 3]> {
+    let ceils = lipsquish::Ceilings::new(normal, pivot);
     let raised_sx = if normal[0] != 0.0 { -normal[0].signum() } else { 1.0 };
     let raised_sz = if normal[2].abs() > 0.05 { -normal[2].signum() } else { 0.0 };
-    let bully_dx = (bully_pos[0] - PYRAMID1_PIVOT[0]).clamp(-220.0, 220.0);
-    let bully_dz = (bully_pos[2] - PYRAMID1_PIVOT[2]).clamp(-220.0, 220.0);
+    let bully_dx = (bully_pos[0] - pivot[0]).clamp(-220.0, 220.0);
+    let bully_dz = (bully_pos[2] - pivot[2]).clamp(-220.0, 220.0);
 
     let mut best: Option<([f32; 3], f32)> = None;
     let mut consider = |px: f32, pz: f32| {
@@ -422,78 +515,78 @@ pub fn find_underside_squish_pocket(normal: [f32; 3], bully_pos: [f32; 3]) -> Op
     };
 
     for d in [95.0f32, 115.0, 125.0, 135.0, 150.0, 170.0] {
-        let px = PYRAMID1_PIVOT[0] + raised_sx * d;
+        let px = pivot[0] + raised_sx * d;
         for dz in [0.0f32, bully_dz * 0.4, bully_dz * 0.75, raised_sz * 60.0] {
-            consider(px, PYRAMID1_PIVOT[2] + dz);
+            consider(px, pivot[2] + dz);
         }
     }
     if normal[2].abs() >= bullyfst::UPHILL_DIVE_MIN_TILT_NX && raised_sz != 0.0 {
         for d in [95.0f32, 115.0, 130.0, 150.0] {
-            let pz = PYRAMID1_PIVOT[2] + raised_sz * d;
+            let pz = pivot[2] + raised_sz * d;
             for dx in [0.0f32, bully_dx * 0.4, raised_sx * 60.0] {
-                consider(PYRAMID1_PIVOT[0] + dx, pz);
+                consider(pivot[0] + dx, pz);
             }
         }
     }
     best.map(|(pt, _)| pt)
 }
 
-/// **BitFS Pyramid 1 raised-rim stomp-squish mode** (v22->v28): detects whether
-/// the game state satisfies the prerequisites for the open-air stomp-squish
-/// bypass on Pyramid 1's raised rim (`nx * bully_dx < 0.0`). Returns `Some(ctx)` when:
-/// - Mario is in BitFS area 1, alive, above lava
-/// - Pyramid 1 (slot 84) is loaded with `|nx| >= 0.263` (or `>= 0.18` hysteresis
-///   during raised-rim dive / slide / freefall-stomp / Bully KB)
-/// - Bully 27 (slot 27) is alive (`action < 100`, `y >= -3075.0`) on the raised half within 600u of Pyramid 1
-/// - Mario is within approach range (1200u of Pyramid 1)
+/// Pick the nearest usable pyramid and the raised side facing Bully 27.
+/// Prefer the north edge on P84, otherwise the larger raised projection.
 pub fn stomp_squish_mode(s: &St) -> Option<StompSquishCtx> {
-    if s.zone() != (19, 1) || !s.alive() || lipsquish::on_lava(s) {
+    if s.zone() != (19, 1) || !s.alive() || (lipsquish::on_lava(s) && s.action != ACT_SQUISHED)
+        || !s.pos.into_iter().all(f32::is_finite) || s.pos[1] < lipsquish::LAVA_Y
+    {
         return None;
     }
-    let pyr = s.objects().iter().find(|o|
-        o.slot == 84
-            && o.bhv_name() == "bhvBitfsTiltingInvertedPyramid"
-            && o.pos == PYRAMID1_PIVOT
-    )?;
     let bully = s.objects().iter().find(|o|
-        o.slot == 27
-            && o.bhv_name() == "bhvSmallBully"
-            && o.action < bullyfst::BULLY_ACT_LAVA_DEATH
-            && o.pos[1] >= -3075.0
+        o.slot == 27 && o.bhv_name() == "bhvSmallBully"
+            && (0..bullyfst::BULLY_ACT_LAVA_DEATH).contains(&o.action)
+            && (-3075.0..=-2600.0).contains(&o.pos[1])
     )?;
-    let nx = pyr.pyramid_normal[0];
-    let mario_dx = s.pos[0] - PYRAMID1_PIVOT[0];
-    let in_freefall_over_raised = is_freefall_stomp_action(s.action) && nx * mario_dx < 0.0;
-    let in_dive_or_kb = matches!(s.action, ACT_DIVE | ACT_DIVE_SLIDE)
-        || in_freefall_over_raised
-        || (bully.action == bullyfst::BULLY_ACT_KNOCKBACK && bully.timer <= 12);
-    let min_nx = if in_dive_or_kb { 0.18 } else { bullyfst::UPHILL_DIVE_MIN_TILT_NX };
-    if nx.abs() < min_nx {
-        return None;
-    }
-    let bully_dx = bully.pos[0] - PYRAMID1_PIVOT[0];
-    let bully_dz = bully.pos[2] - PYRAMID1_PIVOT[2];
-    // Raised-rim gate: never attack Bully 27 on the lowered X side (knocks Bully into lava).
-    if nx * bully_dx >= 0.0 {
-        return None;
-    }
-    let bully_pyr_dist = bully_dx.hypot(bully_dz);
-    if bully_pyr_dist > 600.0 {
-        return None;
-    }
-    let mario_pyr_dist = (s.pos[0] - PYRAMID1_PIVOT[0]).hypot(s.pos[2] - PYRAMID1_PIVOT[2]);
-    if mario_pyr_dist > 1200.0 {
-        return None;
-    }
-    let underside_pocket = find_underside_squish_pocket(pyr.pyramid_normal, bully.pos);
-    let pullthrough_pocket = if is_pullthrough_bully_window(pyr.pyramid_normal, bully) {
-        pullthrough_pocket_target(pyr.pyramid_normal, bully.pos)
-    } else {
-        None
-    };
+    let (pyr, rim) = s.objects().iter().filter_map(|p| {
+        let pivot = match p.slot {
+            84 => PYRAMID1_PIVOT,
+            83 => SLOT83_PIVOT,
+            _ => return None,
+        };
+        let n = p.pyramid_normal;
+        if p.bhv_name() != "bhvBitfsTiltingInvertedPyramid" || p.pos != pivot
+            || !valid_pyramid_normal(n) || dist(s.pos, pivot) > 650.
+            || dist(bully.pos, pivot) > 600.
+        {
+            return None;
+        }
+        let raised = |i: usize| {
+            let continuing = matches!(s.action, ACT_DIVE | ACT_DIVE_SLIDE)
+                || (is_freefall_stomp_action(s.action) && n[i] * (s.pos[i] - pivot[i]) < 0.)
+                || (bully.action == bullyfst::BULLY_ACT_KNOCKBACK && bully.timer <= 12);
+            // Allow the approach before full dive tilt, but only on the
+            // rim with B27 nearby. Preserve the established transit gate.
+            let near_rim = s.hdist(bully.pos) <= 500.
+                && (bully.pos[i] - pivot[i]).abs() >= 80.
+                && (s.pos[i] - pivot[i]).abs() <= 360.;
+            let threshold = if continuing || near_rim { 0.18 } else { bullyfst::UPHILL_DIVE_MIN_TILT_NX };
+            n[i].abs() >= threshold && n[i] * (bully.pos[i] - pivot[i]) < 0.
+        };
+        let axis = if p.slot == 84 && n[2] > 0. && raised(2) {
+            2
+        } else {
+            [0, 2].into_iter().filter(|&i| raised(i))
+                .max_by(|&i, &j| (n[i] * (bully.pos[i] - pivot[i])).abs()
+                    .total_cmp(&(n[j] * (bully.pos[j] - pivot[j])).abs()))?
+        };
+        Some((p, Rim { pivot, along_z: axis == 2 }))
+    }).min_by(|(a,_), (b,_)| dist(s.pos, a.pos).total_cmp(&dist(s.pos, b.pos)))?;
+    let normal = pyr.pyramid_normal;
+    let underside_pocket = underside_at(pyr.pos, normal, bully.pos);
+    let pullthrough_pocket = if pullthrough_window(rim, normal, bully) {
+        pullthrough_target(rim, normal, bully.pos)
+    } else { None };
     Some(StompSquishCtx {
+        rim,
         pyramid_slot: pyr.slot,
-        pyramid_normal: pyr.pyramid_normal,
+        pyramid_normal: normal,
         bully_slot: bully.slot,
         bully_pos: bully.pos,
         bully_action: bully.action,
@@ -504,73 +597,65 @@ pub fn stomp_squish_mode(s: &St) -> Option<StompSquishCtx> {
     })
 }
 
-/// Whether the ONLY nearby squisher is Pyramid 1 and stomp-squish conditions
-/// are NOT met. Used to prevent the 472/0 broken directive spam: the generic
-/// proactive approach (b3) fires endlessly near Pyramid 1 when the tilt is
-/// too flat or Bully 27 is missing/dead/on the lowered side.
-fn near_pyramid1_without_stomp(s: &St) -> bool {
-    if s.zone() != (19, 1) {
-        return false;
-    }
-    let pyr1_near = s.objects().iter().any(|o|
-        o.slot == 84
-            && o.bhv_name() == "bhvBitfsTiltingInvertedPyramid"
-            && o.pos == PYRAMID1_PIVOT
-            && dist(s.pos, o.pos) <= PROACTIVE_SQUISHER_DIST
-    );
-    if !pyr1_near {
-        return false;
-    }
-    stomp_squish_mode(s).is_none()
-}
-
 /// Stomp-squish ETA (v28 3-phase gradient):
 /// - Phase 1 (contour steep-tilt `|nx| -> 0.52` & speed `fv -> 29`): `26.0..75.0`
 /// - Phase 2 (rim transit `ACT_DIVE` -> `ACT_DIVE_SLIDE` -> rim positioning): `15.0..28.0`
 /// - Phase 3 (`ACT_FREEFALL` / rollout inward stomp over `[b_dx-80..b_dx-30]`): `3.5..14.0`
 fn stomp_squish_eta(s: &St, ctx: &StompSquishCtx) -> f64 {
-    let nx = ctx.pyramid_normal[0];
+    if let Some(contact) = ctx.north_contact(s) {
+        let west = if west_facing(s.yaw) { 0. } else { 3. };
+        let push = if ctx.bully_action == bullyfst::BULLY_ACT_KNOCKBACK {
+            f64::from((ctx.bully_yaw as i16).wrapping_sub(EAST_PUSH).unsigned_abs()) / 8192.
+        } else { 2. };
+        let phase = if is_freefall_stomp_action(s.action) { 3.5 } else { 12. };
+        return phase + west + push + f64::from(s.hdist(contact) / 32.);
+    }
+    let normal = ctx.rim.axes(ctx.pyramid_normal);
+    let pivot = ctx.rim.axes(ctx.rim.pivot);
+    let pos = ctx.rim.axes(s.pos);
+    let bully_pos = ctx.rim.axes(ctx.bully_pos);
+    let nx = normal[0];
     let raised_sx = if nx < 0.0 { 1.0f32 } else { -1.0f32 };
-    let mario_dx = s.pos[0] - PYRAMID1_PIVOT[0];
-    let bully_dx = ctx.bully_pos[0] - PYRAMID1_PIVOT[0];
+    let mario_dx = pos[0] - pivot[0];
+    let bully_dx = bully_pos[0] - pivot[0];
 
-    if let Some(pocket) = ctx.pullthrough_pocket {
-        if s.action == bullyfst::ACT_FREEFALL_LAND && s.forward_vel > 64.0 {
+    if let Some(pocket) = ctx.pullthrough_pocket.map(|p| ctx.rim.axes(p)) {
+        if s.action == bullyfst::ACT_FREEFALL_LAND && s.forward_vel.abs() > 64.0 {
             return 1.2;
         }
-        let d_pt = (s.pos[0] - pocket[0]).hypot(s.pos[2] - pocket[2]);
+        let d_pt = (pos[0] - pocket[0]).hypot(pos[2] - pocket[2]);
         if is_pullthrough_3x_ready(s, ctx, None) {
             return (2.5 + f64::from(d_pt / 40.0)).clamp(2.5, 10.0);
         }
         return (4.0 + f64::from(d_pt / 35.0)).clamp(4.0, 14.0);
     }
 
-    let off_rim_x = PYRAMID1_PIVOT[0] + off_rim_bully_dx(nx);
+    let off_rim_x = pivot[0] + off_rim_bully_dx(nx);
     let stomp_x = if ctx.bully_action == bullyfst::BULLY_ACT_KNOCKBACK
         || raised_sx * bully_dx > 130.0
     {
-        ctx.bully_pos[0] - raised_sx * 55.0
+        bully_pos[0] - raised_sx * 55.0
     } else {
         off_rim_x - raised_sx * 55.0
     };
-    let d_stomp = (s.pos[0] - stomp_x).hypot(s.pos[2] - ctx.bully_pos[2]);
-    let d_bully = (s.pos[0] - ctx.bully_pos[0]).hypot(s.pos[2] - ctx.bully_pos[2]);
+    let d_stomp = (pos[0] - stomp_x).hypot(pos[2] - bully_pos[2]);
+    let d_bully = (pos[0] - bully_pos[0]).hypot(pos[2] - bully_pos[2]);
 
     if is_freefall_stomp_action(s.action) {
-        let inward_yaw = if nx < 0.0 { -16384i16 } else { 16384i16 };
+        let inward_yaw = ctx.rim.yaw(nx.signum(), 0.);
         let yaw_pen = (inward_yaw.wrapping_sub(s.yaw).unsigned_abs() as f64) / 8192.0 * 2.5;
-        let desc_bonus = if s.vel[1] < 0.0 && s.pos[1] > ctx.bully_pos[1] { 0.0 } else { 2.0 };
+        let desc_bonus = if s.vel[1] < 0.0 && s.pos[1] > bully_pos[1] { 0.0 } else { 2.0 };
         return (3.5 + f64::from(d_stomp / 30.0) + yaw_pen + desc_bonus).clamp(3.5, 14.0);
     }
     if ctx.bully_action == bullyfst::BULLY_ACT_KNOCKBACK {
         let d_pocket = ctx
-            .underside_pocket
-            .map_or(d_bully, |p| (s.pos[0] - p[0]).hypot(s.pos[2] - p[2]));
+            .underside_pocket.map(|p| ctx.rim.axes(p))
+            .map_or(d_bully, |p| (pos[0] - p[0]).hypot(pos[2] - p[2]));
         return (12.0 + f64::from(d_pocket / 40.0)).clamp(12.0, 22.0);
     }
     if matches!(s.action, ACT_DIVE | ACT_DIVE_SLIDE) {
-        let rim_x = raised_rim_x(ctx.pyramid_normal);
-        let d_rim = (s.pos[0] - rim_x).hypot(s.pos[2] - PYRAMID1_PIVOT[2]);
+        let rim_x = raised_rim_at(pivot[0], normal);
+        let d_rim = (pos[0] - rim_x).hypot(pos[2] - pivot[2]);
         return (14.5 + f64::from(d_rim / 42.0)).clamp(14.5, 25.0);
     }
     let nx_def = ((STEEP_PRE_RIM_NX - nx.abs()).max(0.0) / 0.02) * 0.4;
@@ -587,7 +672,9 @@ fn stomp_squish_eta(s: &St, ctx: &StompSquishCtx) -> f64 {
 /// near the lip strip. Returns the live context and lip target.
 pub fn lip_mode(s: &St) -> Option<(LipCtx, LipTarget)> {
     let ctx = LipCtx::read(s)?;
-    if lipsquish::on_lava(s) {
+    if lipsquish::on_lava(s) || ctx.pyramid_slot != 84 || !valid_pyramid_normal(ctx.normal)
+        || dist(s.pos, PYRAMID2_PIVOT) > 800. || ctx.normal[0].abs() + ctx.normal[2].abs() < 0.30
+    {
         return None;
     }
     let mut t = LipTarget::for_ctx(&ctx);
@@ -718,8 +805,16 @@ impl SquishCancel {
         // (b5) BitFS Pyramid-1 open-air stomp-squish mode (v22): eligible
         // when pyramid tilt and bully positioning satisfy the steep-ceiling
         // stomp-squish prerequisites (prevents the v21 472/0 broken directive).
-        if stomp_squish_mode(s).is_some() {
+        if stomp_squish_mode(s).is_some() || extraction_aim(s).is_some() {
             return true;
+        }
+        // The ordinary moving-object approach is too permissive on the lower
+        // deck. A flat pyramid, invalid normal or missing contact must not
+        // re-enter through the generic fast-walk or low-ceiling fallback.
+        if s.zone() == (19, 1) && (s.pos[1] < -2000.
+            || matches!(s.floor_obj, Some(83 | 84)) || matches!(s.ceil_obj, Some(83 | 84)))
+        {
+            return false;
         }
         // (b1) Low-ceiling dynamic pinch (INPUT_SQUISHED triggers at <= 150u).
         if (0.0..=PINCH_ACTIVATION_GAP).contains(&gap)
@@ -733,11 +828,8 @@ impl SquishCancel {
         }
         // (b3) Phase-0 proactive approach: fast movement / diving / falling / laggy action
         // within 750u of any dynamic squisher (TTC solids/hands, Thwomps, Whomps, Bullies, etc.).
-        // v22: skip when the only nearby squisher is Pyramid 1 without stomp-squish
-        // conditions met (this was the 472/0 broken directive in v21).
         if is_proactive_approach_action(s)
             && nearest_squisher(s, PROACTIVE_SQUISHER_DIST).is_some()
-            && !near_pyramid1_without_stomp(s)
         {
             return true;
         }
@@ -746,6 +838,9 @@ impl SquishCancel {
 }
 
 impl Objective for SquishCancel {
+    fn needs_objects(&self) -> bool {
+        true
+    }
     fn dense_keep(&self) -> DenseKeep {
         DenseKeep::Every { n: 2, air: true }
     }
@@ -847,6 +942,9 @@ impl Objective for SquishCancel {
         if let Some(ctx) = stomp_squish_mode(s) {
             return Eta::Frames(stomp_squish_eta(s, &ctx));
         }
+        if let Some(target) = extraction_aim(s) {
+            return Eta::Frames(30. + f64::from(s.hdist(target) / 24.));
+        }
 
         // BitFS Track-lip mode (Pyramid 2 underside over the Track lip).
         if let Some((ctx, t)) = lip {
@@ -895,26 +993,33 @@ impl Objective for SquishCancel {
                 return Some([x, s.pos[1], z]);
             }
             if let Some(ctx) = stomp_squish_mode(s) {
+                if let Some(contact) = ctx.north_contact(s) {
+                    return Some(contact);
+                }
                 if let Some(pocket) = ctx.pullthrough_pocket {
                     return Some(pocket);
                 }
-                let nx = ctx.pyramid_normal[0];
+                let normal = ctx.rim.axes(ctx.pyramid_normal);
+                let pivot = ctx.rim.axes(ctx.rim.pivot);
+                let pos = ctx.rim.axes(s.pos);
+                let bully_pos = ctx.rim.axes(ctx.bully_pos);
+                let nx = normal[0];
                 let raised_sx = if nx < 0.0 { 1.0f32 } else { -1.0f32 };
-                let mario_dx = s.pos[0] - PYRAMID1_PIVOT[0];
-                let mario_dz = s.pos[2] - PYRAMID1_PIVOT[2];
-                let bully_dx = ctx.bully_pos[0] - PYRAMID1_PIVOT[0];
-                let bully_dz = ctx.bully_pos[2] - PYRAMID1_PIVOT[2];
+                let mario_dx = pos[0] - pivot[0];
+                let mario_dz = pos[2] - pivot[2];
+                let bully_dx = bully_pos[0] - pivot[0];
+                let bully_dz = bully_pos[2] - pivot[2];
                 if is_freefall_stomp_action(s.action) {
                     if ctx.bully_action == bullyfst::BULLY_ACT_KNOCKBACK {
-                        return Some([s.pos[0] - raised_sx * 120.0, s.pos[1], ctx.bully_pos[2]]);
+                        return Some(ctx.rim.axes([pos[0] - raised_sx * 120.0, s.pos[1], bully_pos[2]]));
                     }
                     let target_bdx = if raised_sx * bully_dx > 130.0 {
                         bully_dx
                     } else {
                         off_rim_bully_dx(nx)
                     };
-                    let stomp_x = PYRAMID1_PIVOT[0] + target_bdx - raised_sx * 55.0;
-                    return Some([stomp_x, ctx.bully_pos[1].max(-2943.0), ctx.bully_pos[2]]);
+                    let stomp_x = pivot[0] + target_bdx - raised_sx * 55.0;
+                    return Some(ctx.rim.axes([stomp_x, bully_pos[1].max(-2943.0), bully_pos[2]]));
                 }
                 if s.forward_vel >= 29.0
                     || matches!(s.action, ACT_DIVE | ACT_DIVE_SLIDE)
@@ -922,24 +1027,27 @@ impl Objective for SquishCancel {
                 {
                     let rim_z = if (bully_dx - mario_dx) * raised_sx > 0.0
                         && (bully_dz - mario_dz).abs() < 200.0
-                        && (ctx.bully_pos[0] - s.pos[0]).hypot(ctx.bully_pos[2] - s.pos[2]) <= 230.0
+                        && (bully_pos[0] - pos[0]).hypot(bully_pos[2] - pos[2]) <= 230.0
                     {
                         if bully_dz >= 0.0 { -130.0 } else { 130.0 }
                     } else {
                         (mario_dz * 0.5).clamp(-140.0, 140.0)
                     };
-                    return Some([
-                        raised_rim_x(ctx.pyramid_normal),
+                    return Some(ctx.rim.axes([
+                        raised_rim_at(pivot[0], normal),
                         s.pos[1].max(-2940.0),
-                        PYRAMID1_PIVOT[2] + rim_z,
-                    ]);
+                        pivot[2] + rim_z,
+                    ]));
                 }
                 let load_side = -raised_sx;
-                return Some([
-                    PYRAMID1_PIVOT[0] + load_side * 180.0,
-                    PYRAMID1_PIVOT[1] + 300.0,
-                    PYRAMID1_PIVOT[2] + if bully_dz >= 0.0 { 70.0 } else { -70.0 },
-                ]);
+                return Some(ctx.rim.axes([
+                    pivot[0] + load_side * 180.0,
+                    pivot[1] + 300.0,
+                    pivot[2] + if bully_dz >= 0.0 { 70.0 } else { -70.0 },
+                ]));
+            }
+            if let Some(target) = extraction_aim(s) {
+                return Some(target);
             }
             if let Some((ctx, t)) = lip {
                 let [x, z] = ctx.carry_aim(&t);
@@ -956,6 +1064,9 @@ impl Objective for SquishCancel {
         nearest_squisher(s, 900.0).map(|(pos, _)| pos)
     }
     fn steer_button(&self, s: &St) -> u16 {
+        if s.action == ACT_SQUISHED && stomp_squish_mode(s).is_some_and(|ctx| ctx.north_contact(s).is_some()) {
+            return 0;
+        }
         if s.action == ACT_SQUISHED && s.ceil_gap() > 135.0 {
             // A_BUTTON is read even while squishTimer != 0 and fires on the exact
             // 1-frame space-release cancel loop into act_idle.
@@ -964,7 +1075,7 @@ impl Objective for SquishCancel {
         if s.action == ACT_IDLE
             && s.prev_action == ACT_SQUISHED
             && s.squish_timer == 0
-            && s.forward_vel <= 64.0
+            && s.forward_vel.abs() <= 64.0
         {
             return A_BUTTON;
         }
@@ -1002,6 +1113,10 @@ impl Objective for SquishCancel {
                 return (genome, false);
             };
             if s.action == ACT_SQUISHED {
+                if stomp_squish_mode(s).is_some_and(|ctx| ctx.north_contact(s).is_some()) {
+                    let (x, y) = stick_along(s, WEST_FACE);
+                    return (GamePad::new(0, x, y), true);
+                }
                 // On the imminent space-release cancel frame, mark key so the GA can
                 // choose immediate jump (A), walk (stick), or neutral IDLE cleanly.
                 if s.ceil_gap() > 135.0 {
@@ -1022,14 +1137,14 @@ impl Objective for SquishCancel {
             // speed (> 64 u/f, e.g. 192 u/f BitFS 4.132x), hold neutral so B_BUTTON does
             // not clamp forwardVel down to 44 u/f via act_dive; otherwise mark key for A/B/Z.
             if s.action == ACT_IDLE && s.prev_action == ACT_SQUISHED && s.squish_timer == 0 {
-                if s.forward_vel > 64.0 {
+                if s.forward_vel.abs() > 64.0 {
                     return (GamePad::default(), true);
                 }
                 return (genome, true);
             }
             // Pull-Through 3x / OOB-hold t2 (`ACT_FREEFALL_LAND` at 4.132 * V > 64 u/f):
             // hold neutral so Q-step re-collides cleanly with Bully 27 without ACT_DIVE clamping.
-            if s.action == bullyfst::ACT_FREEFALL_LAND && s.forward_vel > 64.0 {
+            if s.action == bullyfst::ACT_FREEFALL_LAND && s.forward_vel.abs() > 64.0 {
                 return (GamePad::default(), true);
             }
             // BitFS Track-lip mode when on Track 85, else Pyramid 1 stomp-squish,
@@ -1043,6 +1158,10 @@ impl Objective for SquishCancel {
             if let Some(ctx) = stomp_squish_mode(s) {
                 let bully_fv = traj_bully_speed(traj, ctx.bully_slot);
                 return stomp_squish_pad_with_fv(s, &ctx, genome, bully_fv);
+            }
+            if let Some(target) = extraction_aim(s) {
+                let (x, y) = super::bitfs_pyramid::stick_toward(s, target);
+                return (GamePad::new(0, x, y), true);
             }
             if let Some((ctx, t)) = lip {
                 return lip_pad(s, &ctx, &t, genome);
@@ -1103,37 +1222,51 @@ pub fn stomp_squish_pad_with_fv(
     genome: GamePad,
     bully_fv: Option<f32>,
 ) -> (GamePad, bool) {
-    let nx = ctx.pyramid_normal[0];
-    let ny = ctx.pyramid_normal[1].max(0.1);
+    let normal = ctx.rim.axes(ctx.pyramid_normal);
+    let pivot = ctx.rim.axes(ctx.rim.pivot);
+    let pos = ctx.rim.axes(s.pos);
+    let bully_pos = ctx.rim.axes(ctx.bully_pos);
+    let nx = normal[0];
+    let ny = normal[1].max(0.1);
     let raised_sx = if nx < 0.0 { 1.0f32 } else { -1.0f32 };
     let load_side = -raised_sx;
-    let inward_yaw = if nx < 0.0 { -16384i16 } else { 16384i16 };
+    let inward_yaw = ctx.rim.yaw(nx.signum(), 0.);
 
-    let mario_dx = s.pos[0] - PYRAMID1_PIVOT[0];
-    let mario_dz = s.pos[2] - PYRAMID1_PIVOT[2];
-    let bully_dx = ctx.bully_pos[0] - PYRAMID1_PIVOT[0];
-    let bully_dz = ctx.bully_pos[2] - PYRAMID1_PIVOT[2];
-    let d_bully = (ctx.bully_pos[0] - s.pos[0]).hypot(ctx.bully_pos[2] - s.pos[2]);
+    let mario_dx = pos[0] - pivot[0];
+    let mario_dz = pos[2] - pivot[2];
+    let bully_dx = bully_pos[0] - pivot[0];
+    let bully_dz = bully_pos[2] - pivot[2];
+    let d_bully = (bully_pos[0] - pos[0]).hypot(bully_pos[2] - pos[2]);
     let edge_dx = (307.0 * ny - 307.0 * nx.abs()).max(90.0);
     let yaw_nudge = (genome.stick_x as i32 * 16) as i16;
 
     // Preserve t2 ACT_FREEFALL_LAND pull-through / OOB-hold momentum untouched.
-    if s.action == bullyfst::ACT_FREEFALL_LAND && s.forward_vel > 64.0 {
+    if s.action == bullyfst::ACT_FREEFALL_LAND && s.forward_vel.abs() > 64.0 {
         return (GamePad::default(), true);
+    }
+
+    if let Some(contact) = ctx.north_contact(s) {
+        let yaw = if s.hdist(contact) < 45. || ctx.bully_action == bullyfst::BULLY_ACT_KNOCKBACK {
+            WEST_FACE
+        } else {
+            world_yaw(contact[0] - s.pos[0], contact[2] - s.pos[2])
+        };
+        let (x, y) = stick_along(s, zero_skid_yaw(s, yaw.wrapping_add(yaw_nudge)));
+        return (GamePad::new(0, x, y), true);
     }
 
     // Pull-Through 3x mode (v30): zero A, zero B into Bully; align into raised steep
     // underside pocket m_dx ∈ [137..168] outward of inward-moving Bully (V >= 55 u/f).
-    if let Some(pocket) = ctx.pullthrough_pocket
+    if let Some(pocket) = ctx.pullthrough_pocket.map(|p| ctx.rim.axes(p))
         && bully_fv.is_none_or(|v| v.abs() >= PULLTHROUGH_MIN_BULLY_FV)
     {
         if is_pullthrough_3x_ready(s, ctx, bully_fv) {
             if is_freefall_stomp_action(s.action) {
                 return (GamePad::default(), true);
             }
-            let d_p = (pocket[0] - s.pos[0]).hypot(pocket[2] - s.pos[2]);
+            let d_p = (pocket[0] - pos[0]).hypot(pocket[2] - pos[2]);
             let aim = if d_p > 8.0 {
-                world_yaw(pocket[0] - s.pos[0], pocket[2] - s.pos[2])
+                ctx.rim.yaw(pocket[0] - pos[0], pocket[2] - pos[2])
             } else {
                 inward_yaw
             }
@@ -1141,7 +1274,7 @@ pub fn stomp_squish_pad_with_fv(
             let (sx, sy) = stick_along(s, zero_skid_yaw(s, aim));
             return (GamePad::new(0, sx, sy), true);
         }
-        let aim = world_yaw(pocket[0] - s.pos[0], pocket[2] - s.pos[2]).wrapping_add(yaw_nudge);
+        let aim = ctx.rim.yaw(pocket[0] - pos[0], pocket[2] - pos[2]).wrapping_add(yaw_nudge);
         let (sx, sy) = stick_along(s, zero_skid_yaw(s, aim));
         return (GamePad::new(0, sx, sy), true);
     }
@@ -1157,29 +1290,29 @@ pub fn stomp_squish_pad_with_fv(
         } else {
             off_rim_bully_dx(nx)
         };
-        let stomp_x = PYRAMID1_PIVOT[0] + target_bdx - raised_sx * 55.0;
-        let stomp_z = ctx.bully_pos[2];
-        let d_stomp = (stomp_x - s.pos[0]).hypot(stomp_z - s.pos[2]);
+        let stomp_x = pivot[0] + target_bdx - raised_sx * 55.0;
+        let stomp_z = bully_pos[2];
+        let d_stomp = (stomp_x - pos[0]).hypot(stomp_z - pos[2]);
         if d_stomp < 12.0 && genome.stick_x == 0 && genome.stick_y == 0 {
             // Avoid ACT_FREEFALL's 10*sin(dYaw) sideways drift when already centered.
             return (GamePad::default(), true);
         }
-        let aim = world_yaw(stomp_x - s.pos[0], stomp_z - s.pos[2]).wrapping_add(yaw_nudge);
+        let aim = ctx.rim.yaw(stomp_x - pos[0], stomp_z - pos[2]).wrapping_add(yaw_nudge);
         let (sx, sy) = stick_along(s, aim);
         return (GamePad::new(0, sx, sy), true);
     }
 
     // Phase 2b: ACT_DIVE / ACT_DIVE_SLIDE -> zero B, slide across raised rim into ACT_FREEFALL.
     if matches!(s.action, ACT_DIVE | ACT_DIVE_SLIDE) {
-        let rim_x = PYRAMID1_PIVOT[0] + raised_sx * (edge_dx + 20.0);
-        let rim_z = PYRAMID1_PIVOT[2] + (mario_dz * 0.5).clamp(-140.0, 140.0);
+        let rim_x = pivot[0] + raised_sx * (edge_dx + 20.0);
+        let rim_z = pivot[2] + (mario_dz * 0.5).clamp(-140.0, 140.0);
         let pocket_aim = if d_bully < 85.0
             && ctx.bully_action == bullyfst::BULLY_ACT_KNOCKBACK
-            && let Some(p) = ctx.underside_pocket
+            && let Some(p) = ctx.underside_pocket.map(|p| ctx.rim.axes(p))
         {
-            world_yaw(p[0] - s.pos[0], p[2] - s.pos[2])
+            ctx.rim.yaw(p[0] - pos[0], p[2] - pos[2])
         } else {
-            world_yaw(rim_x - s.pos[0], rim_z - s.pos[2])
+            ctx.rim.yaw(rim_x - pos[0], rim_z - pos[2])
         }
         .wrapping_add(yaw_nudge);
         let (sx, sy) = stick_along(s, pocket_aim);
@@ -1191,12 +1324,12 @@ pub fn stomp_squish_pad_with_fv(
         && raised_sx * mario_dx >= 40.0
         && s.forward_vel < 29.0
     {
-        let rim_x = PYRAMID1_PIVOT[0] + raised_sx * (edge_dx - 15.0);
-        let aim = if (s.pos[0] - rim_x).abs() < 35.0 {
+        let rim_x = pivot[0] + raised_sx * (edge_dx - 15.0);
+        let aim = if (pos[0] - rim_x).abs() < 35.0 {
             inward_yaw
         } else {
-            let rim_z = PYRAMID1_PIVOT[2] + (mario_dz * 0.5).clamp(-140.0, 140.0);
-            world_yaw(rim_x - s.pos[0], rim_z - s.pos[2])
+            let rim_z = pivot[2] + (mario_dz * 0.5).clamp(-140.0, 140.0);
+            ctx.rim.yaw(rim_x - pos[0], rim_z - pos[2])
         }
         .wrapping_add(yaw_nudge);
         let steer_yaw = zero_skid_yaw(s, aim);
@@ -1209,7 +1342,7 @@ pub fn stomp_squish_pad_with_fv(
         && s.forward_vel >= 29.0
         && nx.abs() >= bullyfst::UPHILL_DIVE_MIN_TILT_NX
     {
-        let rim_x = PYRAMID1_PIVOT[0] + raised_sx * edge_dx;
+        let rim_x = pivot[0] + raised_sx * edge_dx;
         let aim_z_rel = if d_bully <= 230.0
             && (bully_dx - mario_dx) * raised_sx > 0.0
             && (bully_dz - mario_dz).abs() < 200.0
@@ -1218,9 +1351,9 @@ pub fn stomp_squish_pad_with_fv(
         } else {
             (if d_bully > 230.0 { bully_dz } else { mario_dz * 0.5 }).clamp(-140.0, 140.0)
         };
-        let aim_target = world_yaw(
-            rim_x - s.pos[0],
-            PYRAMID1_PIVOT[2] + aim_z_rel - s.pos[2],
+        let aim_target = ctx.rim.yaw(
+            rim_x - pos[0],
+            pivot[2] + aim_z_rel - pos[2],
         )
         .wrapping_add(yaw_nudge);
         let yaw_err = aim_target.wrapping_sub(s.yaw).unsigned_abs();
@@ -1248,13 +1381,13 @@ pub fn stomp_squish_pad_with_fv(
     let r = rx.hypot(rz).max(1.0);
     let (tx_a, tz_a) = (-rz / r, rx / r);
     let (tx_b, tz_b) = (rz / r, -rx / r);
-    let ya = world_yaw(tx_a, tz_a);
-    let yb = world_yaw(tx_b, tz_b);
+    let ya = ctx.rim.yaw(tx_a, tz_a);
+    let yb = ctx.rim.yaw(tx_b, tz_b);
     let pick_a = ya.wrapping_sub(s.yaw).unsigned_abs() <= yb.wrapping_sub(s.yaw).unsigned_abs();
     let rad_corr = (125.0 - r) * 0.025;
     let ax = (if pick_a { tx_a } else { tx_b }) + rad_corr * (rx / r);
     let az = (if pick_a { tz_a } else { tz_b }) + rad_corr * (rz / r);
-    let aim_contour = world_yaw(ax, az).wrapping_add(yaw_nudge);
+    let aim_contour = ctx.rim.yaw(ax, az).wrapping_add(yaw_nudge);
     let steer_yaw = zero_skid_yaw(s, aim_contour);
     let (sx, sy) = stick_along(s, steer_yaw);
     (
@@ -1616,6 +1749,122 @@ mod tests {
 
     /// v22: stomp-squish mode fires when Pyramid 1 tilt |nx| >= 0.263 and
     /// Bully 27 is alive near the pyramid. Rejects flat tilts (the v21 472/0 fix).
+    #[test]
+    fn both_pyramids_support_four_raised_rims_and_reject_bad_geometry() {
+        for (slot, pivot) in [(84, PYRAMID1_PIVOT), (83, SLOT83_PIVOT)] {
+            for (axis, sign) in [(0, 1.), (0, -1.), (2, 1.), (2, -1.)] {
+                let mut pyr = obj("bhvBitfsTiltingInvertedPyramid", slot, pivot, 0, 0);
+                pyr.pyramid_normal = [0., 0.925, 0.];
+                pyr.pyramid_normal[axis] = -0.38 * sign;
+                let mut b = obj("bhvSmallBully", 27, pivot, 1, 0);
+                b.pos[axis] += sign * 220.;
+                b.pos[1] = -2943.;
+                let mut s = st(19, 1, pivot, ACT_FREEFALL);
+                s.pos[1] = -2920.;
+                s.forward_vel = 32.;
+                s.floor_obj = Some(slot);
+                let mut s = with(s, vec![pyr, b]);
+                let ctx = stomp_squish_mode(&s).unwrap();
+                assert_eq!(ctx.pyramid_slot, slot);
+                assert!(SquishCancel::applies(&s));
+                let target = SquishCancel.steer_target(&s).unwrap();
+                assert_eq!(target[axis] - pivot[axis], 165. * sign);
+                assert_eq!(target[2 - axis], pivot[2 - axis]);
+                let (pad, keyed) = stomp_squish_pad(&s, &ctx, GamePad::default());
+                assert!(keyed && pad.button == 0);
+                assert!(SquishCancel.eta(&s, &s, &mut Mem::default()).frames().is_finite());
+                let mut far = s.clone();
+                far.pos[0] += 1000.;
+                assert!(!SquishCancel::applies(&far));
+                for n in [[0., 1., 0.], [0.4, 0., 0.], [f32::NAN, 0.9, -0.4]] {
+                    Arc::make_mut(s.objects.as_mut().unwrap())[0].pyramid_normal = n;
+                    assert!(!SquishCancel::applies(&s));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn both_pyramids_offer_all_corners_early_only_with_nearby_b27() {
+        for (slot, pivot) in [(84, PYRAMID1_PIVOT), (83, SLOT83_PIVOT)] {
+            for (x, z) in [(1., 1.), (-1., 1.), (1., -1.), (-1., -1.)] {
+                let mut p = obj("bhvBitfsTiltingInvertedPyramid", slot, pivot, 0, 0);
+                p.pyramid_normal = [-x * 0.21, 0.96, -z * 0.20];
+                let b = obj("bhvSmallBully", 27, [pivot[0]+220.*x, -2943., pivot[2]+190.*z], 1, 0);
+                let mut s = st(19, 1, [b.pos[0]-500.*x, -2920., b.pos[2]], ACT_WALKING);
+                s.floor_obj = Some(slot);
+                let mut s = with(s, vec![p, b]);
+                let ctx = stomp_squish_mode(&s).unwrap();
+                assert_eq!(ctx.pyramid_slot, slot);
+                assert!(SquishCancel::applies(&s));
+                assert_eq!(stomp_squish_pad(&s, &ctx, GamePad::default()).0.button & A_BUTTON, 0);
+                s.pos[0] -= x;
+                assert!(!SquishCancel::applies(&s));
+                s.pos[0] += x;
+                Arc::make_mut(s.objects.as_mut().unwrap()).pop();
+                assert!(!SquishCancel::applies(&s));
+            }
+        }
+    }
+
+    #[test]
+    fn orbit_setup_loads_a_dry_rim_without_attempting_an_under_lava_stomp() {
+        assert!(SquishCancel.needs_objects());
+        for (slot, pivot) in [(84, PYRAMID1_PIVOT), (83, SLOT83_PIVOT)] {
+            let mut p = obj("bhvBitfsTiltingInvertedPyramid", slot, pivot, 0, 0);
+            p.pyramid_normal = [-0.11, 0.94, 0.31];
+            let b = obj("bhvSmallBully", 27, [pivot[0]+45., -3161., pivot[2]+378.],
+                bullyfst::BULLY_ACT_KNOCKBACK, 0);
+            let mut s = st(19, 1, [pivot[0] - 60.9, -2940.3, pivot[2] + 102.9], ACT_WALKING);
+            s.floor_obj = Some(slot);
+            let mut s = with(s, vec![p, b]);
+            assert!(stomp_squish_mode(&s).is_none());
+            assert!(SquishCancel::applies(&s));
+            let aim = extraction_aim(&s).unwrap();
+            assert!(aim[1] > lipsquish::LAVA_Y);
+            assert_eq!(SquishCancel.steer_target(&s), Some(aim));
+            Arc::make_mut(s.objects.as_mut().unwrap())[0].pyramid_normal = [0., 1., 0.];
+            assert!(!SquishCancel::applies(&s));
+        }
+    }
+
+    #[test]
+    fn north_track_contact_pushes_east_and_preserves_negative_release() {
+        let mut s = bitfs_stomp_state(-0.38, 0.3, 1, [-1830., -2940., -895.]);
+        let objects = Arc::make_mut(s.objects.as_mut().unwrap());
+        objects[1].pos = [-1775., -2943., -900.];
+        objects.push(obj("bhvPlatformOnTrack", 85, [-1920., -3071., 0.], 1, 0));
+        s.cam_yaw = 8192;
+        s.action = ACT_FREEFALL;
+        let ctx = stomp_squish_mode(&s).unwrap();
+        assert!(ctx.rim.along_z);
+        let p = SquishCancel.steer_target(&s).unwrap();
+        let push = world_yaw(ctx.bully_pos[0]-p[0], ctx.bully_pos[2]-p[2]);
+        assert!(push.wrapping_sub(EAST_PUSH).unsigned_abs() < 2);
+        s.yaw = EAST_PUSH;
+        let east = stomp_squish_eta(&s, &ctx);
+        s.yaw = WEST_FACE;
+        assert!(stomp_squish_eta(&s, &ctx) < east);
+        assert!(west_facing(i16::MIN) && west_facing(54613u16 as i16));
+        assert!(!west_facing(EAST_PUSH) && !west_facing(54614u16 as i16));
+        let ov = SquishCancel.pad_overlay_with_buttons(obrrt_core::ButtonConstraints::new(A_BUTTON, 0).unwrap()).unwrap();
+        let genome = GamePad::new(A_BUTTON | B_BUTTON, 0, 0);
+        for action in [ACT_FREEFALL, ACT_SQUISHED] {
+            s.action = action;
+            s.ceil_y = s.floor_y + 145.;
+            let pad = ov.pad(std::slice::from_ref(&s), &[], genome);
+            assert_eq!(pad.button, 0);
+            let yaw = crate::inverse::intended_yaw_for_stick(pad.stick_x, pad.stick_y, s.cam_yaw).unwrap().0;
+            assert!(west_facing(yaw));
+        }
+        s.prev_action = ACT_SQUISHED;
+        s.forward_vel = -176.;
+        for action in [ACT_IDLE, bullyfst::ACT_FREEFALL_LAND] {
+            s.action = action;
+            assert_eq!(ov.pad(std::slice::from_ref(&s), &[], genome), GamePad::default());
+        }
+    }
+
     #[test]
     fn stomp_squish_eligibility_gate() {
         // Steep tilt + live bully: eligible.

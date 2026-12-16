@@ -121,6 +121,10 @@ pub trait Objective: Send + Sync {
     fn directive_weight(&self, _st: &St, _kind: &str) -> Option<f64> {
         None
     }
+    /// Exact directive kinds protected from starvation in this stage.
+    fn rare_directives(&self) -> &[String] {
+        &[]
+    }
     /// Optional default `OBRRT_TECH` spec declared on Root (`speedup` vs explore).
     fn tech_spec(&self, _speedup: bool) -> Option<&str> {
         None
@@ -437,6 +441,10 @@ impl Tree {
     /// Optional active red-coin DAG prerequisites (`red_prereqs[i]`) for `st`.
     pub fn red_prereqs(&self, st: &St) -> Option<[u8; 8]> {
         self.insts.iter().find_map(|i| i.obj.red_prereqs(st))
+    }
+
+    pub fn rare_directives(&self, st: &St) -> &[String] {
+        self.insts[self.group(st) as usize].obj.rare_directives()
     }
 
     /// Declarative per-stage directive weight override from the active Stage ONLY

@@ -70,7 +70,7 @@ fn red_coin_obj(slot: u16, pos: [f32; 3]) -> Obj {
         pitch_roll: [0; 2],
         raw_1ac: [0; 4],
         pyramid_normal: [0., 1., 0.],
-        pyramid_mario_on_platform: 0,
+        pyramid_mario_on_platform: 0, forward_vel: 0.,
     }
 }
 

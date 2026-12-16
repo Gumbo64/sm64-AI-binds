@@ -298,6 +298,16 @@ pub struct Rollout {
     pub found: Vec<Found>,
 }
 
+/// Indexed by atlas objective ID. Only opt-in stages change sideways credit.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LaneRole {
+    Ordinary,
+    RareStage,
+    SpeedTier,
+    SquishSite,
+    DryExit,
+}
+
 /// What merging a rollout did.
 #[derive(Default, Clone, Copy)]
 pub struct Merged {
@@ -307,7 +317,7 @@ pub struct Merged {
     pub added: usize,
     /// Cells whose best was replaced by a faster state.
     pub improved: usize,
-    /// Reached new ground for the source's group (a new cell in it or a later one).
+    /// Stage advance or same-stage progress (any new cell in legacy stages).
     pub advanced: bool,
 }
 
@@ -806,6 +816,7 @@ pub struct Archive {
     /// Per-Lens bitmask of discrete milestone fields (non-spatial/non-distance)
     /// used to partition each Stage into Milestone Lanes for 3-level selection.
     milestone_masks: Vec<u32>,
+    lane_roles: Vec<LaneRole>,
     /// Per-Lens flag: true iff this Lens is a `StarCollect` lens (so states
     /// standing right next to an uncollected spawned star get a dedicated
     /// high-priority Near-Star Milestone Lane).
@@ -866,8 +877,8 @@ pub struct Archive {
     /// v99: cells inserted with `Found::riding_harvest` (productive shell rides),
     /// sampled by [`Archive::select_riding_harvest`] so the unguided regime's
     /// `frontier_bias` cannot starve them (v98: 0.03% of unguided expansions).
-    riding_cells: Vec<u32>,
-    riding_set: std::collections::HashSet<u32>,
+    // Keep exact coins even when the Stage key stores only a bucket.
+    riding_cells: std::collections::BTreeMap<u32, i16>,
     global_max_prog: i32,
     /// Optional Branch-and-Bound time-trial window & target (`--trial-from` / `--trial-goal`).
     pub trial_from: u32,
@@ -1008,6 +1019,7 @@ impl Archive {
             groups: vec![Group::new()],
             rank: vec![0],
             milestone_masks: Vec::new(),
+            lane_roles: Vec::new(),
             star_collect_ids: Vec::new(),
             boss_ids: Vec::new(),
             switch_ids: Vec::new(),
@@ -1032,8 +1044,7 @@ impl Archive {
             track: false,
             log: Vec::new(),
             pending_busy: Vec::new(),
-            riding_cells: Vec::new(),
-            riding_set: std::collections::HashSet::new(),
+            riding_cells: Default::default(),
             global_max_prog: i32::MIN,
             trial_from: 0,
             trial_goal: None,
@@ -1148,6 +1159,17 @@ impl Archive {
         self
     }
 
+    pub(crate) fn with_lane_roles(mut self, tree: &crate::objective::Tree) -> Self {
+        self.lane_roles = tree.insts.iter().map(|inst| match inst.kind.as_str() {
+            "Stage" if !inst.obj.rare_directives().is_empty() => LaneRole::RareStage,
+            "BitFSBullySpeedTier" | "BljSpeedTier" => LaneRole::SpeedTier,
+            "BitFSSquishSite" => LaneRole::SquishSite,
+            "BitFSDryTiltExit" => LaneRole::DryExit,
+            _ => LaneRole::Ordinary,
+        }).collect();
+        self
+    }
+
     /// The save-state RAM cap in MB (`--save-budget-mb`; 0 = unbounded).
     pub fn with_save_budget_mb(mut self, mb: usize) -> Archive {
         self.save_budget = mb << 20;
@@ -1176,6 +1198,7 @@ impl Archive {
             .with_stage_barriers(self.stage_max_frames.clone(), self.stage_max_zone_frames.clone())
             .with_stage_progresses(self.stage_progresses.clone())
             .with_countdown_bonuses(self.object_count_max.clone(), self.hp_boss_max.clone());
+        a.lane_roles.clone_from(&self.lane_roles);
         a.enforce_stage_barriers = self.enforce_stage_barriers;
         a.trial_from = self.trial_from;
         a.trial_goal = self.trial_goal;
@@ -2566,6 +2589,8 @@ impl Archive {
         let mut boss_bonus = 0i32;
         let mut switch_bonus = 0i32;
         let mut count_bonus = 0i32;
+        let mut speed_bonus = 0;
+        let mut site_bonus = 0;
         let coin_pareto = self.coin_pareto_val(&self.cells[i].key);
         let pre_100c = coin_pareto.is_some_and(|c| c < 100);
         for e in self.cells[i].key.iter() {
@@ -2616,6 +2641,14 @@ impl Archive {
                         boss_bonus = boss_bonus.max(45);
                     }
                 } else if e.1 == 0 {
+                    // A site breaks ties within a tier. Exit states outrank
+                    // even tier 15, regardless of pyramid or compass direction.
+                    match self.lane_roles.get(e.0 as usize) {
+                        Some(LaneRole::SpeedTier) => speed_bonus = speed_bonus.max(5 * e.2),
+                        Some(LaneRole::SquishSite) => site_bonus = 1,
+                        Some(LaneRole::DryExit) => speed_bonus = speed_bonus.max(80 + 5 * e.2),
+                        _ => {}
+                    }
                     if let Some(max_c) = self.object_count_max.get(e.0 as usize).copied().flatten() {
                         if !pre_100c {
                             count_bonus = count_bonus.max((max_c - e.2).clamp(0, max_c) * 10);
@@ -2739,7 +2772,8 @@ impl Archive {
         let stage_prog = policy_prog.unwrap_or_else(|| {
             keys_i * 1000 + eff_stars * 20 + ddd * 10 + route_stage_bonus
         });
-        let sub_prog = rc_bonus + coins_bonus + hold * 12 + near_star_bonus + boss_bonus + switch_bonus + count_bonus + alt_bonus;
+        let sub_prog = rc_bonus + coins_bonus + hold * 12 + near_star_bonus + boss_bonus + switch_bonus + count_bonus
+            + alt_bonus.max(speed_bonus + site_bonus);
         let g = &mut self.groups[group as usize];
         g.cells.push(i as u32);
         g.best_frames = g.best_frames.min(frames);
@@ -2991,45 +3025,51 @@ impl Archive {
     /// Adds a cell or replaces a slower one, as a new node under `parent` with
     /// `inputs`. Returns the cell's index if it changed, and whether it is new.
     pub fn insert(&mut self, f: Found, frames: u32, parent: usize, inputs: &[GamePad], src: usize, entered: bool) -> Option<(usize, bool)> {
-        let riding = f.riding_harvest;
-        let r = self.insert_cell(f, frames, parent, inputs, src, entered);
-        if riding && let Some((i, _)) = r {
-            self.note_riding_harvest(i);
+        let riding = f.riding_harvest.then_some(f.coins);
+        let (i, added) = self.insert_cell(f, frames, parent, inputs, src, entered)?;
+        if let Some(coins) = riding {
+            self.riding_cells.insert(i as u32, coins);
+        } else if !added && !self.riding_cells.is_empty() {
+            // A faster replacement can dismount without changing this key.
+            self.riding_cells.remove(&(i as u32));
         }
-        r
+        Some((i, added))
     }
 
-    /// v99: remembers cell `i` as a riding-harvest cell (idempotent).
-    fn note_riding_harvest(&mut self, i: usize) {
-        if self.riding_set.insert(i as u32) {
-            self.riding_cells.push(i as u32);
-        }
-    }
-
-    /// v99: number of riding-harvest cells seen so far.
+    /// Number of cells whose current representative is a productive rider.
     pub fn riding_harvest_cells(&self) -> usize {
         self.riding_cells.len()
     }
 
-    /// v99: Thompson pick over up to `k` random riding-harvest cells that are not
-    /// dominated, inside `[from .. to]` of the search window, and not already a
-    /// trial-goal cell. `None` when the pool has no such cell.
+    /// Keep one quarter of draws uniform across all eligible riders. Otherwise
+    /// run the Thompson tournament within 12 coins of the live frontier.
     pub fn select_riding_harvest(&self, rng: &mut impl Rng, k: usize, from: u32, to: u32) -> Option<usize> {
-        if self.riding_cells.is_empty() {
-            return None;
-        }
-        let goal = self.trial_goal;
-        let mut best: Option<(usize, f32)> = None;
-        for _ in 0..k.clamp(1, 64) {
-            let i = self.riding_cells[rng.random_range(0..self.riding_cells.len())] as usize;
+        let mut max_coins = i16::MIN;
+        let mut eligible = Vec::new();
+        for (&idx, &coins) in &self.riding_cells {
+            let i = idx as usize;
             let Some(c) = self.cells.get(i) else { continue };
             if c.dominated
                 || !self.in_search_window(c.frames, from, to)
-                || goal.is_some_and(|tg| tg.met_cell(&c.key, c.busy, c.pos, &self.cell_star_bits(c), c.coins, c.rng_seed, c.gt_mod64))
+                || self.trial_goal.is_some_and(|tg| tg.met_cell(&c.key, c.busy, c.pos, &self.cell_star_bits(c), coins, c.rng_seed, c.gt_mod64))
             {
                 continue;
             }
-            let s = c.sample(rng);
+            max_coins = max_coins.max(coins);
+            eligible.push((idx, coins));
+        }
+        if eligible.is_empty() {
+            return None;
+        }
+        if rng.random_bool(0.25) {
+            return Some(eligible[rng.random_range(0..eligible.len())].0 as usize);
+        }
+        // The maximum came from this pool, so at least one rider survives.
+        eligible.retain(|&(_, coins)| coins >= max_coins.saturating_sub(12));
+        let mut best: Option<(usize, f32)> = None;
+        for _ in 0..k.clamp(1, 64) {
+            let i = eligible[rng.random_range(0..eligible.len())].0 as usize;
+            let s = self.cells[i].sample(rng);
             if best.is_none_or(|(_, bs)| s > bs) {
                 best = Some((i, s));
             }
@@ -3244,6 +3284,10 @@ impl Archive {
         let (mut parent, mut start, mut entered) = (r.node, 0, false);
         let mut entry_frames = self.entry_frames(r.node);
         let src_group = self.cells[r.src].group as usize;
+        let strict = self.lane_roles.get(src_group) == Some(&LaneRole::RareStage);
+        // Snapshot before insertion can update the source lane's high water mark.
+        let src_lane = self.cells[r.src].lane as usize;
+        let src_sub = self.groups[src_group].lanes.get(src_lane).map_or(0, |l| l.sub_prog);
         let mut m = Merged::default();
         for f in r.found {
             let (frames, t) = (r.frames + f.t as u32 + 1, f.t);
@@ -3266,10 +3310,16 @@ impl Archive {
                     && (!src_cell.damaged || dst_cell.wedges < src_cell.wedges);
                 if !took_fresh_damage || !added {
                     m.changed += (i != r.src) as usize;
+                    let g = dst_cell.group as usize;
+                    if strict && g == src_group {
+                        // credit_inner awards full cell, lane and group credit
+                        // for either a new or improved higher milestone.
+                        m.advanced |= !dst_cell.busy && !took_fresh_damage
+                            && self.groups[g].lanes[dst_cell.lane as usize].sub_prog > src_sub;
+                    }
                     if added {
                         m.added += 1;
-                        let g = dst_cell.group as usize;
-                        m.advanced |= g == src_group || self.rank[g] > self.rank[src_group];
+                        m.advanced |= (!strict && g == src_group) || self.rank[g] > self.rank[src_group];
                     } else {
                         m.improved += 1;
                     }
@@ -4085,6 +4135,74 @@ mod tests {
             found: vec![f],
         };
         a.merge(r)
+    }
+
+    #[test]
+    fn rare_stage_credits_strict_milestones_and_focuses_the_fastest_lane() {
+        let tree = crate::objective::Tree::load(r#"{"kind":"Root","params":{},"children":[
+            {"kind":"Stage","params":{"level":19,"rare_directives":["Tech::SquishCancel"]},
+             "children":[{"kind":"BitFSBullySpeedTier","params":{}},{"kind":"BitFSDryTiltExit","params":{}}]}]}"#).unwrap();
+        let mut a = mk_archive().with_lane_roles(&tree)
+            .with_milestone_masks(vec![0, 0, 1, 1], vec![], vec![], vec![], vec![], vec![], vec![], vec![]);
+        let found = |x, tier| mk_found(vec![(0, 0, 4865), (1, 0, x), (2, 0, tier)], 1, 1, [0; 3], 8, false);
+        merge_one(&mut a, found(1, 5));
+        let src = 1;
+        let expand = |a: &mut Archive, f| {
+            let r = Rollout { src, node: a.cells[src].node as usize, frames: 2, p: 0.5,
+                inputs: vec![GamePad::default(); 2], found: vec![f] };
+            a.merge_batch_fallback(src, vec![r]).unwrap()
+        };
+        assert!(expand(&mut a, found(2, 6)).advanced);
+        assert_eq!(a.groups[1].lanes[1].sub_prog, 30);
+        assert_eq!((a.cells[src].succ, a.groups[1].lanes[0].succ, a.groups[1].succ), (1., 1., 1.));
+        assert!(!expand(&mut a, found(3, 5)).advanced);
+        assert_eq!((a.cells[src].succ, a.groups[1].lanes[0].succ, a.groups[1].succ), (1.35, 1., 1.));
+        let mut rng = SmallRng::seed_from_u64(39);
+        let picks = (0..1000).filter(|_| a.select_with_frontier(&mut rng, 1, 1.0) == 2).count();
+        assert!(picks >= 800, "{picks}");
+        let mut exit = found(4, 0);
+        exit.key.push((3, 0, 1));
+        assert!(expand(&mut a, exit).advanced);
+        assert!(a.groups[1].lanes.last().unwrap().sub_prog > 75);
+    }
+
+    #[test]
+    fn blj_tiers_advance_distinct_lanes() {
+        let tree = crate::objective::Tree::load(r#"{"kind":"Root","children":[
+            {"kind":"Stage","params":{"level":7,"rare_directives":["Tech::FastExit"]},
+             "children":[{"kind":"BljSpeedTier"}]}]}"#).unwrap();
+        let mut a = mk_archive().with_lane_roles(&tree)
+            .with_milestone_masks(vec![0, 0, 1], vec![], vec![], vec![], vec![], vec![], vec![], vec![]);
+        for (i, speed) in [-500., 50_000., -4_000_000.].into_iter().enumerate() {
+            let st = obrrt_core::St { level: 7, area: 1, forward_vel: speed, ..Default::default() };
+            let key = tree.key(&st);
+            merge_one(&mut a, mk_found(key, 1, 1, [0; 3], 8, false));
+            assert_eq!(a.groups[1].lanes[i].sub_prog, [5, 20, 50][i]);
+        }
+    }
+
+    #[test]
+    fn riding_harvest_favors_live_coin_frontier_without_starvation() {
+        let mut a = mk_archive();
+        let mut rng = SmallRng::seed_from_u64(27);
+        for coins in [35, 83, 90, 95, 99] {
+            let mut f = mk_found(vec![(0, 0, coins)], if coins == 99 { 30 } else { 4 }, 1, [0; 3], 8, false);
+            f.riding_harvest = true;
+            f.coins = coins as i16;
+            merge_one(&mut a, f);
+        }
+        let mut picks = [0; 100];
+        for _ in 0..10_000 {
+            let i = a.select_riding_harvest(&mut rng, 16, 0, 20).unwrap();
+            picks[a.nodes[a.cells[i].node as usize].coins_at_end as usize] += 1;
+        }
+        assert_eq!(picks[99], 0);
+        merge_one(&mut a, mk_found(vec![(0, 0, 95)], 1, 1, [0; 3], 8, false));
+        assert_eq!(a.riding_harvest_cells(), 4);
+        assert!((500..750).contains(&picks[35]), "{}", picks[35]);
+        for coins in [83, 90, 95] {
+            assert!(picks[coins] > 4 * picks[35], "{coins}: {}", picks[coins]);
+        }
     }
 
     /// v99 Fix 3: riding-harvest cells form a pool that `select_riding_harvest`

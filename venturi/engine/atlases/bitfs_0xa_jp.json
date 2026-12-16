@@ -1,7 +1,7 @@
 {
   "version": "jp",
   "name": "Bitfs0xAJpAtlas",
-  "doc": "Bowser in the Fire Sea (BitFS) 0xA (A-Button Challenge) Atlas for JP. v19: scopes PauseGt to Track 85 boarding, restricts BullyTrackEscort, downweights OOB battery micro-churn, v18b extraction + 3.00x re-bounce. v20: fixes 49% PauseGt bloat (gt_mod 16->4, r 450->300), parent-stage Mario::Settle/Rng::Toggle/GtPhase downweight (was 41.9% combined), PU(0,+18) peak-tilt DynGeo. v21: corrects PU(0,+36) Q-step 2 miscount, adds Q-step 4 2.36M speed target, fixes steep-ceiling threshold to -0.5, zeroes parent Settle/Toggle micro-churn, replaces disproved Pyr2 Track 85 pocket with East-rim uphill-dive stomp-squish. v22: wires 3-frame open-air stomp-squish (4.132x) + ACT_FREEFALL_LAND OOB-hold 2f (3.000x re-bounce), fixes SquishCancel 472/0 eligibility gate, adds stomp-squish East-rim DynGeo. v25: raised-rim gate (nx*bully_dx<0), 2-step contour-dive without Z|B, DIAG 1 midair release fix, Pyramid 1 Platform::Board directive_rules suppression (was 28.3% hijack in v24). v28: 3-phase freefall inward stomp (ACT_DIVE_SLIDE -> ACT_FREEFALL, never direct B into Bully 27, off_rim_bully_dx = 259 - 395*(|nx|-0.38)) and Pyramid 1 Inverse::EnemyLure directive_rules suppression (was 66,291 rejects in v27). v30: Pyramid-Top Pull-Through 3x Fast Bully Battery (V_crit=55 u/f, b_dx in [80..160] inward, m_dx in [137..168] dry 2.984x in 3f), PU(0,+24) corner tilt n=(-0.401,0.682,-0.612) (+73.56 u/PU, M_fv=1,572,864 u/f, B_fv=380,647 u/f, -33.3% speed), and BitFSPyramid2Zone debloat (speed_step=0, 1v, tightened Pyr1 box). Use --forbid-buttons A in BitFS.",
+  "doc": "Bowser in the Fire Sea (BitFS) 0xA (A-Button Challenge) Atlas for JP. v39 unifies Track 85 escort and orbit reset, B27 speed and raised-rim squish, P83 dry receive, and upper deck to pipe. v19: scopes PauseGt to Track 85 boarding, restricts BullyTrackEscort, downweights OOB battery micro-churn, v18b extraction + 3.00x re-bounce. v20: fixes 49% PauseGt bloat (gt_mod 16->4, r 450->300), parent-stage Mario::Settle/Rng::Toggle/GtPhase downweight (was 41.9% combined), PU(0,+18) peak-tilt DynGeo. v21: corrects PU(0,+36) Q-step 2 miscount, adds Q-step 4 2.36M speed target, fixes steep-ceiling threshold to -0.5, zeroes parent Settle/Toggle micro-churn, replaces disproved Pyr2 Track 85 pocket with East-rim uphill-dive stomp-squish. v22: wires 3-frame open-air stomp-squish (4.132x) + ACT_FREEFALL_LAND OOB-hold 2f (3.000x re-bounce), fixes SquishCancel 472/0 eligibility gate, adds stomp-squish East-rim DynGeo. v25: raised-rim gate (nx*bully_dx<0), 2-step contour-dive without Z|B, DIAG 1 midair release fix, Pyramid 1 Platform::Board directive_rules suppression (was 28.3% hijack in v24). v28: 3-phase freefall inward stomp (ACT_DIVE_SLIDE -> ACT_FREEFALL, never direct B into Bully 27, off_rim_bully_dx = 259 - 395*(|nx|-0.38)) and Pyramid 1 Inverse::EnemyLure directive_rules suppression (was 66,291 rejects in v27). v30: Pyramid-Top Pull-Through 3x Fast Bully Battery (V_crit=55 u/f, b_dx in [80..160] inward, m_dx in [137..168] dry 2.984x in 3f), PU(0,+24) corner tilt n=(-0.401,0.682,-0.612) (+73.56 u/PU, M_fv=1,572,864 u/f, B_fv=380,647 u/f, -33.3% speed), and BitFSPyramid2Zone debloat (speed_step=0, 1v, tightened Pyr1 box). Use --forbid-buttons A in BitFS.",
   "atlas": {
     "kind": "Root",
     "name": "Bitfs0xAJpAtlas",
@@ -91,16 +91,27 @@
       {
         "kind": "Stage",
         "name": "Course_BitFS",
-        "doc": "L19A1 lower course. v19: PauseGt scoped to Track 85 boarding, BullyTrackEscort restricted to east escort, OOB battery micro-churn downweight. v20: parent-stage Settle/Toggle/GtPhase downweight (was 41.9% combined), PU(0,+18) peak-tilt DynGeo in OOB battery. v21: zeroes Settle/Toggle (was 31.7% micro-churn), East-rim stomp-squish DynGeo replaces disproved Pyr2 pocket. v22: stomp-squish eligibility gate fix (472/0), 3-frame stomp + OOB-hold wired in SquishCancel/BullyFst. v25: Pyramid 1 directive_rules suppresses Platform::Board (was 28.3% hijack) while preserving Track 85 boarding. v28: suppresses Inverse::EnemyLure inside Pyramid 1 directive_rules (eliminates 66,291 rejects in v27 while keeping Track 85/Upper Deck EnemyLure active). v30: Pyramid-Top Pull-Through 3x + PU(0,+24) corner-tilt (M_fv=1,572,864) + BitFSPyramid2Zone debloat.",
+        "doc": "L19A1 v39. The same four phases apply from entry and checkpoint seeds. v19: PauseGt scoped to Track 85 boarding, BullyTrackEscort restricted to east escort, OOB battery micro-churn downweight. v20: parent-stage Settle/Toggle/GtPhase downweight (was 41.9% combined), PU(0,+18) peak-tilt DynGeo in OOB battery. v21: zeroes Settle/Toggle (was 31.7% micro-churn), East-rim stomp-squish DynGeo replaces disproved Pyr2 pocket. v22: stomp-squish eligibility gate fix (472/0), 3-frame stomp + OOB-hold wired in SquishCancel/BullyFst. v25: Pyramid 1 directive_rules suppresses Platform::Board (was 28.3% hijack) while preserving Track 85 boarding. v28: suppresses Inverse::EnemyLure inside Pyramid 1 directive_rules (eliminates 66,291 rejects in v27 while keeping Track 85/Upper Deck EnemyLure active). v30: Pyramid-Top Pull-Through 3x + PU(0,+24) corner-tilt (M_fv=1,572,864) + BitFSPyramid2Zone debloat.",
         "params": {
           "level": 19,
           "area": 1,
           "grid_log2": 6,
           "key_yaw_quad": true,
+          "key_bitfs_orbit": true,
           "y_grid_log2": 7,
           "stage_bonus": 32,
+          "rare_directives": ["Tech::SquishCancel"],
           "bound_directives": [],
           "directive_rules": [
+            {
+              "min_x": -2252.0,
+              "max_x": -1638.0,
+              "min_y": -3071.0,
+              "max_y": -2650.0,
+              "min_z": -1022.0,
+              "max_z": -795.0,
+              "weights": { "Tech::SquishCancel": 32.0 }
+            },
             {
               "min_x": -2450.0,
               "max_x": -1350.0,
@@ -114,6 +125,7 @@
                 "Mario::Settle": 0.0,
                 "Rng::Toggle": 0.0,
                 "Pause::GtPhase": 0.0,
+                "Tech::JumpKick": 0.0,
                 "Inverse::EnemyLure": 0.0
               }
             }
@@ -132,6 +144,11 @@
             "BitFS::PyramidOscillate": 24.0,
             "BitFS::SeesawCrest": 24.0,
             "Tech::SquishCancel": 22.0,
+            "Tech::LongJumpChain": 0.0,
+            "Tech::FlipHeight": 0.0,
+            "Tech::DiveRollout": 0.25,
+            "Tech::SlideKick": 0.25,
+            "Mario::PosDist": 0.04,
             "Platform::Board": 28.0,
             "Platform::Ride": 24.0,
             "Seesaw::Board": 20.0,
@@ -157,7 +174,8 @@
           },
           "progress": {
             "kind": "spline",
-            "name": "bitfs"
+            "name": "bitfs",
+            "weight": 1
           },
           "key_health": true,
           "key_vy_sign": true
@@ -165,12 +183,47 @@
         "children": [
           { "kind": "Busy", "name": "Course_BitFSBusy", "params": {} },
           {
+            "kind": "BitFSBullySpeedTier",
+            "name": "BitFSBullySpeedTier",
+            "doc": "16 speed tiers. Key low-speed orbits at contact, a tilted pyramid or the Track 85 wall. Preserve every tier from 700 onward.",
+            "params": { "rim_radius": 307.25, "max_dist": 100, "grid_log2": 0, "yaw_sectors": 0 }
+          },
+          {
+            "kind": "BitFSSquishSite",
+            "name": "BitFSSquishSite",
+            "doc": "Four rims per pyramid. Favor the raised north edge on P84 for an eastward B27 push near 95 degrees, Track 85 bounce and west-facing cancel.",
+            "params": {
+              "max_dist": 309,
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::DynGeo",
+                  "weight": 6,
+                  "target": { "kind": "PyramidTilt", "slot": 84, "nx": 0.0, "nz": 0.38 }
+                },
+                {
+                  "kind": "Inverse::DynGeo",
+                  "weight": 4,
+                  "target": { "kind": "PyramidTilt", "slot": 83, "nx": -0.30, "nz": -0.40 }
+                }
+              ]
+            }
+          },
+          {
+            "kind": "BitFSDryTiltExit",
+            "name": "BitFSDryTiltExit",
+            "doc": "Eight phases from charged launch through P83 receive, cooling, elevator and pipe.",
+            "params": { "grid_log2": 0, "yaw_sectors": 0 }
+          },
+          {
             "kind": "BitFSPyramidTilt",
             "name": "BitFSPyramid2Tilt",
-            "doc": "4 magnitude tiers (0.30/0.40/0.48/0.52, silent below 0.30) x 4 sign quadrants <=16v, zero spatial grid; max_dist 320 keeps cell share <35%.",
+            "doc": "4 magnitude tiers (0.30/0.40/0.48/0.52, silent below 0.30) x 4 sign quadrants <=16v, zero spatial grid; shared by slots 84 and 83 within 310 units.",
             "params": {
-              "max_dist": 320.0,
+              "max_dist": 310.0,
               "slot": 84,
+              "slots": [83],
               "extreme_only": true
             },
             "children": [
@@ -244,11 +297,11 @@
                 },
                 {
                   "kind": "Inverse::GoTo",
-                  "weight": 1.5,
+                  "weight": 5,
                   "target": {
                     "kind": "Box",
-                    "min": [-2250.0, -3065.0, -310.0],
-                    "max": [-1550.0, -2980.0, -280.0]
+                    "min": [-2250.0, -3065.0, -307.0],
+                    "max": [-1550.0, -2980.0, -305.0]
                   }
                 },
                 {
@@ -277,7 +330,9 @@
                 -2760.0,
                 -330.0
               ],
-              "while_object": "bhvBitfsTiltingInvertedPyramid"
+              "while_object": "bhvBitfsTiltingInvertedPyramid",
+              "gate_near_bhv": "bhvBitfsTiltingInvertedPyramid",
+              "gate_near_radius": 307.25
             }
           },
           {
@@ -303,7 +358,7 @@
               "bhv": [
                 "bhvSmallBully"
               ],
-              "radius": 600.0
+              "radius": 650.0
             },
             "children": [
               {
@@ -360,8 +415,8 @@
                       "actor_slot": 27
                     }
                   ],
-                  "center": [0.0, -1500.0, 0.0],
-                  "radius": 12000.0,
+                  "min": [-1350, -3100, -950],
+                  "max": [3200, -2500, 950],
                   "grid_log2": 0,
                   "speed_step": 12.0,
                   "max_speed_bucket": 3,
@@ -375,8 +430,8 @@
                 "name": "BitFSBullyOobBattery",
                 "doc": "v19: OOB Bully 27 battery zone, downweights micro-churn. v20: adds PU(0,+18) peak-tilt DynGeo (-0.35, -0.60). v21: corrected to PU(0,+36), Q-step 4 target 2.36M u/f. v22: stomp-squish East-rim DynGeo (-0.34, -0.42), eligibility gate fix. v25: raised-rim contour-dive + (-0.32,-0.50)/(0.42,-0.10) DynGeo targets. v30: PU(0,+24) corner-tilt (-0.401,-0.612) (M_fv=1,572,864) + Pull-Through 3x.",
                 "params": {
-                  "min": [-2400, -3200, -1050],
-                  "max": [-1400, -2800, -200],
+                  "min": [-2350, -3100, -340],
+                  "max": [-1500, -2850, -285],
                   "grid_log2": 0,
                   "yaw_sectors": 0,
                   "speed_step": 0,

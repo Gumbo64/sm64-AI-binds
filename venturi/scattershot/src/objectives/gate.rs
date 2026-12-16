@@ -211,6 +211,9 @@ impl Objective for Gated {
     fn red_prereqs(&self, st: &St) -> Option<[u8; 8]> {
         self.inner.red_prereqs(st)
     }
+    fn rare_directives(&self) -> &[String] {
+        self.inner.rare_directives()
+    }
     fn directive_weight(&self, st: &St, kind: &str) -> Option<f64> {
         self.inner.directive_weight(st, kind)
     }

@@ -73,10 +73,17 @@ impl KindStats {
         (self.met as f64 + met + 0.15 * (self.succ as f64 + succ) + 1.0) / (self.tried as f64 + tried + 2.0)
     }
 
-    /// At least one added or improved cell per real try in this context.
+    /// Reward sustained frame improvements even below one cell per try.
     /// Borrowed pseudo-tries have no corresponding archive yield.
     fn productive(&self) -> bool {
-        self.tried > 0 && self.added.saturating_add(self.improved) >= self.tried
+        self.tried > 0 && (self.added.saturating_add(self.improved) >= self.tried
+            || (self.improved >= 10 && self.improved.saturating_mul(4) >= self.tried))
+    }
+
+    /// Match Archive::credit's discount for additions. A trivial completion
+    /// loop alone earns no archive yield.
+    pub(crate) fn archive_yield(&self) -> f64 {
+        (self.improved as f64 + 0.35 * self.added as f64) / self.frames.max(1) as f64
     }
 
     fn loses_explicit_floor(&self) -> bool {
@@ -1002,6 +1009,7 @@ fn is_snap_excluded(kind: &str) -> bool {
             | "Inverse::DynGeo"
             | "Inverse::DynLaunch"
             | "Inverse::SpeedBuild"
+            | "Inverse::PuDeathPlaneHop"
             | "Tech::HyperWalk"
             | "Tech::BljRun"
             | "Tech::Blj"
@@ -1098,6 +1106,7 @@ fn eligible_with_bindings_opts(
     }
     // Optional strict allowlist of directive kinds (`--only-kinds Tech::PssAbcButtBounce,Tech::PssAbcBrakingHs`).
     let only_kinds = ONLY_KINDS.get().and_then(|v| v.as_deref());
+    let rare = tree.map_or(&[][..], |t| t.rare_directives(st));
     let require_100c = tree.is_some_and(|t| t.require_100c_first(st));
     let pre_100c_course = (1..=15).contains(&st.course) && !st.has_star(st.course, 6);
     // When a bound `Inverse::GoTo`, `Inverse::Wallkick`, or `WallKick::Climb` aims >250u
@@ -1504,7 +1513,11 @@ fn eligible_with_bindings_opts(
             let near_star = tree.and_then(|t| t.near_star_boost());
             let star_far_or_pre100c =
                 o.kind() == "Star::Collect" && ((allow_coins && st.coins < 100 && !is_100c_star) || eta0 > 200.0);
-            let (fm, m) = if frontier_focus
+            let protected = rare.iter().any(|k| k == okind);
+            let (fm, m) = if protected {
+                // Keep the stage multiplier even after a long run of misses.
+                (fm, raw_m.max(0.15))
+            } else if frontier_focus
                 && o.kind() == "Star::Collect"
                 && near_star.is_some_and(|(max_e, _)| eta0 < max_e)
                 && atlas_w != Some(0.0)
@@ -1520,7 +1533,7 @@ fn eligible_with_bindings_opts(
                 kind_bandit_mult(eff_ks, raw_m, fm, frontier_focus, star_far_or_pre100c)
             };
             let w = o.obj_weight(st) * m * fm;
-            let explicit_dead = eff_ks.is_some_and(KindStats::loses_explicit_floor);
+            let explicit_dead = !protected && eff_ks.is_some_and(KindStats::loses_explicit_floor);
             let floor_aw = atlas_w
                 .filter(|&aw| aw >= EXPLICIT_HIGH_WEIGHT_MIN && !star_far_or_pre100c && !explicit_dead);
             (w.is_finite() && w > 0.0).then_some((o, w, floor_aw))
@@ -1528,16 +1541,70 @@ fn eligible_with_bindings_opts(
         .collect();
     let scored = yield_follow_guide_to_near_star(st, scored);
     let mut scored = apply_explicit_high_weight_floors(rebalance_instance_mass(st, scored));
-    if let Some(stats) = stage_kinds.or(kinds) {
-        allocate_frames(&mut scored, stats);
-    }
+    allocate_frames(&mut scored, stage_kinds.or(kinds), rare);
     scored
+}
+
+/// Reserve 5% of picks per eligible rare kind (20% combined at most).
+/// Apply this *after* the cost correction, once per kind regardless of
+/// instance count. Missing, ineligible and explicitly disabled kinds get zero.
+fn allocate_frames(
+    scored: &mut [(Arc<dyn Objective>, f64)],
+    stats: Option<&crate::directive_bandit::KindMap>,
+    rare: &[String],
+) {
+    if let Some(stats) = stats {
+        allocate_by_cost(scored, stats);
+    }
+    if rare.is_empty() || scored.len() < 2 {
+        return;
+    }
+    let mut mass = BTreeMap::new();
+    let mut total = 0.0;
+    for (obj, w) in scored.iter() {
+        total += w;
+        if rare.iter().any(|k| k == obj.kind()) {
+            *mass.entry(obj.kind()).or_insert(0.0) += w;
+        }
+    }
+    if mass.is_empty() {
+        return;
+    }
+    let floor = 0.05_f64.min(0.20 / mass.len() as f64);
+    // Solve final_total = total + sum(max(floor * final_total - mass, 0)).
+    // Each iteration adds at least one newly underweight kind or converges.
+    let mut threshold = floor * total;
+    loop {
+        let mut rest = total;
+        let mut reserved = 0.0;
+        for &w in mass.values().filter(|&&w| w < threshold) {
+            rest -= w;
+            reserved += floor;
+        }
+        let next = floor * rest / (1.0 - reserved);
+        if next <= threshold {
+            break;
+        }
+        threshold = next;
+    }
+    for (obj, w) in scored {
+        if let Some(&original) = mass.get(obj.kind())
+            && original > 0.0 && original < threshold
+        {
+            *w *= threshold / original;
+        }
+    }
+}
+
+pub(crate) fn median(values: &mut [f64]) -> f64 {
+    values.sort_unstable_by(f64::total_cmp);
+    (values[(values.len() - 1) / 2] + values[values.len() / 2]) * 0.5
 }
 
 /// Each kind gets one budget, even when it offers several targets. The
 /// existing weights (including exploration floors) are a prior on *frames*.
 /// Only real observations in this context have a matching cost and reward.
-fn allocate_frames(scored: &mut [(Arc<dyn Objective>, f64)], stats: &crate::directive_bandit::KindMap) {
+fn allocate_by_cost(scored: &mut [(Arc<dyn Objective>, f64)], stats: &crate::directive_bandit::KindMap) {
     const PRIOR_TRIES: f64 = crate::directive_bandit::PRIOR_UNKNOWN;
     if scored.len() < 2 || stats.is_empty() {
         return;
@@ -1547,18 +1614,16 @@ fn allocate_frames(scored: &mut [(Arc<dyn Objective>, f64)], stats: &crate::dire
         *mass.entry(obj.kind()).or_insert(0.0) += weight;
     }
     let mut total = 0.0;
-    let mut rates = 0.0;
+    let mut positive = Vec::with_capacity(mass.len());
     let mut frames = 0.0;
     let mut tries = 0.0;
-    // Use Archive::credit's addition discount. Completion already informs
-    // the prior. A trivial completion loop alone earns no archive yield.
-    let rate = |s: &KindStats| {
-        (s.improved as f64 + 0.35 * s.added as f64) / s.frames as f64
-    };
     for (&kind, &weight) in &mass {
         if let Some(s) = stats.get(kind).filter(|s| s.frames > 0 && s.tried > 0) {
             total += weight;
-            rates += rate(s);
+            let rate = s.archive_yield();
+            if rate > 0.0 {
+                positive.push(rate);
+            }
             frames += s.frames as f64;
             tries += s.tried as f64;
         }
@@ -1566,6 +1631,14 @@ fn allocate_frames(scored: &mut [(Arc<dyn Objective>, f64)], stats: &crate::dire
     if tries == 0.0 {
         return;
     }
+    // Limit short, high-churn outliers in both the numerator and denominator.
+    // Count each eligible kind once and exclude zeros from the median.
+    let cap = if positive.len() >= 3 {
+        3.0 * median(&mut positive)
+    } else {
+        f64::INFINITY
+    };
+    let rates: f64 = positive.iter().map(|r| r.min(cap)).sum();
     // Keep cold kinds at their original weight (estimated pooled cost).
     // Dividing by mean cost is essential: proportional picks alone would
     // multiply a long kind's desired frame share by its duration again.
@@ -1576,7 +1649,7 @@ fn allocate_frames(scored: &mut [(Arc<dyn Objective>, f64)], stats: &crate::dire
             continue;
         };
         let n = s.tried as f64;
-        let target = if rates > 0.0 { total * rate(s) / rates } else { *weight };
+        let target = if rates > 0.0 { total * s.archive_yield().min(cap) / rates } else { *weight };
         let budget = (PRIOR_TRIES * *weight + n * target) / (PRIOR_TRIES + n);
         let cost = (s.frames as f64 / n).max(COST_MIN_FRAMES);
         *weight = (budget / *weight) * (typical / cost);
@@ -2699,6 +2772,26 @@ mod speedbuild_ga_tests {
             cands_enabled.iter().any(|(o, w)| o.kind() == "Tech::SquishCancel" && *w > 0.0),
             "Tech::SquishCancel must activate with positive weight when enabled in atlas"
         );
+
+        // Exercise the real registry path, including eligibility, explicit
+        // zero weights, Thompson cooling and the final cost correction.
+        let kind = "Tech::SquishCancel";
+        let misses = KindStats { tried: 40, frames: 8000, ..Default::default() };
+        let stats = BTreeMap::from([(kind, misses)]);
+        let weight = |spec: &Value| {
+            let t = Tree::load(&spec.to_string()).unwrap();
+            let mut rng = SmallRng::seed_from_u64(7);
+            eligible_with_bindings(&sq, &mut rng, None, Some(&stats), Some(&t), None,
+                true, false, false, vec![]).into_iter()
+                .filter(|(obj, _)| obj.kind() == kind).map(|(_, w)| w).sum::<f64>()
+        };
+        let ordinary = weight(&enabled_spec);
+        let mut rare = enabled_spec.clone();
+        rare["children"][0]["params"]["rare_directives"] = json!([kind]);
+        let protected = weight(&rare);
+        assert!(ordinary > 0. && protected > 100. * ordinary, "{ordinary} vs {protected}");
+        rare["children"][0]["params"]["directive_weights"][kind] = json!(0.);
+        assert_eq!(weight(&rare), 0.);
     }
 
     #[test]
@@ -2766,7 +2859,7 @@ mod speedbuild_ga_tests {
             intangible_timer: 0, timer: 0,
             yaw: 0,
             pitch_roll: [0; 2],
-            pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0,
+            pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0, forward_vel: 0.,
             raw_1ac: [0; 4],
         };
         let mut st = St {
@@ -2994,6 +3087,52 @@ mod speedbuild_ga_tests {
     }
 
     #[test]
+    fn rare_floor_is_stage_local_and_survives_forty_misses_and_costs() {
+        let tree = Tree::load(r#"{"kind":"Root","params":{},"children":[
+            {"kind":"Stage","params":{"level":19,"rare_directives":["Tech::SquishCancel"]}},
+            {"kind":"Stage","params":{"level":6}}]}"#).unwrap();
+        let mut st = St { level: 6, area: 1, ..Default::default() };
+        let kind = "Tech::SquishCancel";
+        let misses = KindStats { tried: 40, frames: 40 * 200, ..Default::default() };
+        let stats = BTreeMap::from([(kind, misses), ("walk", measured(30, 1))]);
+        let arms = || -> Vec<(Arc<dyn Objective>, f64)> {
+            vec![(Arc::new(Arm(kind)), 1.), (Arc::new(Arm(kind)), 2.), (Arc::new(Arm("walk")), 100.)]
+        };
+        let mut original = arms();
+        allocate_by_cost(&mut original, &stats);
+        let mut default = arms();
+        assert!(tree.rare_directives(&st).is_empty());
+        allocate_frames(&mut default, Some(&stats), tree.rare_directives(&st));
+        assert!(default.iter().zip(&original).all(|(a, b)| a.1 == b.1));
+        assert!(default[0].1 < default[2].1 * 0.001);
+        st.level = 19;
+        let mut protected = arms();
+        allocate_frames(&mut protected, Some(&stats), tree.rare_directives(&st));
+        let share = (protected[0].1 + protected[1].1) / protected.iter().map(|p| p.1).sum::<f64>();
+        assert!((share - 0.05).abs() < 1e-10);
+        assert_eq!(protected[1].1, 2.0 * protected[0].1);
+    }
+
+    #[test]
+    fn frame_budget_caps_micro_churn_at_three_times_median() {
+        let stats = BTreeMap::from([
+            ("Mario::Settle", KindStats { tried: 1000, improved: 3145, frames: 185_000, ..Default::default() }),
+            ("Coins::Reach100", KindStats { tried: 1000, improved: 1000, frames: 4_000_000, ..Default::default() }),
+            ("RedCoin::Chain2", KindStats { tried: 1000, improved: 500, frames: 2_000_000, ..Default::default() }),
+        ]);
+        let mut scored: Vec<(Arc<dyn Objective>, f64)> = stats.keys()
+            .map(|k| (Arc::new(Arm(k)) as Arc<dyn Objective>, 1.0)).collect();
+        allocate_frames(&mut scored, Some(&stats), &[]);
+        let budget = |(obj, w): &(Arc<dyn Objective>, f64)| w * stats[obj.kind()].frames as f64;
+        let total: f64 = scored.iter().map(budget).sum();
+        for entry in &scored {
+            let share = budget(entry) / total;
+            let expected = if entry.0.kind() == "Mario::Settle" { 0.60 } else { 0.20 };
+            assert!((share - expected).abs() < 0.002, "{} {share}", entry.0.kind());
+        }
+    }
+
+    #[test]
     fn frame_budget_overcomes_large_prior_and_preserves_productive_long_arms() {
         for (cost, cells, prior) in [(500, 5, 100.0), (200, 40, 0.01)] {
             let stats = BTreeMap::from([("long", measured(cost, cells)), ("fast", measured(25, 2))]);
@@ -3001,7 +3140,7 @@ mod speedbuild_ga_tests {
                 (Arc::new(Arm("long")), prior, Some(40.0)),
                 (Arc::new(Arm("fast")), 1.0, Some(10.0)),
             ]);
-            allocate_frames(&mut scored, &stats);
+            allocate_frames(&mut scored, Some(&stats), &[]);
             let mut rng = SmallRng::seed_from_u64(146);
             let long = (0..100_000).filter(|_| pick(scored.iter().map(|c| c.1), &mut rng) == 0).count() as u64;
             let share = (long * cost) as f64 / (long * cost + (100_000 - long) * 25) as f64;
@@ -3045,7 +3184,7 @@ mod speedbuild_ga_tests {
             let mut scored: Vec<(Arc<dyn Objective>, f64)> = vec![
                 (Arc::new(Arm("a")), 3.), (Arc::new(Arm("b")), 1.),
             ];
-            allocate_frames(&mut scored, stats);
+            allocate_frames(&mut scored, Some(stats), &[]);
             let a = scored[0].1 * 500.;
             a / (a + scored[1].1 * 25.)
         };
@@ -3065,7 +3204,7 @@ mod speedbuild_ga_tests {
             ("cold", KindStats { prior: [16., 16., 16.], ..Default::default() }),
         ]);
         stats.get_mut("a").unwrap().prior = [16., 16., 16.];
-        allocate_frames(&mut scored, &stats);
+        allocate_frames(&mut scored, Some(&stats), &[]);
         assert_eq!(scored[3].1, 2.);
         assert!((scored[1].1 / scored[0].1 - 3.).abs() < 1e-12);
         let a = (scored[0].1 + scored[1].1) * 500.;
@@ -3081,6 +3220,25 @@ mod speedbuild_ga_tests {
                 assert!(!s.is_dead_throttled() && !s.loses_explicit_floor());
                 assert_eq!(kind_bandit_mult(Some(&s), s.rate(), 10.0, true, false), (10.0, 0.55));
             }
+        }
+    }
+
+    #[test]
+    fn sustained_improvements_protect_zero_met_kinds() {
+        for (tried, added, improved, active) in [
+            (308, 102, 150, true), // Tech::LongJumpChain
+            (929, 293, 421, true), // Tech::ArmDeathWarp
+            (256, 98, 128, true),  // Tech::SlideKick
+            (40, 0, 10, true),
+            (41, 0, 10, false),
+            (36, 0, 9, false),
+            (60, 5, 2, false),
+        ] {
+            let s = KindStats { tried, added, improved, ..Default::default() };
+            assert_eq!(s.is_dead_throttled(), !active);
+            assert_eq!(s.loses_explicit_floor(), !active);
+            let expected = if active { (10.0, 0.55) } else { (1.0, s.rate() * 0.02) };
+            assert_eq!(kind_bandit_mult(Some(&s), s.rate(), 10.0, true, false), expected);
         }
     }
 
@@ -3218,7 +3376,7 @@ mod speedbuild_ga_tests {
                 intangible_timer: 0, timer: 0,
                 yaw: 0,
                 pitch_roll: [0; 2],
-                pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0,
+                pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0, forward_vel: 0.,
                 raw_1ac: [0; 4],
             }
         };
@@ -3433,7 +3591,7 @@ mod speedbuild_ga_tests {
             intangible_timer: 0, timer: 0,
             yaw: 0,
             pitch_roll: [0; 2],
-            pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0,
+            pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0, forward_vel: 0.,
             raw_1ac: [0; 4],
         };
         let ddd_s1 = mk_star(1, [2000.0, -500.0, -3500.0], 0);
@@ -3614,7 +3772,7 @@ mod speedbuild_ga_tests {
                 intangible_timer: 0, timer: 0,
                 yaw: 0,
                 pitch_roll: [0; 2],
-                pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0,
+                pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0, forward_vel: 0.,
                 raw_1ac: [0; 4],
             }
         };
@@ -3930,7 +4088,7 @@ mod speedbuild_ga_tests {
             (Arc::new(Arm("micro")), 1.0),
             (Arc::new(Arm("physics")), 1.0),
         ];
-        allocate_frames(&mut scored, &stats);
+        allocate_frames(&mut scored, Some(&stats), &[]);
         let mut rng = SmallRng::seed_from_u64(147);
         let micro_picks = (0..100_000).filter(|_| pick(scored.iter().map(|c| c.1), &mut rng) == 0).count() as u64;
         let micro_frames = micro_picks * 3;
@@ -3959,7 +4117,7 @@ mod speedbuild_ga_tests {
             (Arc::new(Arm("hog")), 100.0),
             (Arc::new(Arm("strong")), 1.0),
         ];
-        allocate_frames(&mut scored_ab, &stats_ab);
+        allocate_frames(&mut scored_ab, Some(&stats_ab), &[]);
         let mut rng = SmallRng::seed_from_u64(147);
         let hog_picks = (0..100_000).filter(|_| pick(scored_ab.iter().map(|c| c.1), &mut rng) == 0).count() as u64;
         let hog_frame_share = (hog_picks * 500) as f64 / (hog_picks * 500 + (100_000 - hog_picks) * 200) as f64;
@@ -3970,7 +4128,7 @@ mod speedbuild_ga_tests {
             (Arc::new(Arm("micro")), 1.0),
             (Arc::new(Arm("physics")), 1.0),
         ];
-        allocate_frames(&mut scored_cd, &stats_cd);
+        allocate_frames(&mut scored_cd, Some(&stats_cd), &[]);
         let mut rng2 = SmallRng::seed_from_u64(148);
         let micro_picks = (0..100_000).filter(|_| pick(scored_cd.iter().map(|c| c.1), &mut rng2) == 0).count() as u64;
         let micro_frame_share = (micro_picks * 3) as f64 / (micro_picks * 3 + (100_000 - micro_picks) * 50) as f64;

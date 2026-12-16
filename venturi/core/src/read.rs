@@ -132,6 +132,7 @@ pub fn read_state_for_version(game: &SM64Game, frame: u32, objects: bool, versio
             0
         };
         let held = m.pool_obj(mario + MARIO_heldObj);
+        let delayed_warp_op = m.i16(a.sDelayedWarpOp as usize);
         let st = St {
             frame,
             pos: m.vec3(mario + MARIO_pos),
@@ -163,7 +164,12 @@ pub fn read_state_for_version(game: &SM64Game, frame: u32, objects: bool, versio
             lives: m.i8(mario + MARIO_numLives),
             health: m.i16(mario + MARIO_health),
             play_mode: m.i16(a.sCurrPlayMode as usize),
-            delayed_warp_op: m.i16(a.sDelayedWarpOp as usize),
+            // Both portable layouts place sDelayedWarpTimer at sDelayedWarpOp + 0x16
+            // (US 0xb0a100, JP 0xa9ee40). Ignore the stale value after a warp.
+            delayed_warp_timer: if delayed_warp_op != 0 {
+                m.i16(a.sDelayedWarpOp as usize + 0x16)
+            } else { 0 },
+            delayed_warp_op,
             transition: m.i16(a.sTransitionTimer as usize),
             dialog: m.i16(a.gDialogID as usize),
             dialog_choice: m.i8(a.gLastDialogResponse as usize) == 1,
@@ -422,6 +428,7 @@ fn read_objects(m: &Mem) -> Vec<Obj> {
         };
         let pyramid = value_rule == ValueRule::Pyramid;
         out.push(Obj {
+            forward_vel: m.f32(o + OBJ_oForwardVel),
             pyramid_normal: if pyramid { m.vec3(o + 0xF4) } else { [0., 1., 0.] },
             pyramid_mario_on_platform: if pyramid { m.i32(o + 0x10C) } else { 0 },
             id: crate::ObjId { bhv, home: id_home },
@@ -497,6 +504,7 @@ mod read_objects_tests {
                 let pyramid = name == Some("bhvBitfsTiltingInvertedPyramid");
                 Some(Obj {
                     // JP and US object_fields.h: f32 words 0x1B..0x1D and s32 word 0x21.
+                    forward_vel: m.f32(o + OBJ_oForwardVel),
                     pyramid_normal: if pyramid { m.vec3(o + 0xF4) } else { [0., 1., 0.] },
                     pyramid_mario_on_platform: if pyramid { m.i32(o + 0x10C) } else { 0 },
                     id: crate::ObjId { bhv, home: id_home },
@@ -838,10 +846,12 @@ fn bitfs_pyramid_offsets_both_layouts() {
             let at = o + 0xf4 + i * 4;
             ram[at..at + 4].copy_from_slice(&v.to_le_bytes());
         }
+        ram[o + OBJ_oForwardVel..o + OBJ_oForwardVel + 4].copy_from_slice(&176.676_f32.to_le_bytes());
         ram[o + 0x100] = 42;
         ram[o + 0x10c] = 1;
         let objects = read_objects(&Mem(&ram, layout));
         assert_eq!(objects.len(), 1);
+        assert_eq!(objects[0].forward_vel, 176.676);
         assert_eq!(objects[0].pyramid_normal, normal);
         assert_eq!(objects[0].pyramid_mario_on_platform, 1);
     }

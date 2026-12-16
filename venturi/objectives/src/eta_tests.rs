@@ -38,6 +38,7 @@ fn st(level: u32, area: u8, pos: [f32; 3]) -> St {
         health: 0x880,
         play_mode: 0,
         delayed_warp_op: 0,
+        delayed_warp_timer: 0,
         transition: 0,
         dialog: -1,
         dialog_choice: false,
@@ -86,7 +87,7 @@ fn obj(pos: [f32; 3], beh_params: u32, interact_type: u32) -> Obj {
         intangible_timer: 0, timer: 0,
         yaw: 0,
         pitch_roll: [0; 2], raw_1ac: [0; 4],
-        pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0,
+        pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0, forward_vel: 0.,
     }
 }
 

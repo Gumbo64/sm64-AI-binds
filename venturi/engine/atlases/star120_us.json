@@ -2815,10 +2815,12 @@
           "key_coin_pareto": true,
           "key_supply_sig": true,
           "stage_bonus": 40,
+          "rare_directives": ["Tech::FastExit", "Inverse::PuDeathPlaneHop"],
           "directive_weights": {
             "Tech::HeldCarryStar": 18.0,
             "Tech::ArmDeathWarp": 6.0,
             "Tech::FastExit": 18.0,
+            "Inverse::PuDeathPlaneHop": 18.0,
             "Pole::Climb": 2.0,
             "Inverse::DynLaunch": 20.0
           },
@@ -2889,6 +2891,11 @@
           ]
         },
         "children": [
+          {
+            "kind": "BljSpeedTier",
+            "name": "HMCBljSpeed",
+            "params": { "grid_log2": 0, "yaw_sectors": 0 }
+          },
           {
             "kind": "BlueSwitchLens",
             "name": "HMCBlueSwitch",
@@ -5592,6 +5599,7 @@
           "key_coin_pareto": true,
           "key_supply_sig": true,
           "stage_bonus": 64,
+          "rare_directives": ["Coins::Reach100", "RedCoin::Chain2"],
           "directive_rules": [
             {
               "doc": "Prioritize the Chill Bully approach on the final SL visit after the head star.",
@@ -5940,14 +5948,14 @@
           {
             "kind": "SLMeadowLastCoin",
             "name": "SLMeadowLastCoin",
-            "doc": "v148 / Fable #18: coin_tiers=6 parity-aware ([91..92,94/93-ODD/95..96/97/98/99]) x red_buckets=3 (<6/6..7/>=8) = <=18v. 93c (ODD) is in its own tier so the single-cutscene dt=+4 merge (93->Red#6=95->97->99->Spindrift=100) can NEVER be overwritten by a faster 94c (EVEN) path that leads to the +115f double-cutscene trap (94->96->98->100 dt=0). Credit: community SL 100c brute-forcer sm64_us_gfxtest_260125.",
+            "doc": "v148 / Fable #18: coin_tiers=6 parity-aware ([91..92,94/93-ODD/95..96/97/98/99]) x red_buckets=2 (<7/>=7) = 12v. Stage retains the exact red count and mask. 93c (ODD) is in its own tier so the single-cutscene dt=+4 merge (93->Red#6=95->97->99->Spindrift=100) can NEVER be overwritten by a faster 94c (EVEN) path that leads to the +115f double-cutscene trap (94->96->98->100 dt=0). Credit: community SL 100c brute-forcer sm64_us_gfxtest_260125.",
             "params": {
               "level": 10,
               "area": 1,
               "min_coins": 91,
               "max_coins": 99,
               "coin_tiers": 6,
-              "red_buckets": 3,
+              "red_buckets": 2,
               "bound_directives": [
                 {
                   "kind": "Inverse::GoTo",

@@ -71,8 +71,19 @@ const LINE: f32 = 2048.0;
 /// Frames between the queue and the warp (level_update.c, level_trigger_warp).
 const PLANE_FRAMES: usize = 20;
 const OOB_FRAMES: usize = 48;
-/// Offered from states this close (straight line) to the star.
+/// Ordinary approach radius. An armed warp or a fast PU return can reach
+/// stars beyond both this radius and the registry's nearby-object window.
 const RADIUS: f32 = 2500.0;
+const WARP_OP_WARP_FLOOR: i16 = 19;
+
+/// HMC and TTM have known plane drops even when the current floor in a PU
+/// is ordinary. Other courses can qualify via a live plane or armed warp.
+pub(super) fn long_range(s: &St) -> bool {
+    s.delayed_warp_op == WARP_OP_WARP_FLOOR
+        || (s.forward_vel.abs() >= 50_000.0
+            && (matches!(s.level, 7 | 36) || is_death_plane(s.floor_type)))
+}
+
 /// Within this of a spot's drop point, steer at the star.
 const DROP_REACH: f32 = 250.0;
 /// From a spot's drop region: the run-up and jump over the edge and the fall
@@ -125,7 +136,9 @@ pub fn doom(s: &St) -> Option<usize> {
     if s.action & ACT_GROUP_MASK == ACT_GROUP_CUTSCENE {
         return None;
     }
-    if is_death_plane(s.floor_type) && s.pos[1] < s.floor_y + LINE {
+    if s.delayed_warp_op == WARP_OP_WARP_FLOOR
+        || (is_death_plane(s.floor_type) && s.pos[1] < s.floor_y + LINE)
+    {
         Some(PLANE_FRAMES)
     } else if s.floor_type == -1 {
         Some(OOB_FRAMES)
@@ -170,6 +183,11 @@ impl FastExit {
         Some(FastExit { id: o.id, pos: rest_pos(o), zone: b.zone(), star, drop })
     }
 
+    fn in_range(&self, s: &St) -> bool {
+        long_range(s) || (s.dist(self.pos) < RADIUS
+            && (self.drop.is_some() || plane_near(s, self.pos) || doom(s) == Some(OOB_FRAMES)))
+    }
+
     fn here(&self, s: &St) -> bool {
         s.find(self.id).is_some()
     }
@@ -181,9 +199,7 @@ pub fn generate(b: &St, o: &Obj, out: &mut Vec<Arc<dyn Objective>>) {
         return;
     }
     if let Some(x) = FastExit::new(b, o) {
-        // Without a known spot, only from a state already over a death
-        // plane (or doomed) near the star.
-        if x.drop.is_some() || plane_near(b, x.pos) || doom(b) == Some(OOB_FRAMES) {
+        if x.in_range(b) {
             out.push(Arc::new(x));
         }
     }
@@ -213,8 +229,7 @@ impl Objective for FastExit {
             && s.lives >= 2
             && s.alive()
             && s.controllable()
-            && s.dist(self.pos) < RADIUS
-            && (self.drop.is_some() || plane_near(s, self.pos) || doom(s) == Some(OOB_FRAMES))
+            && self.in_range(s)
     }
     fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
         Some(obrrt_core::GaBudget { population: 24, generations: 6, horizon: 240 })
@@ -290,6 +305,39 @@ mod tests {
     use super::*;
     use crate::extra::tech::testkit::{ACT_WALKING, obj, st, with};
     use obrrt_core::fold;
+
+    #[test]
+    fn registry_offers_distant_pu_stars_only_with_a_return_or_pending_warp() {
+        use obrrt_core::Generator;
+        use rand::{SeedableRng, rngs::SmallRng};
+        let mut star = obj("bhvStar", 4, [0.; 3], 0, 0);
+        star.interact_type = obrrt_core::layout::INTERACT_STAR_OR_KEY;
+        star.beh_params = 2 << 24;
+        let mut s = with(st(7, 1, [-131_072., 0., -131_072.], ACT_WALKING), vec![star.clone()]);
+        let eligible = |s: &St| crate::Registry.generate(s, &mut SmallRng::seed_from_u64(27))
+            .into_iter().filter(|o| o.kind() == "Tech::FastExit" && o.base_criteria(s)).count();
+        s.forward_vel = -49_999.;
+        assert_eq!(eligible(&s), 0);
+        s.forward_vel = -50_000.;
+        assert_eq!(eligible(&s), 1);
+        s.pos = [589_824., 0., -458_752.];
+        s.forward_vel = 500_000.;
+        assert_eq!(eligible(&s), 1);
+        s.forward_vel = 0.;
+        s.delayed_warp_op = WARP_OP_WARP_FLOOR;
+        assert_eq!(eligible(&s), 1);
+        let fe = FastExit::new(&s, &star).unwrap();
+        let mut grabbed = s.clone();
+        grabbed.stars = 1;
+        grabbed.course_stars[s.course as usize - 1] = 1 << 2;
+        assert_eq!(fold(&fe, &[s.clone(), grabbed.clone()]).0, Some(1));
+        assert!(!fe.base_criteria(&grabbed));
+        s.lives = 1;
+        assert!(!fe.base_criteria(&s));
+        let mut bob = st(9, 1, [100_000., 0., 0.], ACT_WALKING);
+        bob.forward_vel = 500_000.;
+        assert!(!long_range(&bob));
+    }
 
     #[test]
     fn vertical_wind_and_life_star_safety_gates() {

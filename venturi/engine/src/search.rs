@@ -3974,7 +3974,7 @@ impl Search {
                             | "rng"
                             | "gt"
                     ) || (inst.kind != "Side" && fname == "side")
-                        || (inst.kind == "Stage" && matches!(fname, "health" | "coin_pareto" | "supply_sig"))
+                        || (inst.kind == "Stage" && matches!(fname, "health" | "coin_pareto" | "supply_sig" | "bully_orbit"))
                         || inst.kind == "ClockHand";
                     if !spatial_or_cont {
                         mask |= 1u32 << fi;
@@ -4029,6 +4029,7 @@ impl Search {
             .with_save_budget_mb(cfg.save_budget_mb)
             .with_groups(tree.rank(), cfg.grouped)
             .with_milestone_masks(milestone_masks, star_collect_ids, boss_ids, switch_ids, stage_ids, lens_ids, held_fields, stage_bonuses)
+            .with_lane_roles(&tree)
             .with_busy_ids(busy_ids)
             .with_stage_barriers(stage_max_frames, stage_max_zone_frames)
             .with_stage_progresses(tree.stage_progresses())
@@ -6152,11 +6153,14 @@ impl Search {
                     Job::Ga { src, mut rng } => {
                         let g = archive.cells[src].group;
                         let route_p = tree.group_route_share(g as usize).unwrap_or(0.73);
+                        let mut directive = |w: &mut Worker, rng| {
+                            crate::ga::expand(w, archive, tree, cfg, kinds, ctx_by_group.get(&g).map(|m| m.as_ref()), guide, src, rng, &mut obs)
+                        };
                         Done::Ga(match route {
                             Some(r) if !cfg.speed.ga_hybrid || rng.random_bool(route_p) => {
-                                crate::speed::expand_route(w, archive, tree, cfg, r, src, rng)?
+                                crate::speed::expand_route(w, archive, tree, cfg, r, src, rng, kinds, directive)?
                             }
-                            _ => crate::ga::expand(w, archive, tree, cfg, kinds, ctx_by_group.get(&g).map(|m| m.as_ref()), guide, src, rng, &mut obs)?,
+                            _ => directive(w, rng)?,
                         })
                     }
                 };
@@ -6581,6 +6585,7 @@ impl Search {
                     && self.speed.is_some()
                     && self.cfg.speed.ga_route
                     && (macro_escape || !self.cfg.speed.ga_hybrid || rng.random_bool(route_p));
+                let mut pick_directive = !use_route;
                 if use_route {
                     let plan = {
                         let route = self.speed.as_ref().unwrap().route.as_ref();
@@ -6590,7 +6595,11 @@ impl Search {
                             crate::speed::plan_route_job(&self.archive, &self.cfg, route, src, &mut rng)
                         }
                     };
-                    if let Some(plan) = plan {
+                    if matches!(plan, Some(crate::speed::RoutePlan::Reach { .. }))
+                        && !crate::speed::keep_reach_route(&self.kinds, &mut rng)
+                    {
+                        pick_directive = true;
+                    } else if let Some(plan) = plan {
                         let coin_sig = self.archive.nodes[node].coin_sig;
                         let area_mask = self.archive.nodes[node].area_mask;
                         let meta = StartMeta::from_archive(&self.archive, node);
@@ -6613,7 +6622,8 @@ impl Search {
                             false,
                         )));
                     }
-                } else {
+                }
+                if pick_directive {
                     let guide_anchor = self
                         .speed
                         .as_ref()
@@ -7901,7 +7911,17 @@ impl Search {
             .filter(|(_, g)| !g.cells.is_empty())
             .map(|(i, g)| {
                 let best = (g.best_frames != u32::MAX).then_some(g.best_frames);
-                json!({"name": self.name(i), "cells": g.cells.len(), "visits": g.visits, "succ": g.succ, "best_frames": best})
+                let mut row = json!({"name": self.name(i), "cells": g.cells.len(), "visits": g.visits, "succ": g.succ, "best_frames": best});
+                if !self.tree.insts[i].obj.rare_directives().is_empty() {
+                    let mut by_progress = BTreeMap::<i32, (usize, f32)>::new();
+                    for lane in g.lanes.iter().filter(|l| l.prog == g.max_prog) {
+                        let (cells, visits) = by_progress.entry(lane.sub_prog).or_default();
+                        *cells += lane.cells.len();
+                        *visits += lane.visits;
+                    }
+                    row["sub_progress"] = json!(by_progress);
+                }
+                row
             })
             .collect()
     }

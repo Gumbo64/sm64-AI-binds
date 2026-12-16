@@ -107,6 +107,8 @@ pub struct Obj {
     pub yaw: i32,
     /// Unclamped object face pitch and roll (collision rotation uses their low 16 bits).
     pub pitch_roll: [i32; 2],
+    /// Object horizontal speed along its movement direction (oForwardVel).
+    pub forward_vel: f32,
     /// BitFS tilting pyramid normal, upright for unrelated objects.
     pub pyramid_normal: [f32; 3],
     /// oTiltingPyramidMarioOnPlatform (s32), zero for unrelated objects.
@@ -193,6 +195,8 @@ pub struct St {
     pub play_mode: i16,
     /// `sDelayedWarpOp` (`WARP_OP_NONE = 0`; non-zero when a delayed/death warp is armed).
     pub delayed_warp_op: i16,
+    /// Frames remaining on the pending warp, zero when no warp is queued.
+    pub delayed_warp_timer: i16,
     pub transition: i16,
     /// Open dialog (`gDialogID`), -1 if none; whether it ends in a yes/no
     /// choice (`gLastDialogResponse`).

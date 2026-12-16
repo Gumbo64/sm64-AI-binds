@@ -4991,6 +4991,9 @@ pub struct BitFSPyramidTilt {
     pub max_dist: f32,
     #[serde(default)]
     pub slot: Option<u16>,
+    /// Additional accepted slots. All share the same sixteen tilt values.
+    #[serde(default)]
+    pub slots: Vec<u16>,
 }
 
 fn default_pyramid_range() -> f32 {
@@ -5012,7 +5015,8 @@ impl Objective for BitFSPyramidTilt {
         }
         let Some(bhv) = bhv_addr("bhvBitfsTiltingInvertedPyramid") else { return };
         let Some((_, p)) = st.objects().iter()
-            .filter(|o| o.bhv == bhv && self.slot.is_none_or(|slot| slot == o.slot))
+            .filter(|o| o.bhv == bhv && ((self.slot.is_none() && self.slots.is_empty())
+                || self.slot == Some(o.slot) || self.slots.contains(&o.slot)))
             .map(|o| (dist(st.pos, o.pos), o))
             .filter(|(d, _)| *d <= self.max_dist)
             .min_by(|a, b| a.0.total_cmp(&b.0))

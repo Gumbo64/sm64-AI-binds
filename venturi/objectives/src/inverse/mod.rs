@@ -26,6 +26,8 @@ pub use speedbuild::{
     WallPinInfo, breakout_ceiling, detect_wall_pin, deterministic_seed_for_site, evaluate_transfer,
     scan_pin_sites, triangle_span_along,
 };
+mod pu_death_plane_hop;
+pub use pu_death_plane_hop::PuDeathPlaneHop;
 mod solver;
 mod edge;
 pub(crate) use solver::{climb_policy, kick_policy};
