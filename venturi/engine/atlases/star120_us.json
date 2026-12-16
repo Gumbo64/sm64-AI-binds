@@ -1319,6 +1319,7 @@
           "key_coin_pareto": true,
           "stage_bonus": 18,
           "directive_weights": {
+            "Tech::GrowHeldBobomb": 18.0,
             "Tech::HeldCarryStar": 18.0,
             "Tech::ArmDeathWarp": 6.0,
             "Tech::FastExit": 18.0,
@@ -7852,7 +7853,7 @@
       {
         "kind": "DeathWarp",
         "name": "DeathWarp",
-        "doc": "Live NULL-floor or death-plane warp before/after pickup in BBH, HMC, SSL, BoB and TTM (1/2). Enlarged SSL carry with a live exit star out (3), and within 1800 units of it (4).",
+        "doc": "Live NULL-floor or death-plane warp before/after pickup in BBH, HMC, SSL, BoB and TTM (1/2). Enlarged carry, hands free or not, with a live exit star out (3), and within 1800 units of it (4).",
         "params": {
           "zones": [[4, 1], [7, 1], [8, 1], [9, 1], [36, 1]]
         }

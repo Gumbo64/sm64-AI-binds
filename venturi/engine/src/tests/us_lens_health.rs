@@ -132,7 +132,7 @@ fn death_warp_has_only_two_live_phases_in_selected_course_areas() {
 }
 
 #[test]
-fn ssl_carry_milestones_require_live_enlarged_hold_and_unowned_target() {
+fn carry_milestones_require_live_enlarged_hold_and_unowned_target() {
     let tree = Tree::load(ATLAS).unwrap();
     let id = tree
         .insts
@@ -165,9 +165,24 @@ fn ssl_carry_milestones_require_live_enlarged_hold_and_unowned_target() {
             1 => t.holding = false,
             2 => t.held_radius = 99.,
             3 => t.course_stars[7] = 1,
-            4 => t.level = 9,
+            4 => t.level = 24,
             _ => t.delayed_warp_op = 17,
         }
         assert_eq!(phase(&t), None);
+    }
+    // Every zone of the lens, held or hands free, by its own course's stars.
+    for (level, course) in [(4, 5), (7, 6), (8, 8), (9, 1), (36, 12)] {
+        for action in [0x0800_0207, 0x8000_0a36, 0x0084_0452, 0x0300_0880] {
+            let mut t = s.clone();
+            (t.level, t.action) = (level, action);
+            assert_eq!(phase(&t), Some(4), "{level} {action:x}");
+            for radius in [65., 100.] {
+                t.held_radius = radius;
+                assert_eq!(phase(&t), None, "a plain Bob-omb, King Bob-omb");
+            }
+            t.held_radius = 117.;
+            t.course_stars[course - 1] = 1;
+            assert_eq!(phase(&t), None, "star owned");
+        }
     }
 }

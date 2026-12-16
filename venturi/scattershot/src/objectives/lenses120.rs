@@ -3220,9 +3220,10 @@ mod koopa_and_big_boo_lens_tests {
     }
 }
 
-/// Live death warp before/after pickup (1/2). In SSL, an enlarged hold with an
-/// unowned exit star out (3), and within 1800 of it (4). The hold is slower to
-/// any cell than running there bare, so without its own key it is replaced.
+/// Live death warp before/after pickup (1/2). An enlarged hold, in any action
+/// (hands free too), with an unowned exit star out (3), and within 1800 of it
+/// (4). The hold is slower to any cell than running there bare, so without its
+/// own key it is replaced.
 #[derive(Debug, Deserialize)]
 pub struct DeathWarp {
     pub zones: Vec<(u16, u8)>,
@@ -3234,20 +3235,21 @@ impl Objective for DeathWarp {
     }
 
     fn needs_objects(&self) -> bool {
-        self.zones.contains(&(8, 1))
+        true
     }
 
     fn eval(&self, st: &St, cx: &mut Cx) {
-        let carry = st.zone() == (8, 1) && st.delayed_warp_op == 0
-            && st.holding && st.held_slot.is_some() && st.held_radius >= 100.0;
+        let carry = st.delayed_warp_op == 0
+            && st.holding && st.held_slot.is_some() && st.held_radius > 100.0; // King Bob-omb is 100
         if !(st.death_warp_armed() || carry) || !st.alive() || !self.zones.contains(&st.zone()) {
             return;
         }
         let phase = if carry {
+            let course = obrrt_core::course_of_level(st.level as u32);
             let nearest = st.objects().iter().filter(|o| {
                 let index = (o.beh_params >> 24) as u8;
                 o.interact_type == obrrt_core::layout::INTERACT_STAR_OR_KEY
-                    && o.intangible_timer == 0 && index < 6 && !st.has_star(8, index)
+                    && o.intangible_timer == 0 && index < 6 && !st.has_star(course, index)
                     && o.bhv_name() != "bhvSpawnedStarNoLevelExit"
             }).map(|o| st.dist(o.pos)).fold(f32::INFINITY, f32::min);
             if !nearest.is_finite() || !st.controllable() {

@@ -78,6 +78,7 @@ type NullEntry = ((u16, u8), u8, [f32; 3], &'static [[f32; 3]]);
 const NULL_ENTRIES: &[NullEntry] = &[
     ((8, 1), 0, [-5880., 100., -2400.], &[]),
     ((8, 1), 1, [-2040., 1150., -650.], PYRAMID_PATH),
+    ((9, 1), 5, [1958., 1484., 483.], &[]),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -136,16 +137,21 @@ fn target(s: &St, o: &Obj) -> Option<(i16, u8)> {
 }
 
 fn enlarged(s: &St) -> bool {
-    s.holding && s.held_slot.is_some() && s.held_radius >= ENLARGED
+    s.holding && s.held_slot.is_some() && s.held_radius > ENLARGED
+}
+
+/// Zones whose Bob-ombs reach one of `NULL_ENTRIES`.
+fn has_entry(s: &St) -> bool {
+    NULL_ENTRIES.iter().any(|e| e.0 == s.zone())
 }
 
 /// A Bob-omb to set off: held plain, or free and near with hands empty.
 fn growable(s: &St) -> bool {
-    if s.zone() != (8, 1) || s.delayed_warp_op != 0 {
+    if !has_entry(s) || s.delayed_warp_op != 0 {
         return false;
     }
     if s.holding {
-        return s.held_radius < ENLARGED && s.held().is_some_and(is_bobomb);
+        return s.held_radius <= ENLARGED && s.held().is_some_and(is_bobomb);
     }
     s.objects()
         .iter()
@@ -154,7 +160,7 @@ fn growable(s: &St) -> bool {
 
 /// A Bob-omb to bait into a box beside it: hands empty, both in reach.
 fn baitable(s: &St) -> bool {
-    s.zone() == (8, 1)
+    has_entry(s)
         && s.delayed_warp_op == 0
         && !s.holding
         && chasegrow::pair(s).is_some_and(|(o, _)| s.hdist(o.pos) < FETCH && (o.pos[1] - s.pos[1]).abs() < FETCH_DY)
@@ -197,10 +203,12 @@ pub(super) fn generate_level(s: &St, out: &mut Vec<Arc<dyn Objective>>) {
             emit(Mode::Carry(slot, true));
             emit(Mode::Carry(slot, false));
         }
-        if growable(s) {
+        // Elsewhere only a star with an entry: BoB has five others out.
+        let worth = s.zone() == (8, 1) || entry.is_some();
+        if worth && growable(s) {
             emit(Mode::Grow);
         }
-        if baitable(s) {
+        if worth && baitable(s) {
             emit(Mode::Bait);
         }
     }
@@ -397,7 +405,7 @@ impl Objective for DeathExit {
             Mode::Carry(slot, _) => {
                 if s.holding && s.held_slot == Some(slot) {
                     mem.flags = 0;
-                    if s.held_radius < 100. {
+                    if s.held_radius <= ENLARGED {
                         setup += 10.;
                     }
                     if s.action == ACT_HOLD_BUTT_SLIDE && s.forward_vel.abs() < 32. {
@@ -697,7 +705,7 @@ mod tests {
         for i in 0..4 {
             let mut t = s.clone();
             match i {
-                0 => t.level = 9,
+                0 => t.level = 36,
                 1 => t.pos[0] = FETCH,
                 2 => t.pos[1] = FETCH_DY,
                 _ => t.delayed_warp_op = WARP_OP_DEATH,
@@ -742,6 +750,31 @@ mod tests {
             assert!(eta(&at_entry) < unarmed);
             assert_eq!(o.steer_target(&at_entry), Some(at_star.pos));
         }
+    }
+    #[test]
+    fn bob_grows_a_bobomb_only_for_the_gate_star() {
+        let mut s = fixture(300.);
+        (s.level, s.course) = (9, 1);
+        let objects = Arc::make_mut(s.objects.as_mut().unwrap());
+        (objects[0].beh_params, objects[1].action) = (5 << 24, 2);
+        let grown = |s: &St| {
+            let mut out = Vec::new();
+            generate_level(s, &mut out);
+            out.into_iter().filter(|o| o.kind() == "Tech::GrowHeldBobomb").collect::<Vec<_>>()
+        };
+        let grow = grown(&s);
+        assert_eq!(grow.len(), 1);
+        assert_eq!(grow[0].target_star(), Some((1, 5)));
+        assert!(grow[0].base_criteria(&s));
+        Arc::make_mut(s.objects.as_mut().unwrap())[0].beh_params = 2 << 24;
+        assert!(grown(&s).is_empty(), "no entry for that star");
+        // Enlarged, the carry heads for the gate's far side.
+        Arc::make_mut(s.objects.as_mut().unwrap())[0].beh_params = 5 << 24;
+        (s.holding, s.held_slot, s.held_radius) = (true, Some(2), 117.);
+        let mut out = Vec::new();
+        generate_level(&s, &mut out);
+        let carry = out.iter().find(|o| o.kind() == "Tech::HeldCarryStar").unwrap();
+        assert_eq!(carry.steer_target(&s), Some([1958., 1484., 483.]));
     }
     #[test]
     fn the_pyramid_carry_gets_the_whole_climb() {
