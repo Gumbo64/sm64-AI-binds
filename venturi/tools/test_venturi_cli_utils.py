@@ -20,6 +20,31 @@ def mario(*, level=13, area=1, action=jc.ACT_IDLE, stars=89, save_menu=False, rn
                            in_blocking_dialog=lambda: False, in_save_menu=lambda: save_menu, **fields)
 
 
+class BootPollTests(unittest.TestCase):
+    def test_only_exact_paired_twin_skips_one_poll(self):
+        from publish_viewer import mupen64plus_twin
+        header = bytearray(0x400)
+        header[:4] = b"M64\x1a"
+        struct.pack_into("<I", header, 0x18, 2)
+        struct.pack_into("<I", header, 0x0c, 4)
+        raw = bytes(header) + bytes(4) + b"\x80\0\0\0"
+        with tempfile.TemporaryDirectory() as tmp:
+            canonical = Path(tmp) / "run.m64"
+            twin = Path(tmp) / "run-mupen64plus.m64"
+            transport = mupen64plus_twin(raw)
+            twin.write_bytes(transport)
+            self.assertEqual(venturi_cli._verified_boot_polls(twin), 0)
+            canonical.write_bytes(raw)
+            self.assertEqual(venturi_cli._verified_boot_polls(canonical), 0)
+            self.assertEqual(venturi_cli._verified_boot_polls(twin), 1)
+            for index in (12, 24, 1024, len(transport) - 1):
+                changed = bytearray(transport)
+                changed[index] ^= 1
+                twin.write_bytes(changed)
+                with self.assertRaises(venturi_cli.CliError):
+                    venturi_cli._verified_boot_polls(twin)
+
+
 class HandoffTests(unittest.TestCase):
     def replay_handoff(self, *, flags=4, clock=2, pickup=0x20, expected=None):
         class Replay:
@@ -250,11 +275,15 @@ class InspectionTests(unittest.TestCase):
         st = mario(vel=(0, 0, 0), fvel=0, yaw=0, act=3, health=0x880, rng=0, gt=30, coins=95,
                    dialog=-1, busy=lambda: False, time_stop=0x4A,
                    camera_selection_flags=4, lakitu_yaw=0, ttc_speed=2)
-        row = venturi_cli.Emu.state(SimpleNamespace(frame=29, st=st))
+        warp = (ctypes.c_int16 * 2)(3, 12)
+        emu = SimpleNamespace(frame=29, st=st, b=ctypes.addressof(warp),
+                              A={"sDelayedWarpOp": 0, "sDelayedWarpTimer": 2})
+        row = venturi_cli.Emu.state(emu)
+        self.assertEqual((row["delayed_warp_op"], row["delayed_warp_timer"]), (3, 12))
         self.assertEqual(row["time_stop"], 0x4A)
         self.assertTrue(row["mario_time_stop"])
         st.time_stop = 0x42
-        self.assertFalse(venturi_cli.Emu.state(SimpleNamespace(frame=29, st=st))["mario_time_stop"])
+        self.assertFalse(venturi_cli.Emu.state(emu)["mario_time_stop"])
 
 
 class RngBudgetTests(unittest.TestCase):

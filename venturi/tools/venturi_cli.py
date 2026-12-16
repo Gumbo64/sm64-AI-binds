@@ -508,11 +508,33 @@ def emit(args, obj, text_lines):
 # ---------------------------------------------------------------------------------------------
 # verify
 # ---------------------------------------------------------------------------------------------
+def _verified_boot_polls(path):
+    """Recognize the publisher's Mupen64Plus transport only with an exact paired movie."""
+    path = Path(path)
+    suffix = "-mupen64plus.m64"
+    if not path.name.endswith(suffix):
+        return 0
+    canonical = path.with_name(path.name.removesuffix(suffix) + ".m64")
+    if not canonical.is_file():
+        return 0
+    from publish_viewer import mupen64plus_twin
+    raw = canonical.read_bytes()
+    if len(raw) < M64_DATA_OFFSET or raw[:4] != b"M64\x1a":
+        raise CliError(f"Invalid canonical sibling {canonical}")
+    samples = struct.unpack_from("<I", raw, 0x18)[0]
+    if len(raw) != M64_DATA_OFFSET + 4 * samples or path.read_bytes() != mupen64plus_twin(raw):
+        raise CliError(f"{path} differs from the +1 neutral boot twin of {canonical}")
+    return 1
+
+
 def cmd_verify(args):
     hdr, pads = read_m64(args.m64)
     rom, info, problems = detect_rom(hdr, len(pads), args.rom)
+    boot_polls = _verified_boot_polls(args.m64)
     emu = Emu(rom)
-    n = len(pads) if args.until_frame is None else min(args.until_frame, len(pads))
+    n = len(pads) - boot_polls
+    if args.until_frame is not None:
+        n = min(args.until_frame, n)
     star_events = []
     first_stars = None
     first_grand = None
@@ -521,7 +543,7 @@ def cmd_verify(args):
     prev_level = emu.st.level
     level_changes = 0
     for f in range(n):
-        emu.step(pads[f])
+        emu.step(pads[f + boot_polls])
         stars = emu.st.stars
         if stars != prev_stars:
             masks = emu.course_masks()
@@ -592,6 +614,9 @@ def cmd_verify(args):
         f"HEADER crc1={info['crc1']} country={info['country']} v{info['version']} samples={info['input_samples']} "
         f"start_type={info['start_type']} canonical={info.get('header_canonical_for_rom')}",
     ]
+    if boot_polls:
+        result["boot_polls"] = boot_polls
+        lines.append("BOOT   Mupen64Plus twin matched byte for byte. Frame 0 follows one neutral boot poll.")
     for p in problems:
         lines.append(f"  WARN  {p}")
     lines += [
@@ -2130,7 +2155,7 @@ def _offload_old_candidates(runs_root, *, cutoff, min_bytes, live_pids):
         pid_file = os.path.join(parent, "search.pid")
         if os.path.isfile(pid_file):
             try:
-                if int(open(pid_file).read().strip()) in live_pids:
+                if int(Path(pid_file).read_text().strip()) in live_pids:
                     dirs[:] = []
                     continue
             except Exception:
@@ -5248,7 +5273,9 @@ def main(argv=None):
              "  venturi_cli.py verify master.m64 --expect-grand-star --events\n"
              "  venturi_cli.py verify us.m64 --rom us --until-frame 50000\n"
              "notes: first_hit = first frame the expectation is met; frames after it are 'trailing' (the raw\n"
-             "file length is NOT the split time -- always quote first_hit).")
+             "file length is NOT the split time -- always quote first_hit).\n"
+             "Paired -mupen64plus.m64 twins must match the canonical file plus one neutral boot poll.\n"
+             "Replay frames and first_hit exclude that poll.")
     sp.add_argument("m64")
     sp.add_argument("--rom", choices=["jp", "us"], help="force ROM (default: from header CRC/country)")
     sp.add_argument("--expect-stars", type=int, help="fail unless the star count reaches N")
