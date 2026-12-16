@@ -1208,6 +1208,11 @@ pub trait Objective: Send + Sync {
     fn opt_in_only(&self) -> bool {
         false
     }
+    /// Kind multiplier when the atlas has no override. Target-specific weights
+    /// still come from `obj_weight`. Opt-in directives need an explicit weight.
+    fn default_priority(&self) -> f64 {
+        if self.opt_in_only() { 0.0 } else { 1.0 }
+    }
     /// Optional destination SM64 level ID targeted by a hub/warp entrance
     /// directive (e.g. `Painting::Enter`, `BowserStage::Enter`,
     /// `SecretEntrance::Enter`, `TtcClock::EnterAt`, `Tech::Climb3F`,
