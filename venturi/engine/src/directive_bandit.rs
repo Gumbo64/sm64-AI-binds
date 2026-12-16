@@ -46,9 +46,10 @@ impl Draws {
         use rand_distr::{Beta, Distribution};
         *self.0.entry(kind).or_insert_with(|| {
             let s = stats.copied().unwrap_or_default();
-            let trials = s.tried as f64 + s.prior[0];
-            let met = (s.met as f64 + s.prior[1]).min(trials);
-            let progress = s.succ as f64 + s.prior[2];
+            let e = s.recent();
+            let trials = e.tried + s.prior[0];
+            let met = (e.met + s.prior[1]).min(trials);
+            let progress = e.succ + s.prior[2];
             let posterior = Beta::new(1.0 + met, 1.0 + (trials - met)).unwrap();
             posterior.sample(rng) + 0.15 * progress / (trials + 2.0)
         })

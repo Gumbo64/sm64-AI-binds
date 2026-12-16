@@ -62,41 +62,96 @@ pub struct KindStats {
     /// [`rate`](Self::rate) and [`is_dead_throttled`](Self::is_dead_throttled) read them
     /// with the counts; the counts themselves stay this table's own evidence.
     pub prior: [f64; 3],
+    /// The share of the counts above that [`record`](Self::record) has discounted.
+    /// The counts stay exact totals (telemetry, pooling between stages); the selection
+    /// rules read [`recent`](Self::recent).
+    pub faded: Evidence,
+}
+
+/// [`KindStats`] counts after discounting.
+#[derive(Default, Clone, Copy, Debug)]
+pub struct Evidence {
+    pub tried: f64,
+    pub met: f64,
+    pub succ: f64,
+    pub added: f64,
+    pub improved: f64,
+    pub frames: f64,
 }
 
 impl KindStats {
+    /// Adds one expansion. From 32 recent tries on, older evidence fades by 1.5% per
+    /// try (as `Archive::credit` does for lanes and groups), so a kind that failed
+    /// early in a Stage recovers once a later phase of it makes the kind work.
+    pub(crate) fn record(&mut self, met: bool, m: &crate::archive::Merged, frames: u64) {
+        const DISCOUNT: f64 = 0.985;
+        const DISCOUNT_AT: f64 = 32.0;
+        let e = self.recent();
+        if e.tried >= DISCOUNT_AT {
+            let f = &mut self.faded;
+            f.tried += (1.0 - DISCOUNT) * e.tried;
+            f.met += (1.0 - DISCOUNT) * e.met;
+            f.succ += (1.0 - DISCOUNT) * e.succ;
+            f.added += (1.0 - DISCOUNT) * e.added;
+            f.improved += (1.0 - DISCOUNT) * e.improved;
+            f.frames += (1.0 - DISCOUNT) * e.frames;
+        }
+        self.tried += 1;
+        self.met += met as u64;
+        self.succ += (m.changed > 0) as u64;
+        self.added += m.added as u64;
+        self.improved += m.improved as u64;
+        self.frames += frames;
+    }
+
+    /// The discounted counts: what selection should believe now.
+    pub(crate) fn recent(&self) -> Evidence {
+        let left = |total: u64, faded: f64| (total as f64 - faded).max(0.0);
+        Evidence {
+            tried: left(self.tried, self.faded.tried),
+            met: left(self.met, self.faded.met),
+            succ: left(self.succ, self.faded.succ),
+            added: left(self.added, self.faded.added),
+            improved: left(self.improved, self.faded.improved),
+            frames: left(self.frames, self.faded.frames),
+        }
+    }
+
     /// Learned weight multiplier: strongly rewards Directives that actually
     /// *complete* (`met`) so impossible/0%-met Directives decay quickly instead
     /// of hogging budget merely by wandering into adjacent buckets.
     pub fn rate(&self) -> f64 {
         let [tried, met, succ] = self.prior;
-        (self.met as f64 + met + 0.15 * (self.succ as f64 + succ) + 1.0) / (self.tried as f64 + tried + 2.0)
+        let e = self.recent();
+        (e.met + met + 0.15 * (e.succ + succ) + 1.0) / (e.tried + tried + 2.0)
     }
 
     /// Reward sustained frame improvements even below one cell per try.
     /// Borrowed pseudo-tries have no corresponding archive yield.
     fn productive(&self) -> bool {
-        self.tried > 0 && (self.added.saturating_add(self.improved) >= self.tried
-            || (self.improved >= 10 && self.improved.saturating_mul(4) >= self.tried))
+        let e = self.recent();
+        self.tried > 0 && (e.added + e.improved >= e.tried || (e.improved >= 10.0 && e.improved * 4.0 >= e.tried))
     }
 
     /// Match Archive::credit's discount for additions. A trivial completion
     /// loop alone earns no archive yield.
     pub(crate) fn archive_yield(&self) -> f64 {
-        (self.improved as f64 + 0.35 * self.added as f64) / self.frames.max(1) as f64
+        let e = self.recent();
+        (e.improved + 0.35 * e.added) / e.frames.max(1.0)
     }
 
     fn loses_explicit_floor(&self) -> bool {
+        let e = self.recent();
         !self.productive()
-            && ((self.tried >= EXPLICIT_HIGH_WEIGHT_TRIALS && self.met == 0)
-                || (self.tried >= 35 && (self.met as f64) / (self.tried as f64) < 0.02))
+            && ((e.tried >= EXPLICIT_HIGH_WEIGHT_TRIALS && e.met < 0.5) || (e.tried >= 35.0 && e.met / e.tried < 0.02))
     }
 
     /// Throttle low-yield directives with poor completion rates:
     /// `tried >= 20 && met == 0`, or `tried >= 30 && met / tried < 2%` (pseudo-counts
     /// included; less than half a met counts as none).
     pub fn is_dead_throttled(&self) -> bool {
-        let (tried, met) = (self.tried as f64 + self.prior[0], self.met as f64 + self.prior[1]);
+        let e = self.recent();
+        let (tried, met) = (e.tried + self.prior[0], e.met + self.prior[1]);
         !self.productive() && ((tried >= 20.0 && met < 0.5) || (tried >= 30.0 && met / tried < 0.02))
     }
 
@@ -111,7 +166,7 @@ impl KindStats {
 const EXPLICIT_HIGH_WEIGHT_MIN: f64 = 10.0;
 /// Fair trial budget before an explicitly high-weighted directive (`atlas_w >= 10.0`) with
 /// low yield and `met == 0` loses its minimum-share floor and cools down cleanly.
-const EXPLICIT_HIGH_WEIGHT_TRIALS: u64 = 25;
+const EXPLICIT_HIGH_WEIGHT_TRIALS: f64 = 25.0;
 /// Maximum combined share reserved for under-floored explicitly high-weighted kinds, and
 /// per-kind floor cap, so dominant working kinds (`Star::Collect`, etc.) retain >= 55%.
 const EXPLICIT_FLOOR_COMBINED_CAP: f64 = 0.45;
@@ -174,19 +229,25 @@ pub(crate) fn rebalance_instance_mass(
             *w *= (PER_OBJECT_KIND_MASS_CAP * max_w / sum).min(1.0);
         }
     }
-    if st.action_has(obrrt_core::layout::ACT_FLAG_RIDING_SHELL) {
-        let total: f64 = scored.iter().map(|(_, w, _)| *w).sum();
-        let shell: f64 = scored.iter().filter(|(o, _, _)| is_shell_ride_kind(o.kind())).map(|(_, w, _)| *w).sum();
-        if shell > 0.0 && total > shell && shell / total < SHELL_RIDE_MIN_SHARE {
-            let scale = SHELL_RIDE_MIN_SHARE * (total - shell) / ((1.0 - SHELL_RIDE_MIN_SHARE) * shell);
-            for (o, w, _) in scored.iter_mut() {
-                if is_shell_ride_kind(o.kind()) {
-                    *w *= scale;
-                }
+    lift_shell_rides(st, scored.iter_mut().map(|(o, w, _)| (o.kind(), w)).collect());
+    scored
+}
+
+/// On riding-shell states, lifts shell-riding kinds to [`SHELL_RIDE_MIN_SHARE`] combined.
+fn lift_shell_rides(st: &St, mut mass: Vec<(&'static str, &mut f64)>) {
+    if !st.action_has(obrrt_core::layout::ACT_FLAG_RIDING_SHELL) {
+        return;
+    }
+    let total: f64 = mass.iter().map(|(_, w)| **w).sum();
+    let shell: f64 = mass.iter().filter(|(k, _)| is_shell_ride_kind(k)).map(|(_, w)| **w).sum();
+    if shell > 0.0 && total > shell && shell / total < SHELL_RIDE_MIN_SHARE {
+        let scale = SHELL_RIDE_MIN_SHARE * (total - shell) / ((1.0 - SHELL_RIDE_MIN_SHARE) * shell);
+        for (k, w) in mass.iter_mut() {
+            if is_shell_ride_kind(k) {
+                **w *= scale;
             }
         }
     }
-    scored
 }
 
 /// Applies a proportional minimum selection share floor to active, explicitly high-weighted
@@ -274,7 +335,10 @@ pub(crate) fn kind_bandit_mult(
     if ks.is_some_and(KindStats::is_dead_throttled) {
         return (fm.min(1.0), (raw_m * 0.02).min(0.02));
     }
-    let dead_kind = ks.is_some_and(|s| s.tried >= 8 && s.met == 0 && !s.productive());
+    let dead_kind = ks.is_some_and(|s| {
+        let e = s.recent();
+        e.tried >= 8.0 && e.met < 0.5 && !s.productive()
+    });
     let floor_ok = !dead_kind && !star_far_or_pre100c;
     if frontier_focus && floor_ok && fm >= 6.0 {
         (fm, raw_m.max(0.55))
@@ -787,7 +851,14 @@ pub struct GaStats {
 /// A GA expansion's result: its rollouts (all from `src`) for the archive,
 /// or a fallback pellet (`op` not `Ga`).
 pub struct GaOut {
+    /// The cell the rollouts start from.
     pub src: usize,
+    /// The cell the selector picked, which gets the credit. Differs from `src` when a
+    /// directive snapped to a closer cell.
+    pub selected: usize,
+    /// The rollouts start at a node below `src` (a shell-landing seed), not at its own.
+    pub detached: bool,
+    /// `selected`'s estimate when it was picked.
     pub p: f32,
     pub op: Operator,
     pub parts: Vec<Rollout>,
@@ -1540,22 +1611,39 @@ fn eligible_with_bindings_opts(
         })
         .collect();
     let scored = yield_follow_guide_to_near_star(st, scored);
-    let mut scored = apply_explicit_high_weight_floors(rebalance_instance_mass(st, scored));
-    allocate_frames(&mut scored, stage_kinds.or(kinds), rare);
+    allocate_pick_mass(st, scored, stage_kinds.or(kinds), rare)
+}
+
+/// Turns scored candidates (weight, optional explicit atlas weight) into pick mass.
+///
+/// The floors run twice. Before the cost correction they are part of its prior; that
+/// correction then rescales every kind by yield and cost, which used to crush a floored
+/// kind to under 1%. So the minimum shares are restored on its result, weakest guarantee
+/// first: explicit atlas weights, shell riding, then the stage's rare kinds.
+fn allocate_pick_mass(
+    st: &St,
+    scored: Vec<(Arc<dyn Objective>, f64, Option<f64>)>,
+    stats: Option<&crate::directive_bandit::KindMap>,
+    rare: &[String],
+) -> Vec<(Arc<dyn Objective>, f64)> {
+    let scored = rebalance_instance_mass(st, scored);
+    let floors: Vec<Option<f64>> = scored.iter().map(|c| c.2).collect();
+    let mut scored = apply_explicit_high_weight_floors(scored);
+    if let Some(stats) = stats {
+        allocate_by_cost(&mut scored, stats);
+        scored = apply_explicit_high_weight_floors(
+            scored.into_iter().zip(floors).map(|((o, w), floor)| (o, w, floor)).collect(),
+        );
+        lift_shell_rides(st, scored.iter_mut().map(|(o, w)| (o.kind(), w)).collect());
+    }
+    reserve_rare(&mut scored, rare);
     scored
 }
 
 /// Reserve 5% of picks per eligible rare kind (20% combined at most).
 /// Apply this *after* the cost correction, once per kind regardless of
 /// instance count. Missing, ineligible and explicitly disabled kinds get zero.
-fn allocate_frames(
-    scored: &mut [(Arc<dyn Objective>, f64)],
-    stats: Option<&crate::directive_bandit::KindMap>,
-    rare: &[String],
-) {
-    if let Some(stats) = stats {
-        allocate_by_cost(scored, stats);
-    }
+fn reserve_rare(scored: &mut [(Arc<dyn Objective>, f64)], rare: &[String]) {
     if rare.is_empty() || scored.len() < 2 {
         return;
     }
@@ -1624,8 +1712,9 @@ fn allocate_by_cost(scored: &mut [(Arc<dyn Objective>, f64)], stats: &crate::dir
             if rate > 0.0 {
                 positive.push(rate);
             }
-            frames += s.frames as f64;
-            tries += s.tried as f64;
+            let e = s.recent();
+            frames += e.frames;
+            tries += e.tried;
         }
     }
     if tries == 0.0 {
@@ -1648,10 +1737,11 @@ fn allocate_by_cost(scored: &mut [(Arc<dyn Objective>, f64)], stats: &crate::dir
             *weight = 1.0;
             continue;
         };
-        let n = s.tried as f64;
+        let e = s.recent();
+        let n = e.tried;
         let target = if rates > 0.0 { total * s.archive_yield().min(cap) / rates } else { *weight };
         let budget = (PRIOR_TRIES * *weight + n * target) / (PRIOR_TRIES + n);
-        let cost = (s.frames as f64 / n).max(COST_MIN_FRAMES);
+        let cost = (e.frames / n).max(COST_MIN_FRAMES);
         *weight = (budget / *weight) * (typical / cost);
     }
     for (obj, weight) in scored {
@@ -1781,8 +1871,9 @@ pub(crate) fn expand(
     mut rng: SmallRng,
     obs: &mut Observation,
 ) -> Result<GaOut> {
+    let selected = src;
     let mut cell = &archive.cells[src];
-    let mut p = cell.p();
+    let p = cell.p();
     archive.restore(&mut w.ga.base, cell.node as usize)?;
     let mut st = read_state(&w.ga.base, cell.frames, true);
     let allow_red_coins = tree.tracks_red_coins(&st);
@@ -1812,7 +1903,7 @@ pub(crate) fn expand(
         let (op, inputs) = plan(archive, cfg, src, &mut rng);
         let r = w.play(archive, tree, cfg, src, inputs, false)?;
         let frames = r.inputs.len() as u64;
-        return Ok(GaOut { src, p, op, parts: vec![r], kind: None, met: false, eligible: 0, frames });
+        return Ok(GaOut { src, selected: src, detached: false, p, op, parts: vec![r], kind: None, met: false, eligible: 0, frames });
     }
     let (obj, _) = &cands[pick(cands.iter().map(|c| c.1), &mut rng)];
     let obj: Arc<dyn Objective> = if obj.kind() == "Tech::ShellRejump"
@@ -1899,13 +1990,13 @@ pub(crate) fn expand(
                 if pr.off > max_off {
                     continue;
                 }
-                pr.remaining + 2.0 * pr.off + 380.0 * c.visits + rng.random_range(0.0..180.0)
+                pr.remaining + 2.0 * pr.off + 380.0 * (c.visits + c.snaps) + rng.random_range(0.0..180.0)
             } else {
                 let dx = c.pos[0] as f32 - tgt[0];
                 let dy = (c.pos[1] as f32 - tgt[1]) * 1.5;
                 let dz = c.pos[2] as f32 - tgt[2];
                 let dist = (dx * dx + dy * dy + dz * dz).sqrt();
-                dist + 280.0 * c.visits + rng.random_range(0.0..120.0)
+                dist + 280.0 * (c.visits + c.snaps) + rng.random_range(0.0..120.0)
             };
             if best_cand.is_none_or(|(_, bs)| score < bs) {
                 best_cand = Some((i, score));
@@ -1923,7 +2014,6 @@ pub(crate) fn expand(
                 w.ga.base.copy_from(&w.ga.tmp)?;
                 src = best_i;
                 cell = c2;
-                p = cell.p();
                 st = st2;
             }
         }
@@ -1981,7 +2071,7 @@ pub(crate) fn expand(
         frames += inputs.len() as u64;
         parts.push(play_on(&mut g.tmp, archive, tree, cfg, src, inputs, false, every)?);
     }
-    Ok(GaOut { src, p, op: Operator::Ga, parts, kind: Some(obj.kind()), met, eligible: cands.len(), frames })
+    Ok(GaOut { src, selected, detached: false, p, op: Operator::Ga, parts, kind: Some(obj.kind()), met, eligible: cands.len(), frames })
 }
 
 /// Self-contained Directive GA job planned on the coordinator and executed
@@ -2119,13 +2209,13 @@ pub(crate) fn plan_directive_job(
                 if pr.off > max_off {
                     continue;
                 }
-                pr.remaining + 2.0 * pr.off + 380.0 * c.visits + rng.random_range(0.0..180.0)
+                pr.remaining + 2.0 * pr.off + 380.0 * (c.visits + c.snaps) + rng.random_range(0.0..180.0)
             } else {
                 let dx = c.pos[0] as f32 - tgt[0];
                 let dy = (c.pos[1] as f32 - tgt[1]) * 1.5;
                 let dz = c.pos[2] as f32 - tgt[2];
                 let dist = (dx * dx + dy * dy + dz * dz).sqrt();
-                dist + 280.0 * c.visits + rng.random_range(0.0..120.0)
+                dist + 280.0 * (c.visits + c.snaps) + rng.random_range(0.0..120.0)
             };
             if best_cand.is_none_or(|(_, bs)| score < bs) {
                 best_cand = Some((i, score));
@@ -3071,6 +3161,17 @@ mod speedbuild_ga_tests {
         );
     }
 
+    fn allocate_frames(
+        scored: &mut [(Arc<dyn Objective>, f64)],
+        stats: Option<&crate::directive_bandit::KindMap>,
+        rare: &[String],
+    ) {
+        if let Some(stats) = stats {
+            allocate_by_cost(scored, stats);
+        }
+        reserve_rare(scored, rare);
+    }
+
     struct Arm(&'static str);
     impl Objective for Arm {
         fn kind(&self) -> &'static str { self.0 }
@@ -3080,6 +3181,66 @@ mod speedbuild_ga_tests {
         fn eta(&self, _: &St, _: &St, _: &mut obrrt_core::Mem) -> obrrt_core::Eta {
             obrrt_core::Eta::Frames(1.0)
         }
+    }
+
+    fn share_of(scored: &[(Arc<dyn Objective>, f64)], kind: &str) -> f64 {
+        let total: f64 = scored.iter().map(|c| c.1).sum();
+        scored.iter().filter(|c| c.0.kind() == kind).map(|c| c.1).sum::<f64>() / total
+    }
+
+    #[test]
+    fn explicit_and_shell_floors_survive_the_cost_correction() {
+        // A slow, low-yield kind next to a cheap productive one: cost alone gives it <1%.
+        let stats = BTreeMap::from([
+            ("Tech::Slow", KindStats { met: 100, improved: 1, ..measured(2000, 0) }),
+            ("Shell::Drive", KindStats { met: 100, improved: 1, ..measured(2000, 0) }),
+            ("walk", measured(25, 2)),
+        ]);
+        let arms = |kind: &'static str, floor| -> Vec<(Arc<dyn Objective>, f64, Option<f64>)> {
+            vec![(Arc::new(Arm(kind)), 1.0, floor), (Arc::new(Arm("walk")), 10.0, None)]
+        };
+        let on_foot = St::default();
+        let open = allocate_pick_mass(&on_foot, arms("Tech::Slow", None), Some(&stats), &[]);
+        assert!(share_of(&open, "Tech::Slow") < 0.01, "{}", share_of(&open, "Tech::Slow"));
+        let kept = allocate_pick_mass(&on_foot, arms("Tech::Slow", Some(40.0)), Some(&stats), &[]);
+        assert!((share_of(&kept, "Tech::Slow") - EXPLICIT_FLOOR_PER_KIND_CAP).abs() < 1e-9, "{}", share_of(&kept, "Tech::Slow"));
+
+        let riding = St { action: obrrt_core::layout::ACT_FLAG_RIDING_SHELL, ..Default::default() };
+        let off = allocate_pick_mass(&on_foot, arms("Shell::Drive", None), Some(&stats), &[]);
+        assert!(share_of(&off, "Shell::Drive") < 0.01);
+        let on = allocate_pick_mass(&riding, arms("Shell::Drive", None), Some(&stats), &[]);
+        assert!((share_of(&on, "Shell::Drive") - SHELL_RIDE_MIN_SHARE).abs() < 1e-9, "{}", share_of(&on, "Shell::Drive"));
+    }
+
+    #[test]
+    fn kind_stats_recover_from_early_misses_after_a_phase_change() {
+        let miss = crate::archive::Merged::default();
+        let hit = crate::archive::Merged { changed: 1, improved: 1, ..Default::default() };
+        let mut s = KindStats::default();
+        for _ in 0..31 {
+            s.record(false, &miss, 100);
+        }
+        assert_eq!(s.recent().tried, 31.0, "no discount on little evidence");
+        for _ in 31..300 {
+            s.record(false, &miss, 100);
+        }
+        assert!(s.is_dead_throttled() && s.loses_explicit_floor());
+        let before = s.rate();
+        // The stage unlocks and the kind now works.
+        for _ in 0..4 {
+            s.record(true, &hit, 100);
+        }
+        assert_eq!((s.tried, s.met, s.improved, s.frames), (304, 4, 4, 30_400), "totals stay exact");
+        assert!(s.recent().tried < 70.0, "{:?}", s.recent());
+        assert!(!s.is_dead_throttled() && !s.loses_explicit_floor(), "four completions revive it");
+        for _ in 0..40 {
+            s.record(true, &hit, 100);
+        }
+        assert!(s.rate() > 0.5 && s.rate() > 20.0 * before, "{} from {before}", s.rate());
+        // Undiscounted totals would still bury it.
+        let raw = KindStats { faded: Evidence::default(), ..s };
+        assert!(raw.rate() < 0.2, "{}", raw.rate());
+        assert!((s.recent().frames / s.recent().tried - 100.0).abs() < 1e-6, "mean cost is unaffected");
     }
 
     fn measured(cost: u64, cells: u64) -> KindStats {

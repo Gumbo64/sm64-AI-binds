@@ -339,7 +339,7 @@ fn opening_from_power_on() -> anyhow::Result<()> {
                 gt_mod64: (end.global_timer & 63) as u8,
                 ..Default::default()
             };
-            assert!(archive.insert(endpoint, f, 0, &movie, 0, true).is_some());
+            assert!(archive.insert(endpoint, f, 0, &movie, true).is_some());
             std::fs::create_dir(&path)?;
             archive.write(&path)?;
         }

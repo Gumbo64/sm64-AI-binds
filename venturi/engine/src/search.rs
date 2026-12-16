@@ -1138,6 +1138,45 @@ enum AsyncJob {
     },
 }
 
+impl AsyncJob {
+    /// The busy cell this job presses through, if it is a press-through.
+    fn busy_src(&self) -> Option<u32> {
+        match self {
+            AsyncJob::Pellet { src, busy: true, .. } => Some(*src as u32),
+            _ => None,
+        }
+    }
+}
+
+/// The coordinator's bookkeeping of `run_async_once`.
+struct AsyncDispatch {
+    in_flight: usize,
+    prop_in_flight: usize,
+    max_prop_in_flight: usize,
+    /// Per worker, the selector arm of its job: kept through snap and fallback
+    /// requests (several workers can expand the same source at once).
+    arms: Vec<Option<u8>>,
+    /// Per worker, the busy cell it is pressing through.
+    pressing: Vec<Option<u32>>,
+    /// Workers with no job. A merge by another worker can make work for them.
+    idle: std::collections::VecDeque<usize>,
+}
+
+/// Offers work to idle workers, longest idle first, until `dispatch` has none left.
+/// Those it doesn't reach stay idle and are offered work again at the next merge.
+fn feed_idle(
+    idle: &mut std::collections::VecDeque<usize>,
+    mut dispatch: impl FnMut(usize) -> Result<bool>,
+) -> Result<()> {
+    while let Some(&wid) = idle.front() {
+        if !dispatch(wid)? {
+            break;
+        }
+        idle.pop_front();
+    }
+    Ok(())
+}
+
 enum AsyncDone {
     /// Worker picked an objective with a `steer_target` and kept `w.ga.base`
     /// loaded; coordinator runs pure-RAM `find_snap_candidate` and immediately
@@ -1183,7 +1222,10 @@ enum AsyncDoneKind {
         ga_fallback: bool,
     },
     Ga {
+        /// See [`GaOut`] for `src`, `selected`, `detached` and `p`.
         src: usize,
+        selected: usize,
+        detached: bool,
         node: usize,
         p: f32,
         parts: Vec<Rollout>,
@@ -3158,6 +3200,93 @@ impl Op10Latency {
 mod frontier_tests {
     use super::*;
 
+    /// A worker that found no job used to be parked for the rest of the round.
+    #[test]
+    fn idle_workers_are_fed_once_another_merge_makes_work() {
+        let mut idle = std::collections::VecDeque::from([2, 0, 1]);
+        let mut queue: Vec<&str> = Vec::new();
+        let mut sent = Vec::new();
+        let mut feed = |idle: &mut _, queue: &mut Vec<&'static str>| {
+            feed_idle(idle, |wid| Ok(queue.pop().map(|job| sent.push((wid, job))).is_some())).unwrap()
+        };
+        feed(&mut idle, &mut queue);
+        assert_eq!(idle, [2, 0, 1], "no work: nobody is dropped");
+        // Another worker's merge makes two jobs.
+        queue.extend(["b", "a"]);
+        feed(&mut idle, &mut queue);
+        assert_eq!(idle, [1]);
+        queue.push("c");
+        feed(&mut idle, &mut queue);
+        assert!(idle.is_empty());
+        assert_eq!(sent, [(2, "a"), (0, "b"), (1, "c")]);
+        // An error keeps the worker listed and reaches the caller.
+        idle.push_back(3);
+        assert!(feed_idle(&mut idle, |_| anyhow::bail!("planner")).is_err());
+        assert_eq!(idle, [3]);
+    }
+
+    /// The async merge path end to end.
+    #[test]
+    #[ignore = "requires a US ROM (run alone: one game version per process)"]
+    fn live_async_merges_credit_the_selected_cell_and_count_prop_yield() -> Result<()> {
+        let game_gen = obrrt_core::version::generator_from_bytes(crate::run::rom()?)?;
+        let tree = Tree::load(r#"{"kind":"Root","params":{"grid_log2":7},"children":[{"kind":"Busy"}]}"#)?;
+        let mut cfg = Config::unified(sm64_ai::noise::Variant::named("pink").unwrap());
+        cfg.speed.prop_explicit = true;
+        cfg.speed.prop = 0.0;
+        let mut s = Search::new(&game_gen, tree, cfg, 5)?;
+        let put = |s: &mut Search, x: i32| {
+            let f = Found { key: vec![(0, 0, x)], wedges: 8, ..Default::default() };
+            s.archive.insert(f, 10, 0, &[GamePad::default(); 10], false).unwrap().0
+        };
+        let (a, b) = (put(&mut s, 901), put(&mut s, 902));
+        let part = |s: &Search, src: usize, node: usize, x: i32| Rollout {
+            src, node, frames: s.archive.nodes[node].frames, p: 0.5,
+            inputs: vec![GamePad::default(); 4],
+            found: vec![Found { key: vec![(0, 0, x)], wedges: 8, ..Default::default() }],
+        };
+        let done = |src, selected, detached, node, parts| AsyncDoneKind::Ga {
+            src, selected, detached, node, p: 0.5, parts, kind: Some("Star::Collect"), met: true, eligible: 1,
+            sim_frames: 4, inv: Default::default(), skipped_inverse_follow: false,
+        };
+
+        // Thompson picked `a`, the directive snapped to `b`.
+        let nb = s.archive.cells[b].node as usize;
+        let parts = vec![part(&s, b, nb, 903)];
+        s.merge_async_work(None, done(b, a, false, nb, parts))?;
+        assert_eq!((s.archive.cells[a].visits, s.archive.cells[b].visits), (1.0, 0.0));
+
+        // A shell-landing seed below `a`'s node.
+        let na = s.archive.cells[a].node as usize;
+        let child = s.archive.push_node(&mut Found::default(), 12, na, &[GamePad::default(); 2], false) as usize;
+        let parts = vec![part(&s, a, child, 904)];
+        s.merge_async_work(None, done(a, a, true, child, parts))?;
+        assert_eq!((s.archive.stale, s.ga.stale), (0, 0));
+        assert!(s.archive.find(&[(0, 0, 904)]).is_some());
+        assert_eq!(s.kinds["Star::Collect"].added, 2);
+
+        // Single-node grafts report what they found.
+        let st = read_state(&s.coord_game, 0, s.tree.objects);
+        s.speed = Some(crate::speed::Speed::new(crate::speed::Route::new(
+            "r".into(), 0, vec![GamePad::default(); 2], &[st.clone(), st], &s.tree,
+        )));
+        let parts = vec![part(&s, b, nb, 905)];
+        s.merge_async_work(None, AsyncDoneKind::PropGraft { parts, sim_frames: 4, unsolved: false })?;
+        let prop = &s.speed.as_ref().unwrap().prop;
+        assert_eq!((prop.tried, prop.added, prop.improved), (1, 1, 0));
+        s.speed = None;
+
+        // And the real loop: it runs, and leaves no press marked in flight.
+        let mut steps = 0;
+        s.run_async(|_| {
+            steps += 1;
+            Ok(steps >= 40)
+        })?;
+        assert!(steps >= 40);
+        assert!(!s.archive.has_in_flight_busy());
+        Ok(())
+    }
+
     #[test]
     fn rare_lane_survives_stage_flood() {
         let mut archive = crate::tests::archive().with_groups(vec![0, 1], true)
@@ -3167,7 +3296,7 @@ mod frontier_tests {
             let lane = if i < 49_000 { 0 } else if i < 49_294 { 1 + i % 21 } else { 22 };
             let f = Found { key: vec![(1, 0, lane), (1, 1, i)], group: 1, ..Default::default() };
             let frame = if lane == 22 { 800 } else { 209 };
-            let (id, _) = archive.insert(f, frame, 0, &[], 0, false).unwrap();
+            let (id, _) = archive.insert(f, frame, 0, &[], false).unwrap();
             if i < 3500 {
                 archive.cells[id].visits = 25.;
                 archive.cells[id].succ = 2.;
@@ -3228,7 +3357,7 @@ mod frontier_tests {
             let lane = if i < q1_end { 0 } else if i < q4_start { 1 + i % 5 } else { 6 + i % 5 };
             let frame = if i < q1_end { 100 } else if i < q4_start { 500 } else { 800 };
             let f = Found { key: vec![(1, 0, lane), (1, 1, i)], group: 1, ..Default::default() };
-            let (id, _) = archive.insert(f, frame as u32, 0, &[], 0, false).unwrap();
+            let (id, _) = archive.insert(f, frame as u32, 0, &[], false).unwrap();
             // Interleave: even-indexed cells are visited, odd unvisited (keeps
             // fresh cells in the tail of every lane for frontier_pick's check).
             let is_visited = i % 3 != 0; // ~67% visited overall
@@ -4764,7 +4893,7 @@ impl Search {
                         fight_phase: crate::speed::FightPhase::read(&st, obrrt_core::version::current()),
                         riding_harvest: crate::archive::riding_harvest(&st),
                     };
-                    if let Some((cid, is_new)) = self.archive.insert(f, cur_frames, cur_parent, &cur_pending, 0, cur_entered) {
+                    if let Some((cid, is_new)) = self.archive.insert(f, cur_frames, cur_parent, &cur_pending, cur_entered) {
                         last_cid = Some(cid);
                         cur_parent = self.archive.cells[cid].node as usize;
                         cur_pending.clear();
@@ -5456,7 +5585,7 @@ impl Search {
                 self.archive.select_trial(&mut self.rng, self.cfg.candidates, self.cfg.frontier_bias, from, to),
                 3u8,
             ),
-            _ => (Some(self.archive.select_with_frontier(&mut self.rng, self.cfg.candidates, self.cfg.frontier_bias)), 4u8),
+            _ => (Some(self.archive.select_frontier_in(&mut self.rng, self.cfg.candidates, self.cfg.frontier_bias, from, to)), 4u8),
         };
         if let Some(c) = cell {
             return Some(self.note_select_arm(c, arm));
@@ -6085,10 +6214,15 @@ impl Search {
         let ga = self.ga_batch();
         self.ga.batches += ga as u64;
         let mut arms = Vec::with_capacity(self.workers.len());
+        // Nothing is credited until the whole batch is planned, so mark the busy picks.
+        self.archive.clear_in_flight_busy();
         let jobs: Vec<Job> = (0..self.workers.len())
             .filter_map(|_| {
                 let src = self.select(false, ga)?;
                 arms.push(self.selected_arm.take());
+                if self.archive.cells[src].busy {
+                    self.archive.set_in_flight_busy(src as u32, true);
+                }
                 let mut rng = SmallRng::seed_from_u64(self.rng.random());
                 if ga && !self.archive.cells[src].busy {
                     return Some(Job::Ga { src, rng });
@@ -6097,6 +6231,7 @@ impl Search {
                 Some(Job::Pellet { src, op, inputs })
             })
             .collect();
+        self.archive.clear_in_flight_busy();
         if jobs.is_empty() {
             return Ok(());
         }
@@ -6192,20 +6327,15 @@ impl Search {
         let group = self.archive.cells[src].group;
         let local = self.stage_kinds.entry(group).or_default();
         for k in [self.kinds.entry(kind).or_default(), local.entry(kind).or_default()] {
-            k.tried += 1;
-            k.met += met as u64;
-            k.succ += (m.changed > 0) as u64;
-            k.added += m.added as u64;
-            k.improved += m.improved as u64;
-            k.frames += frames;
+            k.record(met, m, frames);
         }
         self.ctx_kinds.invalidate();
     }
 
     /// Atomically merges a GA expansion's rollouts (or its fallback pellet)
-    /// and credits its source once.
+    /// and credits the cell the selector picked once.
     fn merge_ga(&mut self, arm: Option<u8>, g: GaOut) {
-        let (src, p) = (g.src, g.p);
+        let (src, selected, p) = (g.src, g.selected, g.p);
         // The first rollout is the observed winner. Save its last candidate
         // before the merge consumes the rollouts. Only queue new cells.
         let before = self.archive.cells.len();
@@ -6220,7 +6350,7 @@ impl Search {
         };
         let first_node = self.archive.nodes.len();
         let merged = if g.op == Operator::Ga {
-            self.archive.merge_batch(src, g.parts)
+            self.archive.merge_batch_for(selected, src, g.parts, g.detached)
         } else {
             self.archive.merge_batch_fallback(src, g.parts)
         };
@@ -6237,7 +6367,7 @@ impl Search {
             }
             self.ga_arrivals.push_back((id, 0));
         }
-        self.count(arm, src, g.op, p, &m, g.frames);
+        self.count(arm, selected, g.op, p, &m, g.frames);
         let s = &mut self.ga;
         if g.op != Operator::Ga {
             s.fallbacks += 1;
@@ -6684,6 +6814,23 @@ impl Search {
         Ok(None)
     }
 
+    /// Plans the next job and sends it to worker `wid`. False if there is none now.
+    fn dispatch_async(&mut self, d: &mut AsyncDispatch, job_txs: &[Option<mpsc::Sender<AsyncJob>>], wid: usize) -> Result<bool> {
+        let Some(tx) = &job_txs[wid] else { return Ok(false) };
+        let Some((job, is_prop)) = self.next_async_job(d.prop_in_flight, d.max_prop_in_flight)? else {
+            return Ok(false);
+        };
+        d.arms[wid] = self.selected_arm.take();
+        d.pressing[wid] = job.busy_src();
+        if let Some(cell) = d.pressing[wid] {
+            self.archive.set_in_flight_busy(cell, true);
+        }
+        let _ = tx.send(job);
+        d.in_flight += 1;
+        d.prop_in_flight += is_prop as usize;
+        Ok(true)
+    }
+
     /// v125: Builds a fallback `Pellet` job on pure RAM when a worker's
     /// `DirectivePick` or `ShellRejumpSeed` found 0 eligible directives.
     fn make_fallback_pellet(&mut self, src: usize, ga_fallback: bool, mut rng: SmallRng) -> Result<AsyncJob> {
@@ -6735,7 +6882,7 @@ impl Search {
                 self.drain_log();
                 self.archive.free_pending();
             }
-            AsyncDoneKind::Ga { src, node, p, parts, kind, met, eligible, sim_frames, inv, skipped_inverse_follow } => {
+            AsyncDoneKind::Ga { src, selected, detached, node, p, parts, kind, met, eligible, sim_frames, inv, skipped_inverse_follow } => {
                 if skipped_inverse_follow {
                     return Ok(());
                 }
@@ -6744,11 +6891,7 @@ impl Search {
                     sp.prop.inverse_rejoins_hit += inv.hit;
                     sp.prop.dominance_cutoffs += inv.dom_cutoffs;
                 }
-                let is_shell_seed = self
-                    .speed
-                    .as_ref()
-                    .is_some_and(|sp| sp.shell_seeds.iter().any(|s| s.node == node));
-                if self.archive.drop_stale && !is_shell_seed && self.archive.cells[src].node as usize != node {
+                if self.archive.drop_stale && !detached && self.archive.cells[src].node as usize != node {
                     self.archive.stale += 1;
                     self.ga.stale += 1;
                     self.ga.expansions += 1;
@@ -6758,11 +6901,13 @@ impl Search {
                     if let Some(kind) = kind {
                         self.record_directive(src, kind, met, sim_frames, &Merged::default());
                     }
-                    self.count_rollout_cost(src, sim_frames);
+                    self.count_rollout_cost(selected, sim_frames);
                     return Ok(());
                 }
                 self.merge_ga(arm, GaOut {
                     src,
+                    selected,
+                    detached,
                     p,
                     op: Operator::Ga,
                     parts,
@@ -6775,8 +6920,11 @@ impl Search {
                 self.archive.free_pending();
             }
             AsyncDoneKind::PropGraft { parts, sim_frames, unsolved } => {
+                let mut merged = Merged::default();
                 for r in parts {
-                    let _ = self.archive.merge_part(r);
+                    if let Some(m) = self.archive.merge_part(r) {
+                        merged.add(&m);
+                    }
                 }
                 self.frames += sim_frames;
                 if unsolved {
@@ -6784,6 +6932,8 @@ impl Search {
                 } else if let Some(sp) = self.speed.as_mut() {
                     sp.prop.tried += 1;
                     sp.prop.frames += sim_frames;
+                    sp.prop.improved += merged.improved as u64;
+                    sp.prop.added += merged.added as u64;
                 }
                 self.drain_log();
                 self.archive.free_pending();
@@ -6943,7 +7093,6 @@ impl Search {
         }
         let workers = std::mem::take(&mut self.workers);
         let n_workers = workers.len();
-        let max_prop_in_flight = (n_workers / 2).max(1);
         let tree_arc = self.tree.clone();
         let cfg_copy = self.cfg;
         let route_arc = self.speed.as_ref().map(|s| s.route.clone());
@@ -7113,6 +7262,8 @@ impl Search {
                                             is_prop: false,
                                             kind: AsyncDoneKind::Ga {
                                                 src,
+                                                selected: src,
+                                                detached: false,
                                                 node,
                                                 p,
                                                 parts: Vec::new(),
@@ -7142,6 +7293,8 @@ impl Search {
                                     is_prop: false,
                                     kind: AsyncDoneKind::Ga {
                                         src,
+                                        selected: src,
+                                        detached: false,
                                         node,
                                         p,
                                         parts,
@@ -7223,6 +7376,8 @@ impl Search {
                                     is_prop: false,
                                     kind: AsyncDoneKind::Ga {
                                         src,
+                                        selected: src,
+                                        detached: false,
                                         node,
                                         p,
                                         parts,
@@ -7281,8 +7436,10 @@ impl Search {
                                     is_prop: false,
                                     kind: AsyncDoneKind::Ga {
                                         src,
+                                        selected: orig_src,
+                                        detached: false,
                                         node,
-                                        p,
+                                        p: orig_p,
                                         parts,
                                         kind: Some(kind),
                                         met,
@@ -7315,6 +7472,8 @@ impl Search {
                                     is_prop: false,
                                     kind: AsyncDoneKind::Ga {
                                         src: seed.src,
+                                        selected: seed.src,
+                                        detached: true,
                                         node: seed.node,
                                         p: seed.p,
                                         parts,
@@ -7647,27 +7806,25 @@ impl Search {
             drop(done_tx);
             drop(ret_tx);
 
-            // Keep the original pick through snapshot and fallback requests.
-            // Multiple workers can concurrently expand the same source.
-            let mut worker_arms = vec![None; n_workers];
+            let mut d = AsyncDispatch {
+                in_flight: 0,
+                prop_in_flight: 0,
+                max_prop_in_flight: (n_workers / 2).max(1),
+                arms: vec![None; n_workers],
+                pressing: vec![None; n_workers],
+                idle: Default::default(),
+            };
+            self.archive.clear_in_flight_busy();
             // Seed every worker immediately.
-            let mut in_flight = 0usize;
-            let mut prop_in_flight = 0usize;
             let mut stop = false;
             let mut stop_at: Option<Instant> = None;
             for wid in 0..n_workers {
-                if let Some((job, is_prop)) = self.next_async_job(prop_in_flight, max_prop_in_flight)? {
-                    if let Some(tx) = &job_txs[wid] {
-                        let _ = tx.send(job);
-                        in_flight += 1;
-                        worker_arms[wid] = self.selected_arm.take();
-                        if is_prop {
-                            prop_in_flight += 1;
-                        }
+                if !self.dispatch_async(&mut d, &job_txs, wid)? {
+                    d.idle.push_back(wid);
+                    if on_step(self)? {
+                        stop = true;
+                        break;
                     }
-                } else if on_step(self)? {
-                    stop = true;
-                    break;
                 }
             }
             if stop {
@@ -7680,11 +7837,12 @@ impl Search {
 
             let mut loop_err: Option<anyhow::Error> = None;
             const POST_STOP_DRAIN: std::time::Duration = std::time::Duration::from_secs(5);
-            while in_flight > 0 {
+            while d.in_flight > 0 {
                 let first = if let Some(sa) = stop_at {
                     let Some(rem) = POST_STOP_DRAIN.checked_sub(sa.elapsed()) else {
                         eprintln!(
-                            "WARN: {in_flight} worker(s) wedged in SM64 WASM past {:.0}s stop drain; detaching for clean save/export",
+                            "WARN: {} worker(s) wedged in SM64 WASM past {:.0}s stop drain; detaching for clean save/export",
+                            d.in_flight,
                             POST_STOP_DRAIN.as_secs_f64()
                         );
                         break;
@@ -7693,7 +7851,8 @@ impl Search {
                         Ok(v) => v,
                         Err(mpsc::RecvTimeoutError::Timeout) => {
                             eprintln!(
-                                "WARN: {in_flight} worker(s) wedged in SM64 WASM past {:.0}s stop drain; detaching for clean save/export",
+                                "WARN: {} worker(s) wedged in SM64 WASM past {:.0}s stop drain; detaching for clean save/export",
+                                d.in_flight,
                                 POST_STOP_DRAIN.as_secs_f64()
                             );
                             break;
@@ -7712,7 +7871,7 @@ impl Search {
                 }
                 for (item, obs) in ready {
                     self.directive_telemetry.record(obs);
-                    in_flight -= 1;
+                    d.in_flight -= 1;
                     match item {
                         Ok(AsyncDone::WantSnap {
                             wid,
@@ -7772,7 +7931,7 @@ impl Search {
                                 };
                                 if let Some(tx) = &job_txs[wid] {
                                     let _ = tx.send(job);
-                                    in_flight += 1;
+                                    d.in_flight += 1;
                                 }
                             }
                         }
@@ -7782,7 +7941,7 @@ impl Search {
                                     Ok(job) => {
                                         if let Some(tx) = &job_txs[wid] {
                                             let _ = tx.send(job);
-                                            in_flight += 1;
+                                            d.in_flight += 1;
                                         }
                                     }
                                     Err(e) => {
@@ -7794,9 +7953,13 @@ impl Search {
                         }
                         Ok(AsyncDone::Work { wid, is_prop, kind }) => {
                             if is_prop {
-                                prop_in_flight = prop_in_flight.saturating_sub(1);
+                                d.prop_in_flight = d.prop_in_flight.saturating_sub(1);
                             }
-                            if let Err(e) = self.merge_async_work(worker_arms[wid].take(), kind) {
+                            let merged = self.merge_async_work(d.arms[wid].take(), kind);
+                            if let Some(cell) = d.pressing[wid].take() {
+                                self.archive.set_in_flight_busy(cell, false);
+                            }
+                            if let Err(e) = merged {
                                 loop_err = Some(e);
                                 stop = true;
                             }
@@ -7811,34 +7974,20 @@ impl Search {
                                 }
                             }
                             if !stop {
-                                match self.next_async_job(prop_in_flight, max_prop_in_flight) {
-                                    Ok(Some((job, jp))) => {
-                                        if let Some(tx) = &job_txs[wid] {
-                                            let _ = tx.send(job);
-                                            in_flight += 1;
-                                            worker_arms[wid] = self.selected_arm.take();
-                                            if jp {
-                                                prop_in_flight += 1;
-                                            }
-                                        }
-                                    }
-                                    Ok(None) => {
-                                        if let Ok(Some((job, jp))) =
-                                            self.next_async_job(prop_in_flight, max_prop_in_flight)
-                                            && let Some(tx) = &job_txs[wid]
-                                        {
-                                            let _ = tx.send(job);
-                                            in_flight += 1;
-                                            worker_arms[wid] = self.selected_arm.take();
-                                            if jp {
-                                                prop_in_flight += 1;
-                                            }
-                                        }
-                                    }
-                                    Err(e) => {
-                                        loop_err = Some(e);
-                                        stop = true;
-                                    }
+                                // This worker and any idle one: the merge may have made
+                                // work (or freed a propagation slot) for both.
+                                d.idle.push_back(wid);
+                                let mut idle = std::mem::take(&mut d.idle);
+                                let mut fed = feed_idle(&mut idle, |w| self.dispatch_async(&mut d, &job_txs, w));
+                                // Selection is random: with nobody left in flight to wake
+                                // us, try once more before giving up the round.
+                                if fed.is_ok() && d.in_flight == 0 {
+                                    fed = feed_idle(&mut idle, |w| self.dispatch_async(&mut d, &job_txs, w));
+                                }
+                                d.idle = idle;
+                                if let Err(e) = fed {
+                                    loop_err = Some(e);
+                                    stop = true;
                                 }
                             }
                         }
@@ -7893,6 +8042,7 @@ impl Search {
                 }
             }
             self.archive.detach_striped_buckets();
+            self.archive.clear_in_flight_busy();
             self.workers = returned;
             if let Some(e) = loop_err {
                 return Err(e);

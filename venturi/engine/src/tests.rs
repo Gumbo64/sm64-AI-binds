@@ -354,7 +354,7 @@ fn two_groups(n: usize, m: usize, grouped: bool) -> Archive {
     for (group, count) in [(1u16, n), (2, m)] {
         for _ in 0..count {
             let i = a.cells.len();
-            a.cells.push(crate::archive::Cell { key: vec![(0, 1, i as i32)].into(), node: 0, frames: 10, visits: 0.0, succ: 0.0, a0: 1.0, b0: 1.0, group, busy: false, pos: [0; 3], lane: 0, wedges: 8, lava_boost: false, damaged: false, dominated: false, coins: 0, star_set: 0, caps: 0, ttc_speed: 0, act: 0, rng_seed: 0, gt_mod64: 0, fight_phase: None });
+            a.cells.push(crate::archive::Cell { key: vec![(0, 1, i as i32)].into(), node: 0, frames: 10, visits: 0.0, succ: 0.0, a0: 1.0, b0: 1.0, group, busy: false, pos: [0; 3], lane: 0, wedges: 8, lava_boost: false, damaged: false, dominated: false, coins: 0, star_set: 0, caps: 0, ttc_speed: 0, act: 0, rng_seed: 0, gt_mod64: 0, fight_phase: None, stage_prog: 0, pressed: false, thinned: false, snaps: 0.0 });
             a.groups[group as usize].cells.push(i as u32);
         }
     }
@@ -2145,7 +2145,7 @@ fn transplant_replays_relative_inputs_and_prunes_divergent_branches() {
     let add = |archive: &mut Archive, key, parent: usize, pads: &[GamePad], entered| {
         let frames = archive.nodes[parent].frames + pads.len() as u32;
         let found = Found { key, zone, wedges: 8, ..Found::default() };
-        let (cell, _) = archive.insert(found, frames, parent, pads, 0, entered).unwrap();
+        let (cell, _) = archive.insert(found, frames, parent, pads, entered).unwrap();
         archive.cells[cell].node as usize
     };
     let source_root = add(&mut old, vec![(1, 0, 1)], 0, &[noop], true);
@@ -2280,7 +2280,7 @@ fn archive_route_policy_hook_admits_ports_and_overrides_legacy_15star_clamp() {
         ..Found::default()
     };
     assert!(
-        a.insert(blocked, 10, 0, &[GamePad::default()], 0, true).is_none(),
+        a.insert(blocked, 10, 0, &[GamePad::default()], true).is_none(),
         "RoutePolicy::admits_port must reject disallowed zone"
     );
 
@@ -2294,7 +2294,7 @@ fn archive_route_policy_hook_admits_ports_and_overrides_legacy_15star_clamp() {
         ..Found::default()
     };
     let (_cid, is_new) = a
-        .insert(ok_22, 10, 0, &[GamePad::default()], 0, true)
+        .insert(ok_22, 10, 0, &[GamePad::default()], true)
         .expect("allowed zone must insert");
     assert!(is_new);
     assert_eq!(a.groups[0].max_prog, 1445);

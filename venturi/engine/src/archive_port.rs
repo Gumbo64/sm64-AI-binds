@@ -568,7 +568,6 @@ impl Unported {
                 frames as u32,
                 parent,
                 &pads[split..],
-                0,
                 entered,
             )
             .map(|(cell, _)| cell);
@@ -978,13 +977,13 @@ mod tests {
         let mut source = archive();
         source.enable_cold_storage(&dir.0).unwrap();
         source
-            .insert(found(1), 3, 0, &pads(3, 3), 0, false)
+            .insert(found(1), 3, 0, &pads(3, 3), false)
             .unwrap();
         source
-            .insert(found(1), 2, 0, &pads(2, 2), 0, false)
+            .insert(found(1), 2, 0, &pads(2, 2), false)
             .unwrap();
         source
-            .insert(found(1), 1, 0, &pads(1, 1), 0, false)
+            .insert(found(1), 1, 0, &pads(1, 1), false)
             .unwrap();
         assert_eq!(source.cells.len(), 2);
         source.write(dir.0.to_str().unwrap()).unwrap();
@@ -1034,7 +1033,7 @@ mod tests {
         let (_dir, mut target, seen) = pending(false, 0);
         assert!(
             target
-                .insert(found(1), 10, 0, &pads(10, 8), 0, false)
+                .insert(found(1), 10, 0, &pads(10, 8), false)
                 .is_none()
         );
         assert_eq!(target.cells[target.find(&[(1, 0, 1)]).unwrap()].frames, 3);
@@ -1045,13 +1044,13 @@ mod tests {
     fn dead_pending_bucket_cannot_block_verified_cell() {
         let (_dir, mut target, seen) = pending(true, 0);
         let (cell, added) = target
-            .insert(found(1), 10, 0, &pads(10, 8), 0, false)
+            .insert(found(1), 10, 0, &pads(10, 8), false)
             .unwrap();
         assert!(added);
         assert_eq!(target.cells[cell].frames, 10);
         assert_eq!(*seen.lock().unwrap(), [1, 2, 3]);
         target
-            .insert(found(1), 9, 0, &pads(9, 9), 0, false)
+            .insert(found(1), 9, 0, &pads(9, 9), false)
             .unwrap();
         assert_eq!(*seen.lock().unwrap(), [1, 2, 3]);
     }
@@ -1063,7 +1062,7 @@ mod tests {
         let mut archive = archive();
         archive.enable_cold_storage(&merged.0).unwrap();
         archive
-            .insert(found(1), 1, 0, &pads(1, 1), 0, false)
+            .insert(found(1), 1, 0, &pads(1, 1), false)
             .unwrap();
         archive
             .import_cold_backups(&dir.0, &std::fs::read_to_string(dir.0.join(CELLS)).unwrap())

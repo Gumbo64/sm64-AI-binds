@@ -3484,7 +3484,7 @@ pub(crate) fn expand_route(
                         let r = play_on(&mut w.ga.tmp, archive, tree, cfg, src, full_pads, false, true)?;
                         let frames = extra + r.inputs.len() as u64;
                         let kind = if direct { "Speed::GuideTransplant" } else { "Speed::GuideGraft" };
-                        return Ok(GaOut { src, p, op: Operator::Ga, parts: vec![r], kind: Some(kind), met: true, eligible: 1, frames });
+                        return Ok(GaOut { src, selected: src, detached: false, p, op: Operator::Ga, parts: vec![r], kind: Some(kind), met: true, eligible: 1, frames });
                     }
                 }
             }
@@ -3515,7 +3515,7 @@ pub(crate) fn expand_route(
                     archive.restore(&mut w.ga.tmp, cell.node as usize)?;
                     let r = play_on(&mut w.ga.tmp, archive, tree, cfg, src, full_pads, false, true)?;
                     let frames = extra + r.inputs.len() as u64;
-                    return Ok(GaOut { src, p, op: Operator::Ga, parts: vec![r], kind: Some("Speed::Trim"), met: true, eligible: 1, frames });
+                    return Ok(GaOut { src, selected: src, detached: false, p, op: Operator::Ga, parts: vec![r], kind: Some("Speed::Trim"), met: true, eligible: 1, frames });
                 }
             }
         }
@@ -3557,7 +3557,7 @@ pub(crate) fn expand_route(
         let (op, inputs) = plan(archive, cfg, src, rng);
         let r = w.play(archive, tree, cfg, src, inputs, false)?;
         let frames = r.inputs.len() as u64;
-        Ok(GaOut { src, p, op, parts: vec![r], kind: None, met: false, eligible: 0, frames })
+        Ok(GaOut { src, selected: src, detached: false, p, op, parts: vec![r], kind: None, met: false, eligible: 0, frames })
     };
     let Some((a, t, record)) = pick else { return fallback(w, &mut rng) };
     // Trim and guide grafts above have their own costs and yields.
@@ -3622,7 +3622,7 @@ pub(crate) fn expand_route(
         frames += full_pads.len() as u64;
         parts.push(play_on(&mut w.ga.tmp, archive, tree, cfg, src, full_pads, false, true)?);
     }
-    Ok(GaOut { src, p, op: Operator::Ga, parts, kind: Some("Speed::ReachRoute"), met, eligible: 1, frames })
+    Ok(GaOut { src, selected: src, detached: false, p, op: Operator::Ga, parts, kind: Some("Speed::ReachRoute"), met, eligible: 1, frames })
 }
 
 /// Find reachable spatial loop-shortcuts ahead of `a` in the same `(zone, stars, keys, act, red_coins)`
@@ -4229,6 +4229,17 @@ pub struct Speed {
     pub imp: Vec<u16>,
 }
 
+/// Thompson sampling over `candidates` (indices into `lanes`): one draw per lane, then
+/// the maximum. Drawing inside the comparison would redraw the incumbent every time and
+/// favour the last of N equal lanes.
+fn thompson_lane(lanes: &[crate::archive::Lane], candidates: &[usize], rng: &mut impl Rng) -> Option<usize> {
+    candidates
+        .iter()
+        .map(|&li| (li, lanes[li].sample(rng)))
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(li, _)| li)
+}
+
 impl Speed {
     pub fn new(route: Route) -> Speed {
         let anchor_states = route
@@ -4789,12 +4800,7 @@ impl Speed {
                         .collect();
                     if !prog_lanes.is_empty() {
                         // v129: Lens-level Thompson sampling across progress lanes + Cell Thompson inside!
-                        let li = *prog_lanes
-                            .iter()
-                            .max_by(|&&a_li, &&b_li| {
-                                g.lanes[a_li].sample(rng).total_cmp(&g.lanes[b_li].sample(rng))
-                            })
-                            .unwrap();
+                        let li = thompson_lane(&g.lanes, &prog_lanes, rng).unwrap();
                         let lane = &g.lanes[li];
                         let mut best: Option<(f32, usize)> = None;
                         for _ in 0..12 {
@@ -4877,12 +4883,7 @@ impl Speed {
                     .map(|(li, _)| li)
                     .collect();
                 if !prog_lanes.is_empty() {
-                    let li = *prog_lanes
-                        .iter()
-                        .max_by(|&&a_li, &&b_li| {
-                            g.lanes[a_li].sample(rng).total_cmp(&g.lanes[b_li].sample(rng))
-                        })
-                        .unwrap();
+                    let li = thompson_lane(&g.lanes, &prog_lanes, rng).unwrap();
                     let lane = &g.lanes[li];
                     let mut best: Option<(f32, usize)> = None;
                     for _ in 0..12 {
@@ -7542,6 +7543,59 @@ mod tests {
         assert!(!guide_transplant_diverged(&slipped, rp, 9), "must wait for clean_streak >= 10");
         assert!(guide_transplant_diverged(&slipped, rp, 10), "0.46u ledge freefall after >=10 clean frames must trigger micro-repair");
         assert!(!guide_transplant_diverged(&ref_st, rp, 25), "clean grounded match must not trigger repair");
+    }
+
+    /// Drawing inside the comparison gave the last of N equal lanes half the picks.
+    #[test]
+    fn milestone_lanes_are_picked_without_order_bias() {
+        use rand::SeedableRng;
+
+        let tree = Tree::load(ROOT).unwrap();
+        let sts: Vec<St> = (0..40u32)
+            .map(|f| {
+                let mut s = st([f as f32 * 10.0, 0.0, 0.0], 20.0, 21, 1, 0);
+                s.frame = f;
+                s
+            })
+            .collect();
+        let pads = vec![GamePad::default(); sts.len()];
+        let guide = Route::from_guide_for_version(
+            "guide".into(), pads.clone(), &sts, &tree, 0..sts.len() as u32, obrrt_core::Version::Us,
+        );
+        let sv = dummy_save();
+        // Object 1 is a Stage, whose red coins (field 4) give equal progress in four lanes.
+        let mut a = Archive::new(&sv, &sv, vec![(0, 0, 0)], 0)
+            .with_groups(vec![0, 1], true)
+            .with_milestone_masks(
+                vec![0, 1], vec![], vec![], vec![], vec![false, true], vec![], vec![], vec![None, Some(1)],
+            );
+        let cells: Vec<usize> = (0..4)
+            .map(|i| {
+                let f = crate::archive::Found { key: vec![(0, 0, 1), (1, 0, i), (1, 4, 3)], group: 1, wedges: 8, ..Default::default() };
+                a.insert(f, 1000, 0, &vec![GamePad::default(); 1000], false).unwrap().0
+            })
+            .collect();
+        a.trial_from = 500;
+        assert_eq!(a.groups[1].lanes.len(), 4);
+        assert!(a.groups[1].lanes.iter().all(|l| l.sub_prog == 15));
+
+        let mut rng = SmallRng::seed_from_u64(4);
+        let mut hits = [0u32; 4];
+        for _ in 0..20_000 {
+            hits[thompson_lane(&a.groups[1].lanes, &[0, 1, 2, 3], &mut rng).unwrap()] += 1;
+        }
+        assert!(hits.iter().all(|n| (4700..5300).contains(n)), "{hits:?}");
+
+        // Both `Speed::select` modes: 15% of the draws go through the lanes.
+        for route in [guide, Route::new("route".into(), 0, pads, &sts, &tree)] {
+            let sp = Speed::new(route);
+            let mut hits = [0u32; 4];
+            for _ in 0..40_000 {
+                let c = sp.select(&a, &mut rng, 0, 0).unwrap();
+                hits[cells.iter().position(|&i| i == c).unwrap()] += 1;
+            }
+            assert!(hits.iter().all(|n| (9_600..10_400).contains(n)), "guide={} {hits:?}", sp.route.guide_mode);
+        }
     }
 
     #[test]

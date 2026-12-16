@@ -913,7 +913,7 @@ mod tests {
             pos: [0; 3],
             ..Default::default()
         };
-        assert!(a.insert(found, frames, 0, &pads, 0, false).is_some());
+        assert!(a.insert(found, frames, 0, &pads, false).is_some());
     }
 
     #[test]

@@ -111,7 +111,38 @@ pub struct Cell {
     /// Exact `gGlobalTimer & 63` (`0..=63`) phase at this cell's state (preserves mod 2/4/8/16/32/64).
     pub gt_mod64: u8,
     pub fight_phase: Option<crate::speed::FightPhase>,
+    /// Lexicographic frontier progress ([`pack_stage_prog`]) at insertion.
+    pub stage_prog: i64,
+    /// A `busy` state already pressed through. Cleared when a faster state replaces
+    /// the cell, so a faster star dance gets its own press-through.
+    pub pressed: bool,
+    /// Tombstone of [`Archive::thin_coin_pareto`]: also `dominated` (never selected),
+    /// but its `(coins, frames)` still bounds admission, so a slower state can't
+    /// come back as an "improvement" of a point that was only thinned for width.
+    pub thinned: bool,
+    /// Directive snaps that ran from this cell on behalf of another selected cell.
+    /// Spreads snaps over neighbours without touching this cell's own posterior.
+    pub snaps: f32,
 }
+
+/// Packs frontier progress so `(keys, stars, ddd, stage_bonus)` compare
+/// lexicographically: no `stage_bonus` can outrank a star, nor any star count a key.
+/// Bits: keys from 40, stars 24..40, ddd 20..24, bonus 0..20 (clamped).
+pub(crate) fn pack_stage_prog(keys: i32, stars: i32, ddd: i32, stage_bonus: i32) -> i64 {
+    (i64::from(keys.clamp(0, 0xFFFF)) << 40)
+        | (i64::from(stars.clamp(0, 0xFFFF)) << 24)
+        | (i64::from(ddd.clamp(0, 0xF)) << 20)
+        | i64::from(stage_bonus.clamp(0, 0xF_FFFF))
+}
+
+/// `Lane::prog` of a lane that has only held `busy` cells: below any real progress.
+const BUSY_PROG: i64 = i64::MIN / 2;
+
+/// Prior success rate of a lane with too few visits to have one of its own.
+const LANE_RATE_UNKNOWN: f32 = 0.25;
+
+/// Most `busy` cells queued for press-through at once.
+const PENDING_BUSY_MAX: usize = 256;
 
 impl Cell {
     /// Posterior mean of P(an expansion adds or improves another cell).
@@ -131,7 +162,7 @@ impl Cell {
 /// spatial buckets that share the same non-spatial Lens signature so rare
 /// multi-step progress states never get drowned out by thousands of walking cells.
 pub struct Lane {
-    pub prog: i32,
+    pub prog: i64,
     pub sub_prog: i32,
     pub cells: Vec<u32>,
     pub visits: f32,
@@ -139,15 +170,16 @@ pub struct Lane {
 }
 
 impl Lane {
-    fn new(prog: i32, sub_prog: i32) -> Lane {
+    fn new(prog: i64, sub_prog: i32) -> Lane {
         Lane { prog, sub_prog, cells: Vec::new(), visits: 0.0, succ: 0.0 }
     }
 
     pub(crate) fn sample(&self, rng: &mut impl Rng) -> f32 {
         let base = Beta::new(1.0 + self.succ, (1.0 + self.visits - self.succ).max(1e-3)).unwrap().sample(rng);
         // Inverse-size rarity bonus so newly discovered milestone states (few cells)
-        // immediately receive focused expansions!
-        let rarity = 0.25 / (1.0 + (self.cells.len() as f32).ln().max(0.0));
+        // immediately receive focused expansions! It decays with visits, so a dead
+        // singleton lane (softlock, held object stuck in a wall) loses it.
+        let rarity = 0.25 / (1.0 + (self.cells.len() as f32).ln().max(0.0)) / (1.0 + self.visits / 16.0);
         base + rarity
     }
 }
@@ -162,7 +194,7 @@ pub struct Group {
     pub visits: f32,
     pub succ: f32,
     pub best_frames: u32,
-    pub max_prog: i32,
+    pub max_prog: i64,
 }
 
 impl Group {
@@ -174,7 +206,7 @@ impl Group {
             visits: 0.0,
             succ: 0.0,
             best_frames: u32::MAX,
-            max_prog: i32::MIN,
+            max_prog: i64::MIN,
         }
     }
 
@@ -873,13 +905,17 @@ pub struct Archive {
     pub log: Vec<(u32, u32)>,
     /// Leading-progress `busy` cells (star dances, key dances, save menus,
     /// Bowser 3 ending) queued for immediate 1-shot `PressThrough`!
+    /// Bounded ([`PENDING_BUSY_MAX`]): see [`Archive::queue_busy`].
     pending_busy: Vec<u32>,
+    /// Busy cells a worker is pressing through now (virtual loss: `visits` only
+    /// moves at merge time, so without this every idle worker picks the same one).
+    in_flight_busy: std::collections::HashSet<u32>,
     /// v99: cells inserted with `Found::riding_harvest` (productive shell rides),
     /// sampled by [`Archive::select_riding_harvest`] so the unguided regime's
     /// `frontier_bias` cannot starve them (v98: 0.03% of unguided expansions).
     // Keep exact coins even when the Stage key stores only a bucket.
     riding_cells: std::collections::BTreeMap<u32, i16>,
-    global_max_prog: i32,
+    global_max_prog: i64,
     /// Optional Branch-and-Bound time-trial window & target (`--trial-from` / `--trial-goal`).
     pub trial_from: u32,
     pub trial_goal: Option<crate::config::TrialGoal>,
@@ -1044,8 +1080,9 @@ impl Archive {
             track: false,
             log: Vec::new(),
             pending_busy: Vec::new(),
+            in_flight_busy: Default::default(),
             riding_cells: Default::default(),
-            global_max_prog: i32::MIN,
+            global_max_prog: i64::MIN,
             trial_from: 0,
             trial_goal: None,
             trial_cap: u32::MAX,
@@ -1181,31 +1218,50 @@ impl Archive {
     /// used by Full-Auto Speedup to refresh cleanly onto a newly improved route between
     /// epochs without reallocating emulator instances.
     pub fn fresh_like(&self, power_on: &SaveState, reference: &SaveState, key: Vec<Entry>, zone: u32) -> Archive {
+        // Exhaustive on purpose (no `..`): a new `Archive` field must be put in one
+        // of these two lists, or this doesn't compile.
+        let Self {
+            // Configuration, carried over.
+            save_budget, rank, grouped, milestone_masks, star_collect_ids, boss_ids, switch_ids,
+            stage_ids, lens_ids, held_fields, stage_bonuses, busy_ids, stage_max_frames,
+            stage_max_zone_frames, stage_progresses, object_count_max, hp_boss_max, lane_roles,
+            enforce_stage_barriers, trial_from, trial_goal, remat_frames, save_grace_ds,
+            pin_frontier, drop_stale, route_policy,
+            // Contents and run state, fresh (or set again by the caller).
+            cells: _, cold_dir: _, backups: _, backup_sources: _, cold_error: _, ports: _, index: _,
+            nodes: _, inputs: _, saves: _, save_arena: _, save_bytes: _, hot: _, remat: _, born: _,
+            evicted: _, rematerialized: _, restores: _, restore_frames: _, pending_free: _,
+            replaced: _, stale: _, groups: _, best: _, entries: _, packer: _, corridor: _,
+            striped: _, kids: _, track: _, log: _, pending_busy: _, in_flight_busy: _, riding_cells: _,
+            global_max_prog: _, trial_cap: _, trial_best: _, window_from: _, window_cells: _,
+            dirty_gpu: _, gpu_synced_len: _, star_sets: _, star_set_map: _,
+        } = self;
         let mut a = Archive::new(power_on, reference, key, zone)
-            .with_save_budget_mb(self.save_budget >> 20)
-            .with_groups(self.rank.clone(), self.grouped)
+            .with_groups(rank.clone(), *grouped)
             .with_milestone_masks(
-                self.milestone_masks.clone(),
-                self.star_collect_ids.clone(),
-                self.boss_ids.clone(),
-                self.switch_ids.clone(),
-                self.stage_ids.clone(),
-                self.lens_ids.clone(),
-                self.held_fields.clone(),
-                self.stage_bonuses.clone(),
+                milestone_masks.clone(),
+                star_collect_ids.clone(),
+                boss_ids.clone(),
+                switch_ids.clone(),
+                stage_ids.clone(),
+                lens_ids.clone(),
+                held_fields.clone(),
+                stage_bonuses.clone(),
             )
-            .with_busy_ids(self.busy_ids.clone())
-            .with_stage_barriers(self.stage_max_frames.clone(), self.stage_max_zone_frames.clone())
-            .with_stage_progresses(self.stage_progresses.clone())
-            .with_countdown_bonuses(self.object_count_max.clone(), self.hp_boss_max.clone());
-        a.lane_roles.clone_from(&self.lane_roles);
-        a.enforce_stage_barriers = self.enforce_stage_barriers;
-        a.trial_from = self.trial_from;
-        a.trial_goal = self.trial_goal;
-        a.save_budget = self.save_budget;
-        a.remat_frames = self.remat_frames;
-        a.save_grace_ds = self.save_grace_ds;
-        a.pin_frontier = self.pin_frontier;
+            .with_busy_ids(busy_ids.clone())
+            .with_stage_barriers(stage_max_frames.clone(), stage_max_zone_frames.clone())
+            .with_stage_progresses(stage_progresses.clone())
+            .with_countdown_bonuses(object_count_max.clone(), hp_boss_max.clone());
+        a.lane_roles.clone_from(lane_roles);
+        a.enforce_stage_barriers = *enforce_stage_barriers;
+        a.trial_from = *trial_from;
+        a.trial_goal = *trial_goal;
+        a.save_budget = *save_budget;
+        a.remat_frames = *remat_frames;
+        a.save_grace_ds = *save_grace_ds;
+        a.pin_frontier = *pin_frontier;
+        a.drop_stale = *drop_stale;
+        a.route_policy.clone_from(route_policy);
         a
     }
 
@@ -1266,6 +1322,13 @@ impl Archive {
             if fld < 32 && (mask & (1u32 << fld)) != 0 {
                 (oid, fld, val).hash(&mut h);
             }
+            // Holding something is its own lane, not progress: see `sub_prog` in `add_cell`.
+            if val > 0
+                && ((oid == 0 && fld == 5)
+                    || self.held_fields.get(oid as usize).copied().flatten() == Some(fld))
+            {
+                (oid, 96u8, 1i32).hash(&mut h);
+            }
             if fld == 1 && val <= 2 && self.star_collect_ids.get(oid as usize).copied().unwrap_or(false) {
                 (oid, 99u8, 1i32).hash(&mut h);
             }
@@ -1313,7 +1376,8 @@ impl Archive {
             next_terminal_tag: AtomicU32::new(self.cells.len() as u32 + 1),
         });
         for c in &self.cells {
-            if !c.dominated {
+            // Thinned points still bound admission (`Cell::thinned`).
+            if !c.dominated || c.thinned {
                 sb.record_cell(&c.key, c.frames, c.coins, c.damaged);
             }
         }
@@ -1439,13 +1503,13 @@ impl Archive {
                 if pr.off > max_off {
                     continue;
                 }
-                pr.remaining + 2.0 * pr.off + 380.0 * c.visits + rng.random_range(0.0..180.0)
+                pr.remaining + 2.0 * pr.off + 380.0 * (c.visits + c.snaps) + rng.random_range(0.0..180.0)
             } else {
                 let dx = c.pos[0] as f32 - tgt[0];
                 let dy = (c.pos[1] as f32 - tgt[1]) * 1.5;
                 let dz = c.pos[2] as f32 - tgt[2];
                 let dist = (dx * dx + dy * dy + dz * dz).sqrt();
-                dist + 280.0 * c.visits + rng.random_range(0.0..120.0)
+                dist + 280.0 * (c.visits + c.snaps) + rng.random_range(0.0..120.0)
             };
             if best_cand.is_none_or(|(_, bs)| score < bs) {
                 best_cand = Some((i, score));
@@ -2225,7 +2289,7 @@ impl Archive {
             }
             let target_node = self.nodes.len();
             if wanted {
-                if let Some((_, added)) = self.insert(found, frames, attach_to, edge, 0, entered) {
+                if let Some((_, added)) = self.insert(found, frames, attach_to, edge, entered) {
                     stats.added += usize::from(added);
                     stats.improved += usize::from(!added);
                 } else {
@@ -2316,7 +2380,8 @@ impl Archive {
 
     /// Returns `(healthy_cell, damaged_cell)` for `key`, if present.
     pub(crate) fn find_tiers(&self, key: &[Entry]) -> (Option<usize>, Option<usize>) {
-        let Some(slot) = self.index.get(&key_hash(key)) else {
+        // The index is keyed by base bucket (coin-Pareto field stripped), as in `add_cell`.
+        let Some(slot) = self.index.get(&self.key_hash_bucket(key)) else {
             return (None, None);
         };
         let (mut healthy, mut damaged) = (None, None);
@@ -2412,27 +2477,28 @@ impl Archive {
 
     /// Whether a state with `key` at `frames` and Pareto tier `damaged` would be new or better:
     /// - Healthy (`!damaged`): wanted iff no healthy cell exists yet, or `frames < healthy.frames`
-    ///   (or in a `key_coin_pareto` Stage, no non-dominated healthy cell has `coins >= c && frames <= f`).
+    ///   (or in a `key_coin_pareto` Stage, no non-dominated or thinned healthy cell has `coins >= c && frames <= f`).
     /// - Damaged (`damaged`): rejected if a healthy cell already dominates it;
     ///   otherwise wanted iff no damaged cell dominates it.
     pub fn wanted_tier(&self, key: &[Entry], frames: u32, damaged: bool) -> bool {
         if let Some(coins) = self.coin_pareto_val(key) {
             let bucket = self.find_pareto_bucket(key);
+            let bounds = |c: &Cell| !c.dominated || c.thinned;
             if !damaged {
                 return !bucket.iter().any(|&i| {
                     let c = &self.cells[i];
-                    !c.damaged && !c.dominated && c.coins >= coins && c.frames <= frames
+                    !c.damaged && bounds(c) && c.coins >= coins && c.frames <= frames
                 });
             } else {
                 if bucket.iter().any(|&i| {
                     let c = &self.cells[i];
-                    !c.damaged && !c.dominated && c.coins >= coins && c.frames <= frames
+                    !c.damaged && bounds(c) && c.coins >= coins && c.frames <= frames
                 }) {
                     return false;
                 }
                 return !bucket.iter().any(|&i| {
                     let c = &self.cells[i];
-                    c.damaged && !c.dominated && c.coins >= coins && c.frames <= frames
+                    c.damaged && bounds(c) && c.coins >= coins && c.frames <= frames
                 });
             }
         }
@@ -2450,7 +2516,8 @@ impl Archive {
     /// Enforces the bounded Pareto frontier width (`COIN_PARETO_MAX`) among active
     /// cells of `tier` (`damaged`) in `key`'s base bucket, always preserving the
     /// `min_frames` and `max_coins` endpoints and thinning interior points with the
-    /// smallest coin gap.
+    /// smallest coin gap. Victims stay as tombstones (`Cell::thinned`). Never thins
+    /// `trial_best`, which no remaining cell dominates.
     fn thin_coin_pareto(&mut self, key: &[Entry], damaged: bool) {
         let mut active: Vec<usize> = self
             .find_pareto_bucket(key)
@@ -2465,6 +2532,9 @@ impl Archive {
             let mut drop_pos = 1usize;
             let mut min_gap = i32::MAX;
             for pos in 1..active.len() - 1 {
+                if self.trial_best == Some(active[pos]) {
+                    continue;
+                }
                 let prev_c = self.cells[active[pos - 1]].coins as i32;
                 let next_c = self.cells[active[pos + 1]].coins as i32;
                 let gap = next_c - prev_c;
@@ -2474,9 +2544,15 @@ impl Archive {
                 }
             }
             let victim = active.remove(drop_pos);
-            if !self.cells[victim].dominated {
-                self.cells[victim].dominated = true;
-                self.pending_free.push(self.cells[victim].node);
+            let c = &mut self.cells[victim];
+            c.dominated = true;
+            c.thinned = true;
+            self.pending_free.push(c.node);
+            self.dirty_gpu.push(victim as u32);
+            // The workers' index keeps the point as a bound, like `wanted_tier` here.
+            if let Some(sb) = &self.striped {
+                let c = &self.cells[victim];
+                sb.record_cell(&c.key, c.frames, c.coins, c.damaged);
             }
         }
     }
@@ -2569,6 +2645,10 @@ impl Archive {
             rng_seed,
             gt_mod64,
             fight_phase,
+            stage_prog: 0,
+            pressed: false,
+            thinned: false,
+            snaps: 0.0,
         });
         if self.trial_from > 0 {
             if self.window_from != self.trial_from {
@@ -2583,7 +2663,6 @@ impl Archive {
         let mut lv_ar = 0i32;
         let mut rc = 0i32;
         let mut coins_bucket = 0i32;
-        let mut hold = 0i32;
         let mut ddd = 0i32;
         let mut near_star_bonus = 0i32;
         let mut boss_bonus = 0i32;
@@ -2598,15 +2677,11 @@ impl Archive {
                 match e.1 {
                     0 => lv_ar = e.2,
                     4 => rc = e.2,
-                    5 => hold = hold.max(e.2),
                     6 => ddd = e.2,
                     251 if e.2 == 7 => switch_bonus = switch_bonus.max(35),
                     _ => {}
                 }
             } else {
-                if self.held_fields.get(e.0 as usize).copied().flatten() == Some(e.1) && e.2 > 0 {
-                    hold = hold.max(1);
-                }
                 if self.stage_ids.get(e.0 as usize).copied().unwrap_or(false) {
                     match e.1 {
                         4 => rc = rc.max(e.2),
@@ -2769,10 +2844,13 @@ impl Archive {
             );
             policy.route_progress(&port)
         });
-        let stage_prog = policy_prog.unwrap_or_else(|| {
-            keys_i * 1000 + eff_stars * 20 + ddd * 10 + route_stage_bonus
-        });
-        let sub_prog = rc_bonus + coins_bonus + hold * 12 + near_star_bonus + boss_bonus + switch_bonus + count_bonus
+        // A `RoutePolicy` score replaces the packed one for every cell of the run.
+        let stage_prog = policy_prog
+            .map_or_else(|| pack_stage_prog(keys_i, eff_stars, ddd, route_stage_bonus), i64::from);
+        self.cells[i].stage_prog = stage_prog;
+        // Holding an object is NOT part of the sum: letting go is how throws and clips
+        // succeed, so it must not look like a regression (`lane_sig` separates the lanes).
+        let sub_prog = rc_bonus + coins_bonus + near_star_bonus + boss_bonus + switch_bonus + count_bonus
             + alt_bonus.max(speed_bonus + site_bonus);
         let g = &mut self.groups[group as usize];
         g.cells.push(i as u32);
@@ -2780,7 +2858,7 @@ impl Archive {
         // Only controllable (`!busy`) states advance a Stage's frontier progress:
         // star-dance exit frames inside a course must not let a finished course
         // outrank the hub (`Lobby`/`Basement`) at `stars + 1`!
-        let eff_prog = if busy { i32::MIN / 2 } else { stage_prog };
+        let eff_prog = if busy { BUSY_PROG } else { stage_prog };
         if !busy && stage_prog > g.max_prog {
             g.max_prog = stage_prog;
             // Fresh Beta posterior & novelty at the new star/key milestone so
@@ -2791,16 +2869,6 @@ impl Archive {
         }
         if !busy && stage_prog > self.global_max_prog {
             self.global_max_prog = stage_prog;
-        }
-        // Queue any new `busy` cell at or ahead of the frontier (star dance,
-        // save menu, key grab, unlock dialog, door cutscene, Bowser 3 ending)
-        // so PressThrough ALWAYS completes it and never silently drops it!
-        if busy && stage_prog >= self.global_max_prog {
-            if self.pending_busy.len() >= 256 {
-                let cells = &self.cells;
-                self.pending_busy.retain(|&bi| cells[bi as usize].visits == 0.0);
-            }
-            self.pending_busy.push(i as u32);
         }
         let lane_id = *g.lane_map.entry(sig).or_insert_with(|| {
             let id = g.lanes.len() as u32;
@@ -2816,8 +2884,89 @@ impl Archive {
         }
         self.cells[i].lane = lane_id;
         self.dirty_gpu.push(i as u32);
+        self.queue_busy(i);
         self.note_best(i);
         i
+    }
+
+    /// Queues a new or replaced `busy` cell at or ahead of the frontier (star dance,
+    /// save menu, key grab, unlock dialog, door cutscene, Bowser 3 ending) so
+    /// PressThrough completes it. A full queue first drops finished entries, then
+    /// the one with the lowest `stage_prog`.
+    fn queue_busy(&mut self, i: usize) {
+        let prog = self.cells[i].stage_prog;
+        if !self.cells[i].busy || prog < self.global_max_prog || self.pending_busy.contains(&(i as u32)) {
+            return;
+        }
+        if self.pending_busy.len() >= PENDING_BUSY_MAX {
+            let mut queue = std::mem::take(&mut self.pending_busy);
+            queue.retain(|&bi| {
+                let c = &self.cells[bi as usize];
+                c.busy && !c.pressed && !c.dominated && self.in_search_window(c.frames, 0, 0)
+            });
+            if queue.len() >= PENDING_BUSY_MAX {
+                let (pos, low) = (queue.iter().enumerate())
+                    .map(|(pos, &bi)| (pos, self.cells[bi as usize].stage_prog))
+                    .min_by_key(|&(_, p)| p)
+                    .unwrap();
+                if low <= prog {
+                    queue.remove(pos);
+                }
+            }
+            self.pending_busy = queue;
+            if self.pending_busy.len() >= PENDING_BUSY_MAX {
+                return;
+            }
+        }
+        self.pending_busy.push(i as u32);
+    }
+
+    /// The furthest queued `busy` cell that still needs a press-through and may be
+    /// expanded: not dominated, in the search window, not a trial goal already, and
+    /// not being pressed by another worker. The newest wins ties.
+    fn next_pending_busy(&self, from: u32, to: u32) -> Option<usize> {
+        let mut best: Option<(usize, i64)> = None;
+        for &bi in self.pending_busy.iter().rev() {
+            let c = &self.cells[bi as usize];
+            if c.busy
+                && !c.pressed
+                && !self.in_flight_busy.contains(&bi)
+                && best.is_none_or(|(_, p)| c.stage_prog > p)
+                && self.expandable(c, from, to)
+            {
+                best = Some((bi as usize, c.stage_prog));
+            }
+        }
+        best.map(|(i, _)| i)
+    }
+
+    /// Whether an expansion may start from `c`: not dominated, inside the search
+    /// window, and not a trial goal already.
+    fn expandable(&self, c: &Cell, from: u32, to: u32) -> bool {
+        !c.dominated
+            && self.in_search_window(c.frames, from, to)
+            && !self.trial_goal.is_some_and(|tg| {
+                tg.met_cell(&c.key, c.busy, c.pos, &self.cell_star_bits(c), c.coins, c.rng_seed, c.gt_mod64)
+            })
+    }
+
+    /// A worker starts (`true`) or ends pressing through the busy cell `i`.
+    pub(crate) fn set_in_flight_busy(&mut self, i: u32, on: bool) {
+        if on {
+            self.in_flight_busy.insert(i);
+        } else {
+            self.in_flight_busy.remove(&i);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_in_flight_busy(&self) -> bool {
+        !self.in_flight_busy.is_empty()
+    }
+
+    /// Forgets every in-flight press (no worker is running).
+    pub(crate) fn clear_in_flight_busy(&mut self) {
+        self.in_flight_busy.clear();
     }
 
     pub(crate) fn push_node(&mut self, f: &mut Found, frames: u32, parent: usize, inputs: &[GamePad], entered: bool) -> u32 {
@@ -3004,7 +3153,8 @@ impl Archive {
         };
         if let Some(tb) = self.trial_best {
             let c = &self.cells[tb];
-            if c.frames >= self.trial_from
+            if !c.dominated
+                && c.frames >= self.trial_from
                 && tg.met_cell(&c.key, c.busy, c.pos, &self.cell_star_bits(c), c.coins, c.rng_seed, c.gt_mod64)
             {
                 return Some(tb);
@@ -3024,9 +3174,9 @@ impl Archive {
 
     /// Adds a cell or replaces a slower one, as a new node under `parent` with
     /// `inputs`. Returns the cell's index if it changed, and whether it is new.
-    pub fn insert(&mut self, f: Found, frames: u32, parent: usize, inputs: &[GamePad], src: usize, entered: bool) -> Option<(usize, bool)> {
+    pub fn insert(&mut self, f: Found, frames: u32, parent: usize, inputs: &[GamePad], entered: bool) -> Option<(usize, bool)> {
         let riding = f.riding_harvest.then_some(f.coins);
-        let (i, added) = self.insert_cell(f, frames, parent, inputs, src, entered)?;
+        let (i, added) = self.insert_cell(f, frames, parent, inputs, entered)?;
         if let Some(coins) = riding {
             self.riding_cells.insert(i as u32, coins);
         } else if !added && !self.riding_cells.is_empty() {
@@ -3077,7 +3227,15 @@ impl Archive {
         best.map(|(i, _)| i)
     }
 
-    fn insert_cell(&mut self, mut f: Found, frames: u32, parent: usize, inputs: &[GamePad], src: usize, entered: bool) -> Option<(usize, bool)> {
+    /// Prior of cell `i` from the lane it is IN (not the lane it was reached from:
+    /// crossing into a new lane must not inherit the old one's saturated rate).
+    fn set_lane_prior(&mut self, i: usize, riding: bool) {
+        let m = self.lane_base_rate(self.cells[i].group as usize, self.cells[i].lane as usize);
+        let c = &mut self.cells[i];
+        (c.a0, c.b0) = cell_prior(m, riding);
+    }
+
+    fn insert_cell(&mut self, mut f: Found, frames: u32, parent: usize, inputs: &[GamePad], entered: bool) -> Option<(usize, bool)> {
         self.tag_trial_req_key(&mut f.key, &f.star_bits);
         if !self.route_policy_admits(&f) {
             return None;
@@ -3094,9 +3252,9 @@ impl Archive {
             return None;
         }
         let node = self.push_node(&mut f, frames, parent, inputs, entered);
-        let src_cell = &self.cells[src];
-        let m = self.lane_base_rate(src_cell.group as usize, src_cell.lane as usize);
-        let (a0, b0) = cell_prior(m, f.riding_harvest);
+        let riding = f.riding_harvest;
+        // Unknown lane until the cell is in it: see `set_lane_prior`.
+        let (a0, b0) = cell_prior(LANE_RATE_UNKNOWN, riding);
         if let Some(coins) = self.coin_pareto_val(&f.key) {
             let bucket = self.find_pareto_bucket(&f.key);
             let mut same_coin_idx = None;
@@ -3122,13 +3280,18 @@ impl Archive {
                 self.record_backup(i, node);
                 let star_set = self.intern_star_bits(f.star_bits);
                 let c = &mut self.cells[i];
+                debug_assert!(frames < c.frames, "a replacement must be faster: {frames} vs {}", c.frames);
                 let old = std::mem::replace(&mut c.node, node);
-                (c.frames, c.a0, c.b0, c.pos, c.busy) = (frames, a0, b0, f.pos, f.busy);
+                (c.frames, c.pos, c.busy) = (frames, f.pos, f.busy);
                 (c.wedges, c.lava_boost, c.dominated, c.coins) = (f.wedges, f.lava_boost, false, coins);
+                (c.thinned, c.pressed) = (false, false);
                 (c.star_set, c.caps, c.ttc_speed, c.act, c.rng_seed, c.gt_mod64) = (star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_mod64);
                 c.fight_phase = f.fight_phase;
                 c.visits *= RESET;
                 c.succ *= RESET;
+                c.snaps *= RESET;
+                self.set_lane_prior(i, riding);
+                self.queue_busy(i);
                 self.dirty_gpu.push(i as u32);
                 self.pending_free.push(old);
                 self.replaced += 1;
@@ -3138,8 +3301,9 @@ impl Archive {
                 let g = &mut self.groups[self.cells[i].group as usize];
                 g.best_frames = g.best_frames.min(frames);
                 self.note_best(i);
-                self.thin_coin_pareto(&f.key, damaged);
+                // Before thinning, which spares `trial_best`.
                 self.maybe_update_trial_best(i);
+                self.thin_coin_pareto(&f.key, damaged);
                 if let Some(sb) = &self.striped {
                     sb.record_cell(&self.cells[i].key, frames, coins, damaged);
                 }
@@ -3148,8 +3312,9 @@ impl Archive {
             let key_copy = f.key.clone();
             let star_set = self.intern_star_bits(f.star_bits);
             let added = self.add_cell(f.key.into(), node, frames, a0, b0, f.group, f.busy, f.pos, f.wedges, f.lava_boost, star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_mod64, f.fight_phase);
-            self.thin_coin_pareto(&key_copy, damaged);
+            self.set_lane_prior(added, riding);
             self.maybe_update_trial_best(added);
+            self.thin_coin_pareto(&key_copy, damaged);
             if let Some(sb) = &self.striped {
                 sb.record_cell(&self.cells[added].key, frames, coins, damaged);
             }
@@ -3174,13 +3339,18 @@ impl Archive {
             self.record_backup(i, node);
             let star_set = self.intern_star_bits(f.star_bits);
             let c = &mut self.cells[i];
+            debug_assert!(frames < c.frames, "a replacement must be faster: {frames} vs {}", c.frames);
             let old = std::mem::replace(&mut c.node, node);
-            (c.frames, c.a0, c.b0, c.pos, c.busy) = (frames, a0, b0, f.pos, f.busy);
+            (c.frames, c.pos, c.busy) = (frames, f.pos, f.busy);
             (c.wedges, c.lava_boost, c.dominated) = (f.wedges, f.lava_boost, false);
+            (c.thinned, c.pressed) = (false, false);
             (c.star_set, c.caps, c.ttc_speed, c.act, c.rng_seed, c.gt_mod64) = (star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_mod64);
             c.fight_phase = f.fight_phase;
             c.visits *= RESET;
             c.succ *= RESET;
+            c.snaps *= RESET;
+            self.set_lane_prior(i, riding);
+            self.queue_busy(i);
             self.dirty_gpu.push(i as u32);
             self.pending_free.push(old);
             self.replaced += 1;
@@ -3198,6 +3368,7 @@ impl Archive {
         }
         let star_set = self.intern_star_bits(f.star_bits);
         let added = self.add_cell(f.key.into(), node, frames, a0, b0, f.group, f.busy, f.pos, f.wedges, f.lava_boost, star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_mod64, f.fight_phase);
+        self.set_lane_prior(added, riding);
         self.maybe_update_trial_best(added);
         if let Some(sb) = &self.striped {
             sb.record_cell(&self.cells[added].key, frames, self.cells[added].coins, damaged);
@@ -3233,7 +3404,7 @@ impl Archive {
     ///   `cells[src]`, preventing partial-batch drops or lost credit.
     /// - Credits `src` ONCE for the combined batch result.
     pub fn merge_batch(&mut self, src: usize, parts: Vec<Rollout>) -> Option<Merged> {
-        self.merge_batch_inner(src, parts, true)
+        self.merge_batch_inner(src, src, parts, true, true)
     }
 
     /// Like [`Archive::merge_batch`], but for GA-fallback pellets (0 eligible
@@ -3241,18 +3412,33 @@ impl Archive {
     /// milestone advances, without letting empty-space fallback novelty inflate
     /// the source lane's Thompson posterior above directive-bearing Lens lanes.
     pub fn merge_batch_fallback(&mut self, src: usize, parts: Vec<Rollout>) -> Option<Merged> {
-        self.merge_batch_inner(src, parts, false)
+        self.merge_batch_inner(src, src, parts, false, true)
     }
 
-    fn merge_batch_inner(&mut self, src: usize, parts: Vec<Rollout>, lane_novelty: bool) -> Option<Merged> {
+    /// [`Archive::merge_batch`] for an expansion that didn't simply run from the cell
+    /// the selector picked:
+    /// - `selected`: the cell Thompson sampling picked, which gets the visit and the
+    ///   outcome. A directive snap may have run the expansion from another cell, `src`;
+    ///   crediting that one would leave the sampled arm's posterior unchanged forever.
+    /// - `detached`: the rollouts start at a node below `src` on purpose
+    ///   (`ShellRejumpSeed`), so `node != cells[src].node` doesn't make them stale.
+    pub(crate) fn merge_batch_for(&mut self, selected: usize, src: usize, parts: Vec<Rollout>, detached: bool) -> Option<Merged> {
+        let m = self.merge_batch_inner(selected, src, parts, true, !detached)?;
+        if selected != src {
+            self.cells[src].snaps += 1.0;
+        }
+        Some(m)
+    }
+
+    fn merge_batch_inner(&mut self, selected: usize, src: usize, parts: Vec<Rollout>, lane_novelty: bool, at_cell: bool) -> Option<Merged> {
         if parts.is_empty() {
             let m = Merged::default();
-            self.credit_inner(src, &m, lane_novelty);
+            self.credit_inner(selected, &m, lane_novelty);
             return Some(m);
         }
         if self.drop_stale {
             let cur_node = self.cells[src].node as usize;
-            if parts.iter().any(|p| p.src != src || p.node != cur_node) {
+            if parts.iter().any(|p| p.src != src || (at_cell && p.node != cur_node)) {
                 self.stale += 1;
                 return None;
             }
@@ -3262,7 +3448,7 @@ impl Archive {
             let m = self.merge_part_unchecked(r);
             total.add(&m);
         }
-        self.credit_inner(src, &total, lane_novelty);
+        self.credit_inner(selected, &total, lane_novelty);
         Some(total)
     }
 
@@ -3298,7 +3484,7 @@ impl Archive {
             if !self.admits_time(f.group, frames, entry_frames) {
                 continue;
             }
-            if let Some((i, added)) = self.insert(f, frames, parent, &r.inputs[start..=t], r.src, entered) {
+            if let Some((i, added)) = self.insert(f, frames, parent, &r.inputs[start..=t], entered) {
                 (parent, start, entered) = (self.nodes.len() - 1, t + 1, false);
                 let src_cell = &self.cells[r.src];
                 let dst_cell = &self.cells[i];
@@ -3364,6 +3550,7 @@ impl Archive {
         let c = &mut self.cells[src];
         c.visits += 1.0;
         c.succ += cell_hit;
+        c.pressed |= c.busy;
         self.dirty_gpu.push(src as u32);
         let g = &mut self.groups[src_group];
         if g.visits >= DISCOUNT_AT {
@@ -3470,7 +3657,7 @@ impl Archive {
         self.groups.get(group)
             .and_then(|g| g.lanes.get(lane))
             .filter(|l| l.visits >= 8.0)
-            .map_or(0.25, |l| (l.succ / l.visits).clamp(0.05, 0.50))
+            .map_or(LANE_RATE_UNKNOWN, |l| (l.succ / l.visits).clamp(0.05, 0.50))
     }
 
     /// Local replay frames eligible to start an expansion. The route end is
@@ -3486,28 +3673,13 @@ impl Archive {
     /// is finite, spreads 75% of Thompson sampling across ALL active cells in
     /// `[trial_from .. trial_cap)` so the entire segment tightens continuously!
     pub fn select_trial(&self, rng: &mut impl Rng, k: usize, frontier_bias: f64, from: u32, to: u32) -> Option<usize> {
-        let goal = self.trial_goal;
-        let ok = |c: &Cell| {
-            !c.dominated
-                && self.in_search_window(c.frames, from, to)
-                && !goal.is_some_and(|tg| tg.met_cell(&c.key, c.busy, c.pos, &self.cell_star_bits(c), c.coins, c.rng_seed, c.gt_mod64))
-        };
-        // Press through any unvisited busy cell in [lo .. hi).
-        if !self.pending_busy.is_empty() && rng.random_bool(0.35) {
-            let mut best_bi: Option<(usize, i32)> = None;
-            for &bi in self.pending_busy.iter().rev() {
-                let c = &self.cells[bi as usize];
-                if c.visits == 0.0 && ok(c) {
-                    let (ky, st) = crate::speed::progress(c);
-                    let p = ky.unwrap_or(0) as i32 * 1000 + st.unwrap_or(0) as i32 * 20;
-                    if best_bi.is_none_or(|(_, bp)| p > bp) {
-                        best_bi = Some((bi as usize, p));
-                    }
-                }
-            }
-            if let Some((bi, _)) = best_bi {
-                return Some(bi);
-            }
+        let ok = |c: &Cell| self.expandable(c, from, to);
+        // Press through any unpressed busy cell in [lo .. hi).
+        if !self.pending_busy.is_empty()
+            && rng.random_bool(0.35)
+            && let Some(bi) = self.next_pending_busy(from, to)
+        {
+            return Some(bi);
         }
         // Once we have a first goal hit, mix 35% flat window Thompson with 65%
         // 3-level Group -> Lane (Lens) -> Cell Thompson so Lens-level bandits stay active!
@@ -3541,7 +3713,7 @@ impl Archive {
         }
         // Otherwise sample via frontier, retrying up to 16 times to land in [lo .. hi).
         for _ in 0..16 {
-            let i = self.select_with_frontier(rng, k, frontier_bias);
+            let i = self.select_frontier_in(rng, k, frontier_bias, from, to);
             if ok(&self.cells[i]) {
                 return Some(i);
             }
@@ -3568,6 +3740,12 @@ impl Archive {
     /// groups (highest `rank` + highest `(keys, stars)` buckets within them) so
     /// multi-star campaigns advance steadily instead of stalling in early stages.
     pub fn select_with_frontier(&self, rng: &mut impl Rng, k: usize, frontier_bias: f64) -> usize {
+        self.select_frontier_in(rng, k, frontier_bias, 0, 0)
+    }
+
+    /// [`Archive::select_with_frontier`] whose busy press-throughs stay inside the local
+    /// window `from..=to` (`to == 0`: open), so they can't use up `select_trial`'s retries.
+    pub(crate) fn select_frontier_in(&self, rng: &mut impl Rng, k: usize, frontier_bias: f64, from: u32, to: u32) -> usize {
         let mut best = (0, f32::NEG_INFINITY);
         let mut consider = |i: usize, bonus: f32, rng: &mut _| {
             let c = &self.cells[i];
@@ -3591,29 +3769,19 @@ impl Archive {
         }
         let use_frontier = frontier_bias > 0.0 && rng.random_bool(frontier_bias);
         if use_frontier {
-            // Immediately press through any unvisited frontier busy cell (e.g. star dance,
+            // Immediately press through any unpressed frontier busy cell (e.g. star dance,
             // save menu, key dance, door transition) preferring the highest-progress one!
-            if !self.pending_busy.is_empty() && rng.random_bool(0.50) {
-                let mut best_bi: Option<(usize, i32)> = None;
-                for &bi in self.pending_busy.iter().rev() {
-                    let c = &self.cells[bi as usize];
-                    if c.visits == 0.0 {
-                        let (ky, st) = crate::speed::progress(c);
-                        let p = ky.unwrap_or(0) as i32 * 1000 + st.unwrap_or(0) as i32 * 20;
-                        if best_bi.is_none_or(|(_, bp)| p > bp) {
-                            best_bi = Some((bi as usize, p));
-                        }
-                    }
-                }
-                if let Some((bi, _)) = best_bi {
-                    return bi;
-                }
+            if !self.pending_busy.is_empty()
+                && rng.random_bool(0.50)
+                && let Some(bi) = self.next_pending_busy(from, to)
+            {
+                return bi;
             }
             // Rank active Stage groups by `(stage_max_prog, route_rank)` so once a
             // course exits back to Lobby/Basement with `stars + 1` or `keys + 1`,
             // the hub automatically jumps ahead of finished courses, and entering
             // the next course at `stars + 1` immediately becomes the #1 frontier!
-            let mut active: Vec<(usize, i32, u16)> = (self.groups.iter().enumerate())
+            let mut active: Vec<(usize, i64, u16)> = (self.groups.iter().enumerate())
                 .filter(|(i, g)| *i > 0 && !g.cells.is_empty())
                 .map(|(i, g)| (i, g.max_prog, self.rank[i]))
                 .collect();
@@ -4480,8 +4648,8 @@ mod tests {
         merge_one(&mut a, mk_found(k.clone(), 10, 1, [0; 3], 8, false));
         let ci = a.find(&k).unwrap();
         let li = a.cells[ci].lane as usize;
-        // eff_stars must NOT be capped at 15: 1*1000 + 40*20 + 0 + 25 = 1825.
-        assert_eq!(a.groups[1].lanes[li].prog, 1825);
+        // eff_stars must NOT be capped at 15.
+        assert_eq!(a.groups[1].lanes[li].prog, pack_stage_prog(1, 40, 0, 25));
         // rc_bonus (6*5=30) + coins_bonus (7*4=28) = 58.
         assert_eq!(a.groups[1].lanes[li].sub_prog, 58);
         assert_eq!(a.cells[ci].coins, 7);
@@ -5027,7 +5195,7 @@ mod v98_riding_harvest_tests {
             ..Default::default()
         };
         let parent_node = a.cells[src].node as usize;
-        let (child_id, _) = a.insert(found, 110, parent_node, &[sm64_binds::GamePad::default()], src, false).unwrap();
+        let (child_id, _) = a.insert(found, 110, parent_node, &[sm64_binds::GamePad::default()], false).unwrap();
 
         let child = &a.cells[child_id];
         let child_p = child.p();
@@ -5043,5 +5211,347 @@ mod v98_riding_harvest_tests {
 
         a.groups[group_idx].lanes[lane_idx].succ = 0.1;
         assert!(a.lane_base_rate(group_idx, lane_idx) >= 0.05 - 1e-6);
+    }
+}
+
+/// Regression tests of the core audit's P0 findings.
+#[cfg(test)]
+mod p0_tests {
+    use super::tests::dummy_save;
+    use super::*;
+    use rand::SeedableRng;
+    use rand::rngs::SmallRng;
+
+    fn found(key: Vec<Entry>, group: u16) -> Found {
+        Found { key, group, wedges: 8, ..Default::default() }
+    }
+
+    fn busy(key: Vec<Entry>, group: u16) -> Found {
+        Found { busy: true, ..found(key, group) }
+    }
+
+    /// Inserts `f` at `frames` from power-on; the cell's index.
+    fn put(a: &mut Archive, f: Found, frames: u32) -> usize {
+        a.insert(f, frames, 0, &vec![GamePad::default(); frames as usize], false).expect("wanted").0
+    }
+
+    fn rollout(a: &Archive, src: usize, node: usize, found: Vec<Found>) -> Rollout {
+        let frames = a.nodes[node].frames;
+        Rollout { src, node, frames, p: 0.5, inputs: vec![GamePad::default(); 8], found }
+    }
+
+    /// Groups 1 and 2 are Stages with these `stage_bonus`es.
+    fn two_stages(bonus: [i32; 2]) -> Archive {
+        let s = dummy_save();
+        Archive::new(&s, &s, vec![(0, 0, 0)], 0)
+            .with_groups(vec![0, 1, 2], true)
+            .with_milestone_masks(
+                vec![0; 3], vec![], vec![], vec![], vec![false, true, true], vec![], vec![],
+                vec![None, Some(bonus[0]), Some(bonus[1])],
+            )
+    }
+
+    #[test]
+    fn stage_prog_is_lexicographic_so_a_bonus_never_outranks_a_star() {
+        // TTC (bonus 76) at 50 stars, then the hub (bonus 54) with TTC's star collected.
+        let mut a = two_stages([76, 54]);
+        put(&mut a, found(vec![(0, 1, 2), (0, 2, 50), (1, 0, 1)], 1), 100);
+        put(&mut a, found(vec![(0, 1, 2), (0, 2, 51), (2, 0, 1)], 2), 200);
+        assert!(a.groups[2].max_prog > a.groups[1].max_prog);
+        assert_eq!(a.global_max_prog, a.groups[2].max_prog);
+        let mut rng = SmallRng::seed_from_u64(1);
+        let hub = (0..1000).filter(|_| a.cells[a.select_with_frontier(&mut rng, 4, 1.0)].group == 2).count();
+        assert!(hub > 650, "the 51-star hub is the frontier: {hub}");
+
+        // Each field outranks everything below it, whatever the atlas declares.
+        let p = pack_stage_prog;
+        assert!(p(1, 0, 0, 0) > p(0, 120, 1, i32::MAX));
+        assert!(p(2, 51, 0, 0) > p(2, 50, 1, 5000));
+        assert!(p(2, 50, 1, 0) > p(2, 50, 0, i32::MAX));
+        assert!(p(2, 50, 0, 5000) > p(2, 50, 0, 1000) && p(2, 50, 0, 77) > p(2, 50, 0, 76));
+        assert!(p(0, 0, 0, -5) == p(0, 0, 0, 0) && p(0, 0, 0, 0) > BUSY_PROG);
+    }
+
+    #[test]
+    fn a_landed_throw_is_not_a_sub_prog_regression() {
+        let s = dummy_save();
+        // obj 1 = Stage, obj 2 = Boss (field 4 = HP). Root field 5 = holding.
+        let mut a = Archive::new(&s, &s, vec![(0, 0, 0)], 0)
+            .with_groups(vec![0, 1, 1], true)
+            .with_milestone_masks(
+                vec![0, 0, 1 << 4], vec![], vec![false, false, true], vec![], vec![false, true, false], vec![],
+                vec![None; 3], vec![None, Some(10), None],
+            );
+        // Grab at HP 3, hit, grab at HP 2, hit, grab at HP 1, kill.
+        let lanes: Vec<(i32, u32)> = [(1, 3), (0, 2), (1, 2), (0, 1), (1, 1), (0, 0)]
+            .into_iter()
+            .enumerate()
+            .map(|(i, (hold, hp))| {
+                let c = put(&mut a, found(vec![(0, 0, 34 << 8 | 1), (0, 5, hold), (1, 0, i as i32), (2, 4, hp)], 1), 10 + i as u32);
+                (a.groups[1].lanes[a.cells[c].lane as usize].sub_prog, a.cells[c].lane)
+            })
+            .collect();
+        assert!(lanes.windows(2).all(|w| w[1].0 >= w[0].0), "the fight must never score backwards: {lanes:?}");
+        assert!(lanes[1].0 > lanes[0].0, "a hit beats the hold that set it up: {lanes:?}");
+        assert_ne!(lanes[1].1, lanes[2].1, "holding is still a lane of its own");
+    }
+
+    #[test]
+    fn shell_seed_rollouts_from_a_child_node_merge_instead_of_going_stale() {
+        let mut a = two_stages([0, 0]);
+        let src = put(&mut a, found(vec![(0, 0, 1)], 1), 10);
+        // As `populate_shell_landing_seeds`: the landing state is a node below the cell's.
+        let child = a.push_node(&mut Found::default(), 15, a.cells[src].node as usize, &[GamePad::default(); 5], false) as usize;
+        assert_ne!(a.cells[src].node as usize, child);
+
+        let new = |x| vec![found(vec![(0, 0, x)], 1)];
+        let parts = vec![rollout(&a, src, child, new(2))];
+        let m = a.merge_batch_for(src, src, parts, true).expect("a detached anchor is not stale");
+        assert_eq!((m.added, a.stale, a.cells[src].visits), (1, 0, 1.0));
+        let c = a.find(&[(0, 0, 2)]).expect("its cell is in the archive");
+        assert_eq!((a.cells[c].frames, a.nodes[a.cells[c].node as usize].parent), (16, child as i32));
+
+        // Any other job from a node the cell no longer holds is still stale.
+        let parts = vec![rollout(&a, src, child, new(3))];
+        assert!(a.merge_batch_for(src, src, parts, false).is_none());
+        assert_eq!(a.stale, 1);
+        assert!(a.find(&[(0, 0, 3)]).is_none());
+    }
+
+    /// Obj 1 is a `key_coin_pareto` Stage, as `(coins, frames)` states of one bucket.
+    fn coin_stage() -> Archive {
+        let s = dummy_save();
+        Archive::new(&s, &s, vec![(0, 0, 0)], 0)
+            .with_groups(vec![0, 1], true)
+            .with_milestone_masks(
+                vec![0; 2], vec![], vec![], vec![], vec![false, true], vec![], vec![], vec![None, Some(10)],
+            )
+    }
+
+    fn coins(c: i32) -> Vec<Entry> {
+        vec![(0, 0, 9 << 8 | 1), (1, 0, 7), (1, 9, c)]
+    }
+
+    #[test]
+    fn a_thinned_coin_pareto_point_never_returns_slower() {
+        let mut a = coin_stage();
+        let sb = a.attach_striped_buckets();
+        for i in 1..=COIN_PARETO_MAX as i32 {
+            put(&mut a, found(coins(i * 10), 1), 80 + 20 * i as u32);
+        }
+        a.take_dirty_gpu();
+        let i = COIN_PARETO_MAX as i32 + 1;
+        put(&mut a, found(coins(i * 10), 1), 80 + 20 * i as u32);
+        let victim = a.cells.iter().position(|c| c.thinned).expect("one point over the width is thinned");
+        let (c, f, node) = (a.cells[victim].coins as i32, a.cells[victim].frames, a.cells[victim].node);
+        assert!(a.cells[victim].dominated);
+        assert!(a.take_dirty_gpu().1.contains(&(victim as u32)), "the GPU table must drop the victim");
+
+        // Slower (or equal) than the thinned point: refused here and by the workers' index,
+        // live or rebuilt, and never an improvement.
+        for slower in [f, f + 10] {
+            assert!(!a.wanted_tier(&coins(c), slower, false));
+            assert!(!sb.wanted_tier(&coins(c), slower, false));
+            assert!(a.insert(found(coins(c), 1), slower, 0, &[], false).is_none());
+        }
+        assert_eq!((a.cells[victim].frames, a.cells[victim].node, a.replaced), (f, node, 0));
+        a.detach_striped_buckets();
+        let rebuilt = a.attach_striped_buckets();
+        assert!(!rebuilt.wanted_tier(&coins(c), f + 10, false));
+
+        // Faster: a real improvement, in the same slot, and no longer a tombstone.
+        assert!(a.wanted_tier(&coins(c), f - 5, false) && rebuilt.wanted_tier(&coins(c), f - 5, false));
+        let (i, added) = a.insert(found(coins(c), 1), f - 5, 0, &[], false).unwrap();
+        assert_eq!((i, added, a.cells[i].frames, a.replaced), (victim, false, f - 5, 1));
+    }
+
+    #[test]
+    fn find_tiers_looks_in_the_coin_pareto_bucket() {
+        let mut a = coin_stage();
+        let h = put(&mut a, found(coins(30), 1), 50);
+        let d = put(&mut a, Found { wedges: 3, ..found(coins(30), 1) }, 40);
+        assert_eq!(a.find_tiers(&coins(30)), (Some(h), Some(d)));
+        assert_eq!(a.find_tiers(&coins(20)), (None, None), "exact coins");
+        assert!(!a.unvisited_bonus_eligible(&a.cells[d]), "it has a healthy sibling");
+    }
+
+    #[test]
+    fn thinning_spares_the_trial_best() {
+        let mut a = coin_stage();
+        for i in 1..=COIN_PARETO_MAX as i32 {
+            put(&mut a, found(coins(i * 10), 1), 80 + 20 * i as u32);
+        }
+        // The point that goes next (first of the equal gaps).
+        a.trial_best = a.find_tier(&coins(20), false);
+        let i = COIN_PARETO_MAX as i32 + 1;
+        put(&mut a, found(coins(i * 10), 1), 80 + 20 * i as u32);
+        assert!(a.cells.iter().any(|c| c.thinned));
+        assert!(!a.cells[a.trial_best.unwrap()].dominated);
+    }
+
+    #[test]
+    fn a_faster_busy_cell_is_pressed_through_again() {
+        let mut a = two_stages([0, 0]);
+        put(&mut a, found(vec![(0, 0, 1), (0, 2, 5)], 1), 10);
+        let dance = vec![(0, 0, 1), (0, 2, 6)];
+        let b = put(&mut a, busy(dance.clone(), 1), 100);
+        assert_eq!(a.next_pending_busy(0, 0), Some(b));
+        // Another worker has it.
+        a.set_in_flight_busy(b as u32, true);
+        assert_eq!(a.next_pending_busy(0, 0), None, "one press at a time");
+        a.set_in_flight_busy(b as u32, false);
+        // Pressed through.
+        let parts = vec![rollout(&a, b, a.cells[b].node as usize, vec![])];
+        a.merge_batch(b, parts).unwrap();
+        assert!(a.cells[b].pressed);
+        assert_eq!(a.next_pending_busy(0, 0), None);
+        // A faster star dance: `visits` keeps a quarter, but it needs its own press.
+        assert_eq!(put(&mut a, busy(dance, 1), 90), b);
+        assert!(a.cells[b].visits > 0.0 && !a.cells[b].pressed);
+        assert_eq!(a.next_pending_busy(0, 0), Some(b));
+        assert_eq!(a.pending_busy.iter().filter(|&&i| i == b as u32).count(), 1);
+        let mut rng = SmallRng::seed_from_u64(3);
+        let picks = (0..1000).filter(|_| a.select_with_frontier(&mut rng, 4, 1.0) == b).count();
+        assert!(picks > 400, "{picks}");
+    }
+
+    #[test]
+    fn busy_cells_out_of_the_window_or_at_the_goal_do_not_hijack_trials() {
+        let mut a = two_stages([0, 0]);
+        let ok = put(&mut a, found(vec![(0, 0, 1), (0, 2, 5)], 1), 100);
+        let early = put(&mut a, busy(vec![(0, 0, 1), (0, 2, 7)], 1), 50);
+        let mut rng = SmallRng::seed_from_u64(4);
+        assert_eq!(a.next_pending_busy(0, 0), Some(early), "no trial yet");
+        assert_eq!(a.next_pending_busy(60, 0), None, "outside the local window");
+        a.trial_from = 60;
+        assert_eq!(a.next_pending_busy(0, 0), None, "before the trial");
+        for _ in 0..200 {
+            assert_eq!(a.select_trial(&mut rng, 4, 1.0, 0, 0), Some(ok));
+        }
+        // A busy star grab that already meets the goal ends the trial: nothing to press.
+        let goal = put(&mut a, busy(vec![(0, 0, 1), (0, 2, 8)], 1), 120);
+        assert_eq!(a.next_pending_busy(0, 0), Some(goal));
+        a.trial_goal = Some(crate::config::TrialGoal::parse("stars:8").unwrap());
+        assert_eq!(a.next_pending_busy(0, 0), None);
+        // Dominated.
+        a.trial_goal = None;
+        a.cells[goal].dominated = true;
+        assert_eq!(a.next_pending_busy(0, 0), None);
+    }
+
+    #[test]
+    fn the_busy_queue_is_bounded_and_drops_the_lowest_progress() {
+        let mut a = two_stages([0, 0]);
+        let first = put(&mut a, busy(vec![(0, 0, 0), (0, 2, 1)], 1), 10);
+        for i in 1..PENDING_BUSY_MAX as i32 + 50 {
+            put(&mut a, busy(vec![(0, 0, i), (0, 2, 2)], 1), 10);
+        }
+        assert_eq!(a.pending_busy.len(), PENDING_BUSY_MAX);
+        assert!(!a.pending_busy.contains(&(first as u32)), "the 1-star entry goes first");
+        let last = a.cells.len() - 1;
+        assert_eq!(a.next_pending_busy(0, 0), Some(last), "new entries still get in");
+        // Less progress than everything queued: not worth an eviction.
+        let low = put(&mut a, busy(vec![(0, 0, -1), (0, 2, 1)], 1), 10);
+        assert!(!a.pending_busy.contains(&(low as u32)));
+    }
+
+    #[test]
+    fn a_dead_singleton_lane_loses_its_rarity_bonus() {
+        let mut dead = Lane::new(0, 0);
+        dead.cells = vec![0];
+        let fresh = {
+            let mut l = Lane::new(0, 0);
+            l.cells = vec![0];
+            l
+        };
+        dead.visits = 200.0;
+        let mut healthy = Lane::new(0, 0);
+        healthy.cells = (0..100).collect();
+        (healthy.visits, healthy.succ) = (200.0, 60.0);
+        let mut rng = SmallRng::seed_from_u64(7);
+        for _ in 0..2000 {
+            assert!(dead.sample(&mut rng) < healthy.sample(&mut rng));
+            assert!(fresh.sample(&mut rng) >= 0.25, "a new milestone keeps the whole bonus");
+        }
+    }
+
+    #[test]
+    fn fresh_like_keeps_the_route_policy() {
+        let policy = crate::route_graph::AllowedSubsets::default().with_allowed_zones([7]);
+        let mut a = two_stages([0, 0]);
+        a.set_route_policy(Some(Arc::new(policy)));
+        a.drop_stale = false;
+        let s = dummy_save();
+        let mut b = a.fresh_like(&s, &s, vec![(0, 0, 0)], 0);
+        assert!(!b.drop_stale);
+        assert!(b.insert(Found { zone: 7, ..found(vec![(0, 2, 9)], 1) }, 5, 0, &[], false).is_some());
+        assert!(b.insert(Found { zone: 8, ..found(vec![(0, 2, 8)], 1) }, 5, 0, &[], false).is_none(), "still gated");
+    }
+
+    #[test]
+    fn verified_trial_best_is_never_a_dominated_cell() {
+        let mut a = two_stages([0, 0]);
+        a.trial_goal = Some(crate::config::TrialGoal::parse("stars:5").unwrap());
+        let slow = put(&mut a, Found { wedges: 3, ..found(vec![(0, 2, 5), (1, 0, 1)], 1) }, 50);
+        assert_eq!(a.verified_trial_best(), Some(slow));
+        // Same frame, healthy: dominates it without beating `trial_cap`.
+        let best = put(&mut a, found(vec![(0, 2, 5), (1, 0, 1)], 1), 50);
+        assert!(a.cells[slow].dominated && a.trial_best == Some(slow));
+        assert_eq!(a.verified_trial_best(), Some(best));
+    }
+
+    #[test]
+    fn new_cells_take_their_prior_from_the_lane_they_land_in() {
+        // Root field 3 separates the lanes.
+        let mut a = two_stages([0, 0]);
+        a.milestone_masks[0] = 1 << 3;
+        let key = |lane, x| vec![(0, 0, x), (0, 3, lane)];
+        let src = put(&mut a, found(key(0, 0), 1), 10);
+        let l0 = a.cells[src].lane as usize;
+        (a.groups[1].lanes[l0].visits, a.groups[1].lanes[l0].succ) = (50.0, 1.0);
+        let from_src = |a: &mut Archive, key: Vec<Entry>| {
+            let parts = vec![rollout(a, src, a.cells[src].node as usize, vec![found(key.clone(), 1)])];
+            a.merge_batch(src, parts).unwrap();
+            a.find(&key).unwrap()
+        };
+        let prior = |a: &Archive, i: usize| a.cells[i].a0 / (a.cells[i].a0 + a.cells[i].b0);
+        let first = from_src(&mut a, key(1, 1));
+        assert!((prior(&a, first) - LANE_RATE_UNKNOWN).abs() < 1e-6, "a new lane starts at the default, not at 0.05");
+        let l1 = a.cells[first].lane as usize;
+        (a.groups[1].lanes[l1].visits, a.groups[1].lanes[l1].succ) = (50.0, 20.0);
+        let second = from_src(&mut a, key(1, 2));
+        assert!((prior(&a, second) - 0.4).abs() < 1e-6, "{}", prior(&a, second));
+    }
+
+    #[test]
+    fn a_snapped_expansion_credits_the_cell_thompson_selected() {
+        let mut a = two_stages([0, 0]);
+        let selected: Vec<usize> = (1..=4).map(|x| put(&mut a, found(vec![(0, 0, x)], 1), 10)).collect();
+        let near = put(&mut a, found(vec![(0, 0, 99)], 1), 10);
+        for job in 0..100 {
+            let hit = (job % 4 == 0).then(|| found(vec![(0, 0, 1000 + job)], 1));
+            let parts = vec![rollout(&a, near, a.cells[near].node as usize, hit.into_iter().collect())];
+            a.merge_batch_for(selected[job as usize % 4], near, parts, false).unwrap();
+        }
+        let visits: f32 = selected.iter().map(|&i| a.cells[i].visits).sum();
+        assert_eq!(visits, 100.0, "one visit per job, all on sampled arms");
+        assert_eq!(a.cells[selected[0]].succ, 25.0, "with the outcome of the snapped run");
+        assert_eq!(a.cells[selected[1]].succ, 0.0);
+        assert_eq!((a.cells[near].visits, a.cells[near].succ), (0.0, 0.0), "it won no draw");
+        assert_eq!(a.cells[near].snaps, 100.0, "but the next snaps spread away from it");
+    }
+
+    #[test]
+    fn snaps_push_the_next_snap_to_another_cell() {
+        let mut a = two_stages([0, 0]);
+        let at = |x: i16| Found { pos: [x, 0, 0], ..found(vec![(0, 0, 1 + x as i32)], 1) };
+        let src = put(&mut a, at(5000), 10);
+        let near = put(&mut a, at(0), 10);
+        let next = put(&mut a, at(300), 10);
+        let mut rng = SmallRng::seed_from_u64(9);
+        let mut snap = |a: &Archive| a.find_snap_candidate(src, "Star::Collect", [0.0; 3], false, false, 9, 0, 0, &mut rng);
+        assert_eq!(snap(&a), Some(near));
+        a.cells[near].snaps = 3.0;
+        assert_eq!(snap(&a), Some(next));
     }
 }
