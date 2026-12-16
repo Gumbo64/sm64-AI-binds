@@ -2218,11 +2218,19 @@ def agents_md_drift():
     """Problems with the two AGENTS.md copies (sm64-combined/ and sm64-AI-binds/, separate git
     repos): they must be byte-identical and each dir's CLAUDE.md must be a symlink to AGENTS.md."""
     problems = []
-    # Isolated slot worktrees are nested inside the canonical checkout.
-    # The two synchronized copies belong to that checkout and its parent.
-    binds = next((parent for parent in Path(BASE_DIR).parents
-                  if parent.name == "sm64-AI-binds" and parent.parent.name == "sm64-combined"),
-                 Path(AI_BINDS_DIR))
+    # A linked worktree can be anywhere. Git reports the main checkout's
+    # .git directory relative to the command's cwd or as an absolute path.
+    binds = Path(AI_BINDS_DIR)
+    try:
+        common = subprocess.check_output(
+            ["git", "rev-parse", "--git-common-dir"], cwd=binds, text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+    except (OSError, subprocess.CalledProcessError):
+        # Source snapshots without Git still have the two local docs to check.
+        pass
+    else:
+        binds = (binds / common).resolve().parent
     combined = binds.parent
     a = combined / "AGENTS.md"
     b = binds / "AGENTS.md"

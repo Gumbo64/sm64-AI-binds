@@ -5,6 +5,8 @@ import tempfile
 import time
 import types
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 THIS = os.path.dirname(os.path.abspath(__file__))
 if THIS not in sys.path:
@@ -18,6 +20,29 @@ def _write(path, nbytes):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "wb") as f:
         f.write(b"x" * nbytes)
+
+
+class AgentsDriftTest(unittest.TestCase):
+    def test_main_and_external_worktree_check_the_same_docs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp) / "workspace"
+            main = workspace / "repo"
+            linked = Path(tmp) / "external"
+            (main / ".git").mkdir(parents=True)
+            for directory in (workspace, main):
+                (directory / "AGENTS.md").write_text("same")
+                (directory / "CLAUDE.md").symlink_to("AGENTS.md")
+            for checkout, common in [(main, ".git"), (linked, str(main / ".git"))]:
+                with patch.object(vc, "AI_BINDS_DIR", str(checkout)), patch.object(
+                    vc.subprocess, "check_output", return_value=common + "\n"
+                ) as git:
+                    self.assertEqual(vc.agents_md_drift(), [])
+                    self.assertEqual(git.call_args.kwargs["cwd"], checkout)
+            (main / "AGENTS.md").write_text("changed")
+            with patch.object(vc, "AI_BINDS_DIR", str(linked)), patch.object(
+                vc.subprocess, "check_output", return_value=str(main / ".git")
+            ):
+                self.assertIn("DRIFT", vc.agents_md_drift()[0])
 
 
 class RemoveLocalQuietTest(unittest.TestCase):
