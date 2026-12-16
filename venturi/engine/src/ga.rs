@@ -1327,219 +1327,7 @@ fn eligible_with_bindings_opts(
             {
                 return None;
             }
-            let stage_declarative = okind.starts_with("Inverse::") || tree.is_some_and(|t| {
-                t.stage_bonus(st).is_some()
-                    || t.stage_directive_weight(st, okind).is_some()
-                    || kind_alias(okind).is_some_and(|a| t.stage_directive_weight(st, a).is_some())
-            });
             let mut fm = atlas_w.unwrap_or_else(|| if frontier_focus && !okind.starts_with("Inverse::") { frontier_kind_mult(okind, allow_coins) } else { 1.0 });
-            // Fast strict-16-star hub routing (legacy fallback ONLY for non-declarative stages
-            // that do not declare per-Stage `stage_bonus` or `directive_weights`, preserving
-            // 100% compatibility for `star16.json` while never interfering with `star120_jp.json`):
-            if frontier_focus && !stage_declarative && st.keys == 0 {
-                let k = o.kind();
-                if st.level == 6 && st.area == 1 && st.stars >= 9 {
-                    let behind_8star = obrrt_objectives::extra::tech::lblj::behind_door(st);
-                    let in_bob_room = st.pos[0] < -3100.0 && st.pos[2] > -1600.0;
-                    let in_ccm_room = st.pos[0] < -1500.0 && st.pos[2] < -1150.0 && st.pos[1] < 350.0;
-                    if behind_8star {
-                        // Actually inside the BitDW corridor behind the 8* door: ONLY enter BitDW!
-                        if k == "BowserStage::Enter" {
-                            fm = 32.0;
-                        } else {
-                            return None;
-                        }
-                    } else if in_bob_room {
-                        // Inside BoB room at 9*: exit wooden door into Lobby!
-                        if k == "Door::Enter" {
-                            fm = 32.0;
-                        } else {
-                            fm = 0.05;
-                        }
-                    } else if in_ccm_room {
-                        // Inside CCM room at 9*: exit CCM 3* StarDoor back into Lobby!
-                        if k == "StarDoor::Enter"
-                            && o.steer_target(st).is_some_and(|p| p[0] < -1500.0 && p[1] < 350.0)
-                        {
-                            fm = 32.0;
-                        } else {
-                            fm = 0.05;
-                        }
-                    } else if k == "StarDoor::Enter"
-                        && o.steer_target(st).is_some_and(|p| p[0] < -2000.0 && p[1] > 350.0)
-                    {
-                        fm = 32.0;
-                    } else if k == "BowserStage::Enter" {
-                        fm = 12.0;
-                    } else if matches!(k, "StarDoor::Enter" | "Painting::Enter" | "SecretEntrance::Enter") {
-                        return None;
-                    } else {
-                        fm = 0.05;
-                    }
-                } else if st.level == 6 && st.area == 1 && st.stars >= 1 && st.stars < 9 {
-                    let okey = o.key().to_lowercase();
-                    let pss_stars = st.course_stars[18].count_ones();
-                    let wf_stars = st.course_stars[1].count_ones();
-                    let ccm_stars = st.course_stars[3].count_ones();
-                    let in_wf_room = st.pos[0] > 350.0 && st.pos[2] < -1074.0 && st.pos[1] < 350.0;
-                    let in_ccm_room = st.pos[0] < -1500.0 && st.pos[2] < -1150.0 && st.pos[1] < 350.0;
-                    let in_pss_room = st.pos[1] > 400.0 && st.pos[2] < -1074.0;
-                    if okey.contains("jrb") || okey.contains("bob") {
-                        return None;
-                    } else if in_wf_room {
-                        // Collect 4 fast WF stars (Wall, Whomp, Wild Blue, Top of Fortress) right here!
-                        if wf_stars < 4 {
-                            if k == "Painting::Enter" {
-                                fm = 32.0;
-                            } else {
-                                return None;
-                            }
-                        } else if k == "StarDoor::Enter" {
-                            fm = 32.0;
-                        } else {
-                            return None;
-                        }
-                    } else if in_ccm_room {
-                        // Collect 2 fast CCM stars (Slide + Tuxie) right here!
-                        if ccm_stars < 2 {
-                            if k == "Painting::Enter" {
-                                fm = 32.0;
-                            } else {
-                                return None;
-                            }
-                        } else if k == "StarDoor::Enter" {
-                            fm = 32.0;
-                        } else {
-                            return None;
-                        }
-                    } else if in_pss_room {
-                        if pss_stars < 2 {
-                            if k == "SecretEntrance::Enter" {
-                                fm = 32.0;
-                            } else {
-                                return None;
-                            }
-                        } else if matches!(k, "StarDoor::Enter" | "Door::Enter") {
-                            fm = 32.0;
-                        } else {
-                            return None;
-                        }
-                    } else if wf_stars < 4 {
-                        // Head straight to WF!
-                        if k == "Painting::Enter" && okey.contains("wf") {
-                            fm = 32.0;
-                        } else if k == "StarDoor::Enter"
-                            && o.steer_target(st).is_some_and(|p| p[0] > 0.0 && p[1] < 350.0 && p[2] < -500.0)
-                        {
-                            fm = 32.0;
-                        } else if matches!(k, "StarDoor::Enter" | "Painting::Enter" | "SecretEntrance::Enter") {
-                            return None;
-                        } else {
-                            fm = 0.05;
-                        }
-                    } else if ccm_stars < 2 {
-                        // After WF stars (7*), head straight to CCM for Stars #8 & #9!
-                        if k == "Painting::Enter" && okey.contains("ccm") {
-                            fm = 32.0;
-                        } else if k == "StarDoor::Enter"
-                            && o.steer_target(st).is_some_and(|p| p[0] < -1500.0 && p[1] < 350.0)
-                        {
-                            fm = 32.0;
-                        } else if matches!(k, "StarDoor::Enter" | "Painting::Enter" | "SecretEntrance::Enter") {
-                            return None;
-                        } else {
-                            fm = 0.05;
-                        }
-                    } else if k == "Door::Enter" {
-                        fm = 0.05;
-                    }
-                } else if st.level == 27 {
-                    let has_box = st.has_star(19, 0);
-                    let has_fast = st.has_star(19, 1);
-                    if has_box && k == "Object::Break" {
-                        return None;
-                    }
-                    if has_fast && k == "Mission::PssUnder21" {
-                        return None;
-                    }
-                    if has_box && !has_fast {
-                        if matches!(k, "Mission::PssUnder21" | "Mission::PssSlideFinish" | "Star::Collect") {
-                            fm = 26.0;
-                        } else {
-                            fm = 0.25;
-                        }
-                    }
-                }
-            }
-            if frontier_focus && !stage_declarative && st.level == 6 && st.keys == 1 && st.stars >= 8 && st.stars < 15 {
-                let k = o.kind();
-                if st.area == 1 {
-                    // Lobby with Key 1 & >=8*: go straight down Basement KeyDoor!
-                    if matches!(k, "KeyDoor::Enter" | "Door::Enter") {
-                        fm = 24.0;
-                    } else {
-                        fm = 0.02;
-                    }
-                } else if st.area == 3 {
-                    // Basement <15*: grab Basement Toad (free ~300f star!), then fast LLL (2*), HMC (2*), and SSL (1-2*)!
-                    let okey = o.key().to_lowercase();
-                    let hmc_stars = st.course_stars[5].count_ones();
-                    let lll_stars = st.course_stars[6].count_ones();
-                    let ssl_stars = st.course_stars[7].count_ones();
-                    if (okey.contains("hmc") && hmc_stars >= 2)
-                        || (okey.contains("lll") && lll_stars >= 2)
-                        || (okey.contains("ssl") && ssl_stars >= 2)
-                        || okey.contains("ddd")
-                    {
-                        return None;
-                    }
-                    if k == "Star::Collect" {
-                        // Immediately collect Basement Toad's spawned star!
-                        fm = 40.0;
-                    } else if k == "Npc::Talk" {
-                        fm = 32.0;
-                    } else if matches!(k, "Painting::Enter" | "WarpFloor::Enter" | "SecretEntrance::Enter") {
-                        fm = 28.0;
-                    } else if k == "Door::Enter" {
-                        fm = 12.0;
-                    } else if matches!(k, "KeyDoor::Enter" | "StarDoor::Enter") {
-                        fm = 0.02;
-                    }
-                }
-            }
-            if frontier_focus && !stage_declarative && st.level == 22 && st.area == 1 && st.stars == 14 && !st.has_star(7, 3) {
-                let k = o.kind();
-                if matches!(k, "Star::Collect" | "Mission::ReachStar") {
-                    fm = 32.0;
-                } else if k == "RedCoin::Next" && st.red_coins > 0 {
-                    // Already mid-red-coin run: preserve RedCoin::Next priority.
-                } else if k == "WarpHole::Enter" {
-                    return None;
-                } else {
-                    fm = 0.10;
-                }
-            }
-            // Castle hub phase routing for CastleGrounds, Lobby_Key1/2, Basement_MipsClip/PostSub/Key2,
-            // Upstairs_Key2, BitDW/BitFS/BitS, and DDD Area 1 now live declaratively in the Atlas JSON
-            // (`Stage.directive_weights` + `Stage.directive_rules`).
-            // DDD Area 2 dynamic switch-state gating:
-            // dock purple `!` switch -> climbing the spawned block staircase ->
-            // grabbing the star on top of Bowser's Sub!
-            if frontier_focus && !stage_declarative && st.level == 23 && st.area == 2 && !st.has_star(9, 0) {
-                let k = o.kind();
-                let sw_on = st.objects().iter().any(|ob| ob.bhv_name() == "bhvFloorSwitchHiddenObjects" && ob.action != 0);
-                if sw_on || st.pos[1] >= 180.0 {
-                    if matches!(k, "Mission::DddSubBoard" | "Star::Collect") {
-                        fm = 22.0;
-                    } else {
-                        fm = 0.05;
-                    }
-                } else if k == "PurpleSwitch::Press" {
-                    fm = 20.0;
-                } else if matches!(k, "Chest::Open" | "WaterRing::SwimThrough" | "RedCoin::Next" | "WarpFloor::Enter") {
-                    fm = 0.05;
-                }
-            }
             fm *= trial_goal_focus_mult(o.as_ref(), st, trial_goal);
             if okind == "Rng::Toggle"
                 && obrrt_objectives::extra::tech::rng_grind::has_rng_targets()
@@ -1913,102 +1701,19 @@ pub(crate) fn expand(
     // in the Stage (same `(keys, stars, ddd_sub)` — and same lane only for counter/hold
     // Directives like `RedCoin::Next`, `Tech::MipsClip`, `Bowser::ThrowAtBomb`!) that is
     // physically closest to the Directive's steer target (with a visit penalty).
-    if cfg.frontier_bias > 0.0
-        && !is_snap_excluded(obj.kind())
-        && rng.random_bool(0.88)
-        && let Some(tgt) = obj.steer_target(&st)
+    if let Some(req) = snap_request(cfg, obj.as_ref(), &st, allow_red_coins, allow_coins, &mut rng)
+        && let Some(best_i) = archive.find_snap_candidate(src, obj.kind(), &req, cfg.speed.from_frame, cfg.speed.to_frame, &mut rng)
     {
-        let grp = &archive.groups[cell.group as usize];
-        let keep_coins = allow_coins && (1..=15).contains(&st.course) && !st.has_star(st.course, 6);
-        let stay_in_lane = matches!(
-            obj.kind(),
-            "RedCoin::Next"
-                | "RedCoin::Chain2"
-                | "RedCoin::Ride"
-                | "WingRed::Next"
-                | "Hmc::DriveCoin"
-                | "Mission::ReachRedCoinStar"
-                | "Secrets::Tour"
-                | "SecretTrigger::Touch"
-                | "Mission::ReachHiddenStar"
-                | "Pyramid::TopHole"
-                | "PyramidPillar::Touch"
-                | "Tech::MipsDoor1Clip"
-                | "Tech::MipsClip"
-                | "Bowser::ThrowAtBomb"
-                | "Tuxie::ReturnBaby"
-        ) || (obj.kind() == "Mission::BowserCourse" && allow_red_coins)
-            || st.holding
-            || keep_coins;
-        let pool: &[u32] = if stay_in_lane {
-            grp.lanes
-                .get(cell.lane as usize)
-                .map(|l| l.cells.as_slice())
-                .filter(|c| !c.is_empty())
-                .unwrap_or(&grp.cells)
-        } else {
-            &grp.cells
-        };
-        let my_prog = crate::speed::progress(cell);
-        let mut best_cand: Option<(usize, f32)> = None;
-        let path_guide = if obj.kind() == "Mission::BowserCourse" {
-            obrrt_objectives::extra::slides::bowser_path(st.level as u32)
-        } else if obj.kind() == "Tech::MipsDoor1Clip" {
-            Some(obrrt_objectives::extra::slides::mips_north())
-        } else if obj.kind() == "Tech::MipsClip" {
-            Some(obrrt_objectives::extra::slides::mips_clip())
-        } else if obj.kind() == "Mission::DddSubBoard" {
-            Some(obrrt_objectives::extra::slides::ddd_sub())
-        } else if obj.kind() == "Mission::CcmSlideFinish" {
-            Some(obrrt_objectives::extra::slides::ccm())
-        } else if obj.kind() == "Mission::PssSlideFinish" {
-            Some(obrrt_objectives::extra::slides::pss())
-        } else {
-            None
-        };
-        for &cid in pool {
-            let i = cid as usize;
-            let c = &archive.cells[i];
-            if c.busy
-                || c.dominated
-                || !archive.in_search_window(c.frames, cfg.speed.from_frame, cfg.speed.to_frame)
-                || (!stay_in_lane && crate::speed::progress(c) != my_prog)
-                || (keep_coins && c.coins < cell.coins)
-            {
-                continue;
-            }
-            let score = if let Some(sp) = path_guide {
-                let pr = sp.progress([c.pos[0] as f32, c.pos[1] as f32, c.pos[2] as f32]);
-                let max_off = if st.level as u32 == obrrt_core::layout::LEVEL_BITS { 3800.0 } else { 2400.0 };
-                if pr.off > max_off {
-                    continue;
-                }
-                pr.remaining + 2.0 * pr.off + 380.0 * (c.visits + c.snaps) + rng.random_range(0.0..180.0)
-            } else {
-                let dx = c.pos[0] as f32 - tgt[0];
-                let dy = (c.pos[1] as f32 - tgt[1]) * 1.5;
-                let dz = c.pos[2] as f32 - tgt[2];
-                let dist = (dx * dx + dy * dy + dz * dz).sqrt();
-                dist + 280.0 * (c.visits + c.snaps) + rng.random_range(0.0..120.0)
-            };
-            if best_cand.is_none_or(|(_, bs)| score < bs) {
-                best_cand = Some((i, score));
-            }
-        }
-        if let Some((best_i, _)) = best_cand
-            && best_i != src
-        {
-            let c2 = &archive.cells[best_i];
-            archive.restore(&mut w.ga.tmp, c2.node as usize)?;
-            let st2 = read_state(&w.ga.tmp, c2.frames, true);
-            if !st2.modal() && obj.base_criteria(&st2) && obj.exists_in(&st2) && start_eta(obj.as_ref(), &st2).is_finite() {
-                // `copy_from` (NOT `sync_from`) so `w.ga.base` never installs a
-                // userfaultfd DirtyTracker that traps on subsequent `restore()` writes.
-                w.ga.base.copy_from(&w.ga.tmp)?;
-                src = best_i;
-                cell = c2;
-                st = st2;
-            }
+        let c2 = &archive.cells[best_i];
+        archive.restore(&mut w.ga.tmp, c2.node as usize)?;
+        let st2 = read_state(&w.ga.tmp, c2.frames, true);
+        if !st2.modal() && obj.base_criteria(&st2) && obj.exists_in(&st2) && start_eta(obj.as_ref(), &st2).is_finite() {
+            // `copy_from` (NOT `sync_from`) so `w.ga.base` never installs a
+            // userfaultfd DirtyTracker that traps on subsequent `restore()` writes.
+            w.ga.base.copy_from(&w.ga.tmp)?;
+            src = best_i;
+            cell = c2;
+            st = st2;
         }
     }
 
@@ -2067,228 +1772,6 @@ pub(crate) fn expand(
     Ok(GaOut { src, selected, detached: false, p, op: Operator::Ga, parts, kind: Some(obj.kind()), met, eligible: cands.len(), frames })
 }
 
-/// Self-contained Directive GA job planned on the coordinator and executed
-/// 100% lock-free on an async worker thread.
-#[allow(dead_code)]
-pub(crate) struct DirectivePlan {
-    pub src: usize,
-    pub node: usize,
-    pub frames: u32,
-    pub p: f32,
-    pub busy: bool,
-    pub start_zone: u32,
-    pub save: SaveState,
-    pub obj: Arc<dyn Objective>,
-    pub eligible: usize,
-}
-
-/// Coordinator-side planner for async Directive GA jobs. Assumes `game` already
-/// holds cell `src`'s state; may snap `src` to a closer frontier bucket when
-/// `cfg.frontier_bias > 0.0`.
-#[allow(clippy::too_many_arguments, dead_code)]
-pub(crate) fn plan_directive_job(
-    game: &mut SM64Game,
-    archive: &Archive,
-    tree: &Tree,
-    cfg: &Config,
-    kinds: &BTreeMap<&'static str, KindStats>,
-    stage_kinds: Option<&BTreeMap<&'static str, KindStats>>,
-    guide: Option<&crate::speed::Route>,
-    mut src: usize,
-    rng: &mut SmallRng,
-) -> Result<Option<DirectivePlan>> {
-    let mut cell = &archive.cells[src];
-    let st = read_state(game, cell.frames, true);
-    let allow_red_coins = tree.tracks_red_coins(&st);
-    let allow_coins = tree.tracks_coins(&st);
-    let bindings = crate::bindings::objectives(game, &st, tree, archive, cell, guide);
-    let shell_boost = route_has_shell_boost(guide, cfg);
-    let cands = eligible_with_bindings_opts(
-        &st,
-        rng,
-        cfg.ga.learn.then_some(kinds),
-        cfg.ga.learn.then_some(stage_kinds).flatten(),
-        Some(tree),
-        archive.trial_goal,
-        cfg.frontier_bias > 0.0,
-        allow_red_coins,
-        allow_coins,
-        bindings,
-        shell_boost,
-        cfg.ga.learn,
-        None,
-    );
-    if cands.is_empty() {
-        return Ok(None);
-    }
-    let (obj, _) = &cands[pick(cands.iter().map(|c| c.1), rng)];
-    let obj: Arc<dyn Objective> = if obj.kind() == "Tech::ShellRejump"
-        && let Some(r) = guide.filter(|r| !r.guide_mode)
-    {
-        let rc = r.ref_coins_slice(st.frame, 130);
-        Arc::new(obrrt_objectives::extra::tech::shell_rejump::ShellRejump::new(&st).with_ref_coins(rc))
-    } else {
-        obj.clone()
-    };
-    let eligible = cands.len();
-
-    if cfg.frontier_bias > 0.0
-        && !is_snap_excluded(obj.kind())
-        && rng.random_bool(0.88)
-        && let Some(tgt) = obj.steer_target(&st)
-    {
-        let grp = &archive.groups[cell.group as usize];
-        let keep_coins = allow_coins && (1..=15).contains(&st.course) && !st.has_star(st.course, 6);
-        let stay_in_lane = matches!(
-            obj.kind(),
-            "RedCoin::Next"
-                | "RedCoin::Chain2"
-                | "RedCoin::Ride"
-                | "WingRed::Next"
-                | "Hmc::DriveCoin"
-                | "Mission::ReachRedCoinStar"
-                | "Secrets::Tour"
-                | "SecretTrigger::Touch"
-                | "Mission::ReachHiddenStar"
-                | "Pyramid::TopHole"
-                | "PyramidPillar::Touch"
-                | "Tech::MipsDoor1Clip"
-                | "Tech::MipsClip"
-                | "Bowser::ThrowAtBomb"
-                | "Tuxie::ReturnBaby"
-        ) || (obj.kind() == "Mission::BowserCourse" && allow_red_coins)
-            || st.holding
-            || keep_coins;
-        let pool: &[u32] = if stay_in_lane {
-            grp.lanes
-                .get(cell.lane as usize)
-                .map(|l| l.cells.as_slice())
-                .filter(|c| !c.is_empty())
-                .unwrap_or(&grp.cells)
-        } else {
-            &grp.cells
-        };
-        let my_prog = crate::speed::progress(cell);
-        let mut best_cand: Option<(usize, f32)> = None;
-        let path_guide = if obj.kind() == "Mission::BowserCourse" {
-            obrrt_objectives::extra::slides::bowser_path(st.level as u32)
-        } else if obj.kind() == "Tech::MipsDoor1Clip" {
-            Some(obrrt_objectives::extra::slides::mips_north())
-        } else if obj.kind() == "Tech::MipsClip" {
-            Some(obrrt_objectives::extra::slides::mips_clip())
-        } else if obj.kind() == "Mission::DddSubBoard" {
-            Some(obrrt_objectives::extra::slides::ddd_sub())
-        } else if obj.kind() == "Mission::CcmSlideFinish" {
-            Some(obrrt_objectives::extra::slides::ccm())
-        } else if obj.kind() == "Mission::PssSlideFinish" {
-            Some(obrrt_objectives::extra::slides::pss())
-        } else {
-            None
-        };
-        for &cid in pool {
-            let i = cid as usize;
-            let c = &archive.cells[i];
-            if c.busy
-                || c.dominated
-                || !archive.in_search_window(c.frames, cfg.speed.from_frame, cfg.speed.to_frame)
-                || (!stay_in_lane && crate::speed::progress(c) != my_prog)
-                || (keep_coins && c.coins < cell.coins)
-            {
-                continue;
-            }
-            let score = if let Some(sp) = path_guide {
-                let pr = sp.progress([c.pos[0] as f32, c.pos[1] as f32, c.pos[2] as f32]);
-                let max_off = if st.level as u32 == obrrt_core::layout::LEVEL_BITS { 3800.0 } else { 2400.0 };
-                if pr.off > max_off {
-                    continue;
-                }
-                pr.remaining + 2.0 * pr.off + 380.0 * (c.visits + c.snaps) + rng.random_range(0.0..180.0)
-            } else {
-                let dx = c.pos[0] as f32 - tgt[0];
-                let dy = (c.pos[1] as f32 - tgt[1]) * 1.5;
-                let dz = c.pos[2] as f32 - tgt[2];
-                let dist = (dx * dx + dy * dy + dz * dz).sqrt();
-                dist + 280.0 * (c.visits + c.snaps) + rng.random_range(0.0..120.0)
-            };
-            if best_cand.is_none_or(|(_, bs)| score < bs) {
-                best_cand = Some((i, score));
-            }
-        }
-        if let Some((best_i, _)) = best_cand
-            && best_i != src
-        {
-            let c2 = &archive.cells[best_i];
-            let backup = game.save_state();
-            archive.restore(game, c2.node as usize)?;
-            let st2 = read_state(game, c2.frames, true);
-            if !st2.modal() && obj.base_criteria(&st2) && obj.exists_in(&st2) && start_eta(obj.as_ref(), &st2).is_finite() {
-                src = best_i;
-                cell = c2;
-                let _ = st2;
-            } else {
-                game.load_state(&backup)?;
-            }
-        }
-    }
-    let node = cell.node as usize;
-    Ok(Some(DirectivePlan {
-        src,
-        node,
-        frames: cell.frames,
-        p: cell.p(),
-        busy: cell.busy,
-        start_zone: archive.nodes[node].zone,
-        save: game.save_state(),
-        obj,
-        eligible,
-    }))
-}
-
-/// Coordinator-side planner that launches `Tech::ShellRejump` directly from an incumbent
-/// `JUMP/FALL -> GROUND` shell-landing seed (`Speed::shell_seeds`), attaching the incumbent's
-/// exact coin curve so the GA stays on the 100-coin line while fixing missed 1f re-jumps.
-#[allow(dead_code)]
-pub(crate) fn plan_shell_rejump_seed_job(
-    game: &mut SM64Game,
-    archive: &Archive,
-    tree: &Tree,
-    seed: &crate::speed::ShellLandingSeed,
-) -> Result<Option<DirectivePlan>> {
-    use obrrt_objectives::extra::tech::shell_rejump::ShellRejump;
-    if let Some(allow) = ONLY_KINDS.get().and_then(|v| v.as_deref())
-        && !allow.iter().any(|pat| matches_directive_entry(pat, "Tech::ShellRejump"))
-    {
-        return Ok(None);
-    }
-    if tree
-        .exclude_directives()
-        .iter()
-        .any(|pat| matches_directive_entry(pat, "Tech::ShellRejump"))
-    {
-        return Ok(None);
-    }
-    archive.restore(game, seed.node)?;
-    let st = read_state(game, seed.frame, true);
-    if !ShellRejump::applies(&st) {
-        return Ok(None);
-    }
-    if tree.directive_weight(&st, "Tech::ShellRejump").is_some_and(|w| w <= 0.0) {
-        return Ok(None);
-    }
-    let obj: Arc<dyn Objective> = Arc::new(ShellRejump::new(&st).with_ref_coins(seed.ref_coins.clone()));
-    Ok(Some(DirectivePlan {
-        src: seed.src,
-        node: seed.node,
-        frames: seed.frame,
-        p: seed.p,
-        busy: false,
-        start_zone: seed.start_zone,
-        save: game.save_state(),
-        obj,
-        eligible: 1,
-    }))
-}
-
 /// v125: Pure worker-side directive pick result (zero `coord_game`, zero 8.3 MB
 /// `SaveState` clone). If `snap_req` is `Some`, the worker leaves `w.ga.base`
 /// loaded with `src` and asks the coordinator for a pure-RAM frontier-snap
@@ -2298,6 +1781,37 @@ pub(crate) struct SnapRequest {
     pub stay_in_lane: bool,
     pub keep_coins: bool,
     pub level: u16,
+}
+
+/// Whether to move the expansion of a cell at `st` to one closer to `obj`'s target, and
+/// by which rules: see [`Archive::find_snap_candidate`].
+fn snap_request(cfg: &Config, obj: &dyn Objective, st: &St, allow_red_coins: bool, allow_coins: bool, rng: &mut SmallRng) -> Option<SnapRequest> {
+    if cfg.frontier_bias <= 0.0 || is_snap_excluded(obj.kind()) || !rng.random_bool(0.88) {
+        return None;
+    }
+    let tgt = obj.steer_target(st)?;
+    let keep_coins = allow_coins && (1..=15).contains(&st.course) && !st.has_star(st.course, 6);
+    let stay_in_lane = matches!(
+        obj.kind(),
+        "RedCoin::Next"
+            | "RedCoin::Chain2"
+            | "RedCoin::Ride"
+            | "WingRed::Next"
+            | "Hmc::DriveCoin"
+            | "Mission::ReachRedCoinStar"
+            | "Secrets::Tour"
+            | "SecretTrigger::Touch"
+            | "Mission::ReachHiddenStar"
+            | "Pyramid::TopHole"
+            | "PyramidPillar::Touch"
+            | "Tech::MipsDoor1Clip"
+            | "Tech::MipsClip"
+            | "Bowser::ThrowAtBomb"
+            | "Tuxie::ReturnBaby"
+    ) || (obj.kind() == "Mission::BowserCourse" && allow_red_coins)
+        || st.holding
+        || keep_coins;
+    Some(SnapRequest { tgt, stay_in_lane, keep_coins, level: st.level })
 }
 
 pub(crate) struct DirectivePick {
@@ -2371,36 +1885,7 @@ pub(crate) fn pick_directive_on_worker(
         obj.clone()
     };
     let eligible = cands.len();
-    let snap_req = if cfg.frontier_bias > 0.0
-        && !is_snap_excluded(obj.kind())
-        && rng.random_bool(0.88)
-        && let Some(tgt) = obj.steer_target(&st)
-    {
-        let keep_coins = allow_coins && (1..=15).contains(&st.course) && !st.has_star(st.course, 6);
-        let stay_in_lane = matches!(
-            obj.kind(),
-            "RedCoin::Next"
-                | "RedCoin::Chain2"
-                | "RedCoin::Ride"
-                | "WingRed::Next"
-                | "Hmc::DriveCoin"
-                | "Mission::ReachRedCoinStar"
-                | "Secrets::Tour"
-                | "SecretTrigger::Touch"
-                | "Mission::ReachHiddenStar"
-                | "Pyramid::TopHole"
-                | "PyramidPillar::Touch"
-                | "Tech::MipsDoor1Clip"
-                | "Tech::MipsClip"
-                | "Bowser::ThrowAtBomb"
-                | "Tuxie::ReturnBaby"
-        ) || (obj.kind() == "Mission::BowserCourse" && allow_red_coins)
-            || st.holding
-            || keep_coins;
-        Some(SnapRequest { tgt, stay_in_lane, keep_coins, level: st.level })
-    } else {
-        None
-    };
+    let snap_req = snap_request(cfg, obj.as_ref(), &st, allow_red_coins, allow_coins, rng);
     Some(DirectivePick { obj, eligible, snap_req })
 }
 
@@ -2489,20 +1974,6 @@ pub(crate) fn run_directive_on_base(
         }
     }
     Ok((runs, obj.kind(), met, att.frames))
-}
-
-/// Lock-free worker execution of a [`DirectivePlan`]. Returns `(runs, kind, met, sim_frames)`.
-#[allow(dead_code)]
-pub(crate) fn run_directive_job(
-    w: &mut Worker,
-    cfg: &Config,
-    save: &SaveState,
-    cell_frames: u32,
-    obj: &dyn Objective,
-    rng: SmallRng,
-) -> Result<(Vec<(Vec<GamePad>, bool)>, &'static str, bool, u64)> {
-    w.ga.base.load_state(save)?;
-    run_directive_on_base(w, cfg, cell_frames, obj, rng, None)
 }
 
 #[cfg(test)]

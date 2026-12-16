@@ -1466,11 +1466,10 @@ pub struct AllowedSubsets {
     /// Optional zone whitelist for `Archive::insert` port admission.
     #[serde(default)]
     pub allowed_zones: Option<HashSet<u32>>,
-    /// Optional explicit per-zone progress bonus overriding legacy 16★ `stage_bonus`.
+    /// Optional explicit per-zone progress bonus overriding the atlas's `stage_bonus`.
     #[serde(default)]
     pub zone_progress_bonus: HashMap<u32, i32>,
-    /// When `true`, `route_progress` computes clean `keys * 1000 + stars * 20 + bonus`
-    /// without the legacy 16★ `stars.min(15)` clamp!
+    /// When `true`, `route_progress` computes `keys * 1000 + stars * 20 + bonus`.
     #[serde(default)]
     pub override_archive_progress: bool,
 }

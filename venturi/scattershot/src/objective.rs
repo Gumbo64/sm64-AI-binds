@@ -286,7 +286,8 @@ struct AtlasFile {
     atlas: Spec,
 }
 
-fn lookup_weight(map: &BTreeMap<String, f64>, kind: &str) -> Option<f64> {
+/// The weight `map` gives `kind`: its exact entry, else a `Prefix*` one, else `*`.
+pub fn lookup_weight(map: &BTreeMap<String, f64>, kind: &str) -> Option<f64> {
     if map.is_empty() {
         return None;
     }

@@ -39,7 +39,7 @@
         "kind": "Stage",
         "name": "CastleGrounds",
         "params": {
-          "level": 16, "area": 1, "max_keys": 0, "max_stars": 0, "grid_log2": 8, "y_grid_log2": 8,
+          "level": 16, "stage_bonus": 0, "area": 1, "max_keys": 0, "max_stars": 0, "grid_log2": 8, "y_grid_log2": 8,
           "directive_rules": [
             { "min_z": -1200.0, "weights": { "Tech::LakituSkip": 24.0, "Lakitu::Intro": 0.0, "Door::Enter": 0.0, "*": 0.05 } }
           ],
@@ -53,7 +53,7 @@
         "kind": "Stage",
         "name": "Lobby_0Star",
         "params": {
-          "level": 6, "area": 1, "max_keys": 0, "max_stars": 0, "grid_log2": 8, "y_grid_log2": 8,
+          "level": 6, "stage_bonus": 2, "area": 1, "max_keys": 0, "max_stars": 0, "grid_log2": 8, "y_grid_log2": 8,
           "directive_weights": { "Painting::Enter": 24.0, "Door::Enter": 12.0, "*": 0.05 }
         },
         "children": []
@@ -62,7 +62,7 @@
         "kind": "Stage",
         "name": "Course_BoB",
         "params": {
-          "level": 9, "max_keys": 0, "max_stars": 6, "grid_log2": 8, "y_grid_log2": 8,
+          "level": 9, "stage_bonus": 4, "max_keys": 0, "max_stars": 6, "grid_log2": 8, "y_grid_log2": 8,
           "directive_weights": { "Post::Pound": 20.0, "Star::Collect": 24.0, "Boss::*": 16.0 }
         },
         "children": [

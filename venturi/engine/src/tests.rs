@@ -1157,7 +1157,7 @@ fn star120_jp_atlas_loads_and_covers_all_phases() {
         let name = s.name.as_deref().unwrap_or("<unnamed>");
         assert!(
             t.group_stage_bonus(s.id).is_some(),
-            "Stage {name} must declare explicit stage_bonus so legacy 16-star rules never run"
+            "Stage {name} must declare explicit stage_bonus (absent counts as 0)"
         );
         let level = s.params["level"].as_u64().unwrap() as u16;
         let area = s.params.get("area").and_then(|v| v.as_u64()).unwrap_or(1) as u8;

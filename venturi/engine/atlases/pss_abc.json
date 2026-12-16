@@ -14,7 +14,7 @@
     {
       "kind": "Stage",
       "name": "PSS_Slide",
-      "params": { "level": 27, "area": 1, "grid_log2": 8, "y_grid_log2": 7 },
+      "params": { "level": 27, "stage_bonus": 0, "area": 1, "grid_log2": 8, "y_grid_log2": 7 },
       "children": [
         {
           "kind": "Lens",

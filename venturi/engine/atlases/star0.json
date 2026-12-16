@@ -42,7 +42,7 @@
         "kind": "Stage",
         "name": "CastleGrounds",
         "params": {
-          "level": 16, "area": 1, "max_keys": 0, "max_stars": 0, "grid_log2": 8, "y_grid_log2": 8,
+          "level": 16, "stage_bonus": 0, "area": 1, "max_keys": 0, "max_stars": 0, "grid_log2": 8, "y_grid_log2": 8,
           "directive_rules": [
             { "min_z": -1200.0, "weights": { "Tech::LakituSkip": 24.0, "Lakitu::Intro": 0.0, "Door::Enter": 0.0, "*": 0.05 } }
           ],
@@ -60,7 +60,7 @@
         "kind": "Stage",
         "name": "Lobby_0Star",
         "params": {
-          "level": 6, "area": 1, "max_keys": 0, "max_stars": 0, "grid_log2": 8, "y_grid_log2": 8,
+          "level": 6, "stage_bonus": 2, "area": 1, "max_keys": 0, "max_stars": 0, "grid_log2": 8, "y_grid_log2": 8,
           "directive_weights": { "Tech::Lblj": 28.0, "BowserStage::Enter": 24.0, "WarpFloor::Enter": 24.0, "*": 0.05 }
         },
         "children": [
@@ -73,7 +73,7 @@
         "kind": "Stage",
         "name": "BitDW",
         "params": {
-          "level": 17, "max_keys": 0, "max_stars": 0, "grid_log2": 8, "y_grid_log2": 8,
+          "level": 17, "stage_bonus": 10, "max_keys": 0, "max_stars": 0, "grid_log2": 8, "y_grid_log2": 8,
           "directive_weights": { "Pipe::Enter": 24.0, "Mission::BowserCourse": 22.0, "Trick::BljFlight::bitdw_ferris_blj": 28.0, "PurpleSwitch::Press": 16.0, "Pole::Climb": 16.0, "Platform::Board": 1.0, "Platform::Ride": 1.0, "*": 0.05 },
           "progress": { "kind": "spline", "name": "bitdw" }
         },
@@ -86,7 +86,7 @@
         "kind": "Stage",
         "name": "Bowser1",
         "params": {
-          "level": 30, "max_keys": 0, "grid_log2": 8, "y_grid_log2": 8,
+          "level": 30, "stage_bonus": 14, "max_keys": 0, "grid_log2": 8, "y_grid_log2": 8,
           "directive_weights": { "Bowser::*": 24.0, "Star::Collect": 28.0, "Dialog::Read": 24.0, "Object::Grab": 0.0 }
         },
         "children": [
@@ -97,7 +97,7 @@
         "kind": "Stage",
         "name": "Lobby_Key1",
         "params": {
-          "level": 6, "area": 1, "min_keys": 1, "max_keys": 1, "grid_log2": 8, "y_grid_log2": 8,
+          "level": 6, "stage_bonus": 1, "area": 1, "min_keys": 1, "max_keys": 1, "grid_log2": 8, "y_grid_log2": 8,
           "directive_weights": { "KeyDoor::Enter": 24.0, "Door::Enter": 16.0, "*": 0.05 }
         },
         "children": [
@@ -108,7 +108,7 @@
         "kind": "Stage",
         "name": "Basement_Key1",
         "params": {
-          "level": 6, "area": 3, "min_keys": 1, "max_keys": 1, "grid_log2": 8, "y_grid_log2": 8,
+          "level": 6, "stage_bonus": 2, "area": 3, "min_keys": 1, "max_keys": 1, "grid_log2": 8, "y_grid_log2": 8,
           "directive_rules": [
             { "min_x": 320.0, "weights": { "BowserStage::Enter": 24.0, "WarpHole::Enter": 24.0, "*": 0.05 } }
           ],
@@ -124,7 +124,7 @@
         "kind": "Stage",
         "name": "BitFS",
         "params": {
-          "level": 19, "max_keys": 1, "grid_log2": 8, "y_grid_log2": 8, "key_health": false,
+          "level": 19, "stage_bonus": 4, "max_keys": 1, "grid_log2": 8, "y_grid_log2": 8, "key_health": false,
           "directive_weights": { "Pipe::Enter": 24.0, "Mission::BowserCourse": 22.0, "Trick::BljFlight::bitfs_elevator_blj": 28.0, "PurpleSwitch::Press": 16.0, "Pole::Climb": 16.0, "Platform::Board": 1.0, "Platform::Ride": 1.0, "*": 0.05 },
           "progress": { "kind": "axis", "axis": "y", "offset": 5000.0, "step": 512.0, "weight": 3, "lane_bin": true }
         },
@@ -137,7 +137,7 @@
         "kind": "Stage",
         "name": "Bowser2",
         "params": {
-          "level": 33, "max_keys": 1, "grid_log2": 8, "y_grid_log2": 8,
+          "level": 33, "stage_bonus": 8, "max_keys": 1, "grid_log2": 8, "y_grid_log2": 8,
           "directive_weights": { "Bowser::*": 24.0, "Star::Collect": 28.0, "Dialog::Read": 24.0, "Trick::BljFlight::bowser2_tilt_blj": 24.0, "Object::Grab": 0.0 }
         },
         "children": [
@@ -149,7 +149,7 @@
         "kind": "Stage",
         "name": "BitFS_ExitKey2",
         "params": {
-          "level": 19, "min_keys": 2, "grid_log2": 9, "y_grid_log2": 9,
+          "level": 19, "stage_bonus": 1, "min_keys": 2, "grid_log2": 9, "y_grid_log2": 9,
           "directive_weights": { "Mario::GoToCastle": 24.0, "Mario::Settle": 24.0, "*": 0.05 }
         },
         "children": []
@@ -198,7 +198,7 @@
         "kind": "Stage",
         "name": "BitS",
         "params": {
-          "level": 21, "grid_log2": 8, "y_grid_log2": 8,
+          "level": 21, "stage_bonus": 10, "grid_log2": 8, "y_grid_log2": 8,
           "directive_weights": { "Pipe::Enter": 24.0, "Mission::BowserCourse": 22.0, "Trick::BljFlight::bits_ferris1_blj": 28.0, "Trick::BljFlight::bits_ferris2_blj": 28.0, "PurpleSwitch::Press": 16.0, "Pole::Climb": 16.0, "Platform::Board": 1.0, "Platform::Ride": 1.0, "*": 0.05 },
           "progress": { "kind": "spline", "name": "bits" }
         },
@@ -213,7 +213,7 @@
         "kind": "Stage",
         "name": "Bowser3",
         "params": {
-          "level": 34, "grid_log2": 8, "y_grid_log2": 8,
+          "level": 34, "stage_bonus": 14, "grid_log2": 8, "y_grid_log2": 8,
           "directive_weights": { "Bowser::*": 24.0, "Star::Collect": 28.0, "Dialog::Read": 24.0, "Object::Grab": 0.0 }
         },
         "children": [

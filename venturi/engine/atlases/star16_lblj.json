@@ -48,7 +48,7 @@
         "kind": "Stage",
         "name": "CastleGrounds",
         "params": {
-          "level": 16, "area": 1, "max_keys": 0, "max_stars": 0, "grid_log2": 8, "y_grid_log2": 8,
+          "level": 16, "stage_bonus": 0, "area": 1, "max_keys": 0, "max_stars": 0, "grid_log2": 8, "y_grid_log2": 8,
           "directive_rules": [
             { "min_z": -1200.0, "weights": { "Tech::LakituSkip": 24.0, "Lakitu::Intro": 0.0, "Door::Enter": 0.0, "*": 0.05 } }
           ],
@@ -62,7 +62,7 @@
         "kind": "Stage",
         "name": "Lobby_0Star",
         "params": {
-          "level": 6, "area": 1, "max_keys": 0, "max_stars": 0, "grid_log2": 8, "y_grid_log2": 8,
+          "level": 6, "stage_bonus": 2, "area": 1, "max_keys": 0, "max_stars": 0, "grid_log2": 8, "y_grid_log2": 8,
           "directive_weights": { "Tech::Lblj": 28.0, "BowserStage::Enter": 24.0, "WarpFloor::Enter": 24.0, "*": 0.05 }
         },
         "children": [
@@ -75,7 +75,7 @@
         "kind": "Stage",
         "name": "BitDW_0Star",
         "params": {
-          "level": 17, "max_keys": 0, "max_stars": 0, "grid_log2": 8, "y_grid_log2": 8, "key_red_coins": true, "red_coin_star": 0,
+          "level": 17, "stage_bonus": 10, "max_keys": 0, "max_stars": 0, "grid_log2": 8, "y_grid_log2": 8, "key_red_coins": true, "red_coin_star": 0,
           "directive_weights": {
             "Pipe::Enter": 26.0, "Mission::BowserCourse": 24.0, "PurpleSwitch::Press": 14.0, "Pole::Climb": 14.0,
             "Platform::Board": 1.0, "Platform::Ride": 1.0, "RedCoin::Next": 0.05
@@ -91,7 +91,7 @@
         "kind": "Stage",
         "name": "BitDW",
         "params": {
-          "level": 17, "max_keys": 0, "min_stars": 1, "grid_log2": 8, "y_grid_log2": 8,
+          "level": 17, "stage_bonus": 10, "max_keys": 0, "min_stars": 1, "grid_log2": 8, "y_grid_log2": 8,
           "directive_weights": {
             "Pipe::Enter": 26.0, "Mission::BowserCourse": 22.0, "PurpleSwitch::Press": 14.0, "Pole::Climb": 14.0,
             "Platform::Board": 1.0, "Platform::Ride": 1.0, "RedCoin::Next": 0.02, "Bully::PushOff": 0.05, "Object::Break": 0.05, "BowserStage::Enter": 0.05
@@ -105,7 +105,7 @@
       {
         "kind": "Stage",
         "name": "Bowser1",
-        "params": { "level": 30, "max_keys": 0, "grid_log2": 8, "y_grid_log2": 8 },
+        "params": { "level": 30, "stage_bonus": 14, "max_keys": 0, "grid_log2": 8, "y_grid_log2": 8 },
         "children": [
           { "kind": "Boss", "name": "Bowser1Fight", "params": { "bhv": "bhvBowser", "step": 400, "sectors": 8, "spin_step": 1024, "dy_step": 0 } }
         ]
@@ -114,7 +114,7 @@
         "kind": "Stage",
         "name": "BitDW_ExitKey1",
         "params": {
-          "level": 17, "min_keys": 1, "max_keys": 1, "max_stars": 0, "grid_log2": 9, "y_grid_log2": 9,
+          "level": 17, "stage_bonus": 1, "min_keys": 1, "max_keys": 1, "max_stars": 0, "grid_log2": 9, "y_grid_log2": 9,
           "directive_weights": { "Mario::GoToCastle": 32.0, "Mario::Settle": 1.0, "*": 0.05 }
         },
         "children": []
@@ -123,7 +123,7 @@
         "kind": "Stage",
         "name": "Lobby_Key1_ToBasement",
         "params": {
-          "level": 6, "area": 1, "min_keys": 1, "max_keys": 1, "max_stars": 4, "grid_log2": 8, "y_grid_log2": 8,
+          "level": 6, "stage_bonus": 2, "area": 1, "min_keys": 1, "max_keys": 1, "max_stars": 4, "grid_log2": 8, "y_grid_log2": 8,
           "directive_rules": [
             { "max_z": -2000.0, "weights": { "BowserStage::Enter": 32.0, "WarpFloor::Enter": 32.0, "*": 0.05 } }
           ],

@@ -7384,10 +7384,7 @@ impl Search {
                                     .find_snap_candidate(
                                         orig_src,
                                         obj.kind(),
-                                        req.tgt,
-                                        req.stay_in_lane,
-                                        req.keep_coins,
-                                        req.level,
+                                        &req,
                                         self.cfg.speed.from_frame,
                                         self.cfg.speed.to_frame,
                                         &mut rng,

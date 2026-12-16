@@ -36,7 +36,7 @@
         "kind": "Stage",
         "name": "CastleGrounds_FreeRoam",
         "params": {
-          "level": 16, "area": 1, "max_keys": 0, "max_stars": 0, "grid_log2": 7, "y_grid_log2": 7,
+          "level": 16, "stage_bonus": 0, "area": 1, "max_keys": 0, "max_stars": 0, "grid_log2": 7, "y_grid_log2": 7,
           "directive_weights": { "Door::Enter": 0.0, "Tech::LakituSkip": 0.0, "Mario::PosDist": 16.0, "*": 1.0 }
         },
         "children": []

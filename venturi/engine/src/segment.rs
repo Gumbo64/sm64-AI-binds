@@ -1183,8 +1183,7 @@ impl Segment {
 
 /// Decoupled legal-route & progress policy trait.
 ///
-/// Replaces hardcoded linear `min_stars`/`max_stars` atlas gates and legacy 16★
-/// `stage_bonus` heuristics without coupling route ordering into the Atlas.
+/// Replaces linear `min_stars`/`max_stars` atlas gates and `stage_bonus` without coupling route ordering into the Atlas.
 pub trait RoutePolicy: Send + Sync {
     /// Human-readable policy name for diagnostics/logs.
     fn name(&self) -> &str;
@@ -1196,7 +1195,7 @@ pub trait RoutePolicy: Send + Sync {
     }
 
     /// Optional monotonic frontier progress score for `Archive::add_cell`, cleanly
-    /// overriding legacy 16★ hardcoded `stage_bonus` / `stars.min(15)` clamping.
+    /// overriding the default `stage_bonus` based score.
     fn route_progress(&self, _port: &PortState) -> Option<i32> {
         None
     }

@@ -305,46 +305,15 @@ impl SpeedConfig {
 
 // ---------- the route ----------
 
-/// Map an SM64 level ID to its index in `St::collected()` (`[u8; 26]`).
-/// Indices `0..25` are `course_stars[0..25]` (Course 1 BoB = 0 .. Course 25 Cake = 24),
-/// and index `25` is castle secret stars (`(save_flags >> 24) & 0x7f`).
-#[inline]
-pub fn course_of_level(level: u16) -> Option<usize> {
-    match level {
-        9 => Some(0),   // BoB
-        24 => Some(1),  // WF
-        12 => Some(2),  // JRB
-        5 => Some(3),   // CCM
-        4 => Some(4),   // BBH
-        7 => Some(5),   // HMC
-        22 => Some(6),  // LLL
-        8 => Some(7),   // SSL
-        23 => Some(8),  // DDD
-        10 => Some(9),  // SL
-        11 => Some(10), // WDW
-        36 => Some(11), // TTM
-        13 => Some(12), // THI
-        14 => Some(13), // TTC
-        15 => Some(14), // RR
-        17 => Some(15), // BitDW
-        19 => Some(16), // BitFS
-        21 => Some(17), // BitS
-        27 => Some(18), // PSS
-        28 => Some(19), // CotMC
-        29 => Some(20), // TotWC
-        18 => Some(21), // VCutM
-        31 => Some(22), // WMotR
-        20 => Some(23), // SA
-        25 => Some(24), // Cake/Ending
-        6 | 16 | 26 => Some(25), // Castle Inside / Grounds / Courtyard
-        _ => None,
-    }
-}
-
 /// Star bitmask for `zone`'s course from an exact 26-byte `St::collected()` array.
+/// The castle (inside, grounds, courtyard) is no course: its secret stars are byte 25.
 #[inline]
 pub fn zone_course_star_bits(zone: u32, star_bits: &[u8; 26]) -> u8 {
-    course_of_level((zone / 256) as u16).map_or(0, |i| star_bits[i])
+    match (zone / 256, obrrt_core::course_of_level(zone / 256)) {
+        (6 | 16 | 26, _) => star_bits[25],
+        (_, 0) => 0,
+        (_, c) => star_bits[c as usize - 1],
+    }
 }
 
 /// Object-slot-independent progress through BBH's Ghost Hunt.
@@ -5544,6 +5513,15 @@ mod tests {
         }
         let inputs = vec![GamePad::new(0, 0, 0); sts.len()];
         Route::new("test".into(), 0, inputs, &sts, tree)
+    }
+
+    #[test]
+    fn zone_star_bits_cover_courses_and_the_castle() {
+        let bits: [u8; 26] = std::array::from_fn(|i| i as u8 + 1);
+        for (level, byte) in [(9, 0), (15, 14), (17, 15), (20, 23), (6, 25), (16, 25), (26, 25)] {
+            assert_eq!(zone_course_star_bits(level * 256 + 1, &bits), bits[byte], "level {level}");
+        }
+        assert_eq!(zone_course_star_bits(30 * 256 + 1, &bits), 0, "a Bowser arena has no stars");
     }
 
     #[test]

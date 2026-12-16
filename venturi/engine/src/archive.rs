@@ -967,7 +967,7 @@ pub struct Archive {
     star_set_map: HashMap<[u8; 26], u32>,
     /// Optional decoupled [`crate::segment::RoutePolicy`] hook governing port admission
     /// (`admits_port`) and monotonic frontier progress (`route_progress`), replacing
-    /// hardcoded linear `min_stars`/`max_stars` gates and legacy 16★ `stage_bonus`.
+    /// linear `min_stars`/`max_stars` gates and the atlas's `stage_bonus`.
     pub route_policy: Option<Arc<dyn crate::segment::RoutePolicy>>,
 }
 
@@ -1459,19 +1459,16 @@ impl Archive {
 
     /// v125: Pure-RAM frontier-bias snap candidate lookup (~5-15 us, zero WASM).
     /// Returns the winning closer cell index `best_i` (when `best_i != src`).
-    #[allow(clippy::too_many_arguments)]
-    pub fn find_snap_candidate(
+    pub(crate) fn find_snap_candidate(
         &self,
         src: usize,
         kind: &'static str,
-        tgt: [f32; 3],
-        stay_in_lane: bool,
-        keep_coins: bool,
-        level: u16,
+        req: &crate::ga::SnapRequest,
         from_frame: u32,
         to_frame: u32,
         rng: &mut impl Rng,
     ) -> Option<usize> {
+        let &crate::ga::SnapRequest { tgt, stay_in_lane, keep_coins, level } = req;
         let cell = self.cells.get(src)?;
         let grp = self.groups.get(cell.group as usize)?;
         let pool: &[u32] = if stay_in_lane {
@@ -2155,7 +2152,7 @@ impl Archive {
         let new_root = target.read(new.frames, tree.objects, version);
         let level = old_root.level;
         anyhow::ensure!(
-            crate::speed::course_of_level(level).is_some_and(|course| course < 15)
+            (1..=15).contains(&obrrt_core::course_of_level(level.into()))
                 && old.zone == new.zone
                 && old.zone == zone(&old_root)
                 && new.zone == zone(&new_root)
@@ -2724,99 +2721,18 @@ impl Archive {
                 }
             }
         }
-        let lv = lv_ar >> 8;
-        let area = lv_ar & 0xFF;
         let keys_i = ky.unwrap_or(0) as i32;
         let stars_i = st.unwrap_or(0) as i32;
-        // Forward-stage tiebreak: prefer explicit `Stage.stage_bonus` from the Atlas!
-        // (For ending-credits bonuses >= 1000, require `busy` so walking out the castle
-        // front door at 16* never mimics the ending cutscene.)
-        let atlas_stage_bonus = self
-            .stage_bonuses
-            .get(group as usize)
-            .copied()
-            .flatten()
-            .map(|b| if b >= 1000 && !busy { 0 } else { b });
-        let route_stage_bonus = if let Some(b) = atlas_stage_bonus {
-            b
-        } else if keys_i >= 2 {
-            let save_bits = self.cells[i].key.iter().find(|e| e.0 == 0 && e.1 == 7).map_or(0, |e| e.2);
-            match (lv, area) {
-                // Only `busy` ending/credits cutscenes on L16 (or L9/L24/L12) after Bowser 3
-                // count as ending; controllable L16 is just walking out the castle front door!
-                (16, _) if stars_i >= 16 && crate::speed::is_peach_ending(16, area as u8, busy, pos) => 5000,
-                (34, _) => 14,
-                (21, _) => 10,
-                (6, 2) => 6,
-                (6, 1) if (save_bits & 128) != 0 => 5,
-                (6, 1) => 4,
-                (6, 3) if pos[0] < 300 => 2,
-                (19, _) => 1,
-                _ => 0,
-            }
-        } else if keys_i == 1 && ddd >= 1 {
-            match lv {
-                33 => 8,
-                19 => 4,
-                _ => 0,
-            }
-        } else if keys_i == 1 && stars_i >= 15 && ddd == 0 {
-            match (lv, area) {
-                (23, 2) => 6,
-                (23, 1) => 3,
-                (6, 3) => 1,
-                _ => 0,
-            }
-        } else if keys_i == 1 && stars_i >= 8 && stars_i < 15 {
-            match (lv, area) {
-                (22, 1) | (8, 1) | (7, 1) | (6, 3) => 2,
-                _ => 0,
-            }
-        } else if keys_i == 0 && stars_i >= 9 {
-            let save_bits = self.cells[i].key.iter().find(|e| e.0 == 0 && e.1 == 7).map_or(0, |e| e.2);
-            let dx = pos[0] as f32 + 2652.0;
-            let dz = pos[2] as f32 + 1463.0;
-            let along = -(dx + dz) * 0.7071;
-            let across = (dx - dz) * 0.7071;
-            let in_bitdw_hall = along > 150.0 && across.abs() < 600.0 && pos[1] > 400;
-            match (lv, area) {
-                (30, _) => 14,
-                (17, _) => 10,
-                (6, 1) if in_bitdw_hall => 6,
-                (6, 1) if (save_bits & 16384) != 0 => 3,
-                _ => 0,
-            }
-        } else if keys_i == 0 && stars_i == 0 {
-            let dx = pos[0] as f32 + 2652.0;
-            let dz = pos[2] as f32 + 1463.0;
-            let along = -(dx + dz) * 0.7071;
-            let across = (dx - dz) * 0.7071;
-            let in_bitdw_hall = along > 150.0 && across.abs() < 600.0 && pos[1] > 400;
-            match (lv, area) {
-                (30, _) => 14,
-                (17, _) => 10,
-                (6, 1) if in_bitdw_hall => 6,
-                (9, _) => 4,
-                (6, 1) => 2,
-                _ => 0,
-            }
-        } else {
-            0
+        // Forward-stage tiebreak: the atlas's `stage_bonus`. Ending bonuses (>= 1000) need
+        // `busy`, so walking out of the castle never mimics the ending cutscene.
+        let stage_bonus = match self.stage_bonuses.get(group as usize).copied().flatten().unwrap_or(0) {
+            b if b >= 1000 && !busy => 0,
+            b => b,
         };
-        let bowser_course = matches!(lv, 17 | 19 | 21);
-        let rc_bonus = if bowser_course && atlas_stage_bonus.is_none() {
-            0
-        } else {
-            rc.clamp(0, 8) * 5
-        };
+        let rc_bonus = rc.clamp(0, 8) * 5;
         let coins_bonus = match coin_pareto {
             Some(c) => (c as i32 / 5).clamp(0, 20) * 6,
             None => coins_bucket.clamp(0, 10) * 4,
-        };
-        let eff_stars = if atlas_stage_bonus.is_none() && keys_i == 1 && ddd == 0 {
-            stars_i.min(15)
-        } else {
-            stars_i
         };
         let policy_prog = self.route_policy.as_ref().and_then(|policy| {
             let c = &self.cells[i];
@@ -2836,7 +2752,7 @@ impl Archive {
         });
         // A `RoutePolicy` score replaces the packed one for every cell of the run.
         let stage_prog = policy_prog
-            .map_or_else(|| pack_stage_prog(keys_i, eff_stars, ddd, route_stage_bonus), i64::from);
+            .map_or_else(|| pack_stage_prog(keys_i, stars_i, ddd, stage_bonus), i64::from);
         self.cells[i].stage_prog = stage_prog;
         // Holding an object is NOT part of the sum: letting go is how throws and clips
         // succeed, so it must not look like a regression (`lane_sig` separates the lanes).
@@ -5530,7 +5446,8 @@ mod p0_tests {
         let near = put(&mut a, at(0), 10);
         let next = put(&mut a, at(300), 10);
         let mut rng = SmallRng::seed_from_u64(9);
-        let mut snap = |a: &Archive| a.find_snap_candidate(src, "Star::Collect", [0.0; 3], false, false, 9, 0, 0, &mut rng);
+        let req = crate::ga::SnapRequest { tgt: [0.0; 3], stay_in_lane: false, keep_coins: false, level: 9 };
+        let mut snap = |a: &Archive| a.find_snap_candidate(src, "Star::Collect", &req, 0, 0, &mut rng);
         assert_eq!(snap(&a), Some(near));
         a.cells[near].snaps = 3.0;
         assert_eq!(snap(&a), Some(next));

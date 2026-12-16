@@ -17,7 +17,7 @@
         "kind": "Stage",
         "name": "Course_SSL",
         "params": {
-          "level": 8, "area": 1, "grid_log2": 8, "y_grid_log2": 8,
+          "level": 8, "stage_bonus": 0, "area": 1, "grid_log2": 8, "y_grid_log2": 8,
           "key_coins": true, "coin_step": 3
         },
         "children": [
@@ -62,7 +62,7 @@
         "kind": "Stage",
         "name": "Course_SSL_Pyramid",
         "params": {
-          "level": 8, "area": 2, "grid_log2": 7, "y_grid_log2": 7,
+          "level": 8, "stage_bonus": 0, "area": 2, "grid_log2": 7, "y_grid_log2": 7,
           "key_coins": true, "coin_step": 3
         },
         "children": [

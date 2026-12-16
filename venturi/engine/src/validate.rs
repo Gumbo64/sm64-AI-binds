@@ -7,8 +7,8 @@
 //!   or `exclude_directives` (with nearest-prefix typo suggestions)
 //! - `Stage` nodes missing `level`, with impossible `min_* > max_*` ranges, or
 //!   shadowed (unreachable) by an earlier sibling `Stage`
-//! - Mixed explicit/implicit `stage_bonus` (which causes legacy 16-star bonus
-//!   heuristics to fire on unannotated stages) or duplicate lens names
+//! - Mixed explicit/implicit `stage_bonus` (an unannotated stage counts as 0) or
+//!   duplicate lens names
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -392,6 +392,7 @@ struct StageFilter {
     name: String,
     level: u16,
     area: Option<u8>,
+    act: Option<u8>,
     min_stars: i16,
     max_stars: i16,
     min_keys: u8,
@@ -400,6 +401,8 @@ struct StageFilter {
     max_coins: i16,
     min_boss_hp: i32,
     max_boss_hp: i32,
+    /// Only set when the Stage filters on boss HP.
+    boss_bhv: Option<String>,
     /// `None` = don't care; `Some(b)` = DDD sub star (course_stars[8] bit 0) must equal `b`.
     require_ddd_sub: Option<bool>,
     min_frames: Option<u32>,
@@ -407,8 +410,9 @@ struct StageFilter {
 }
 
 impl StageFilter {
-    /// True if every `(level, area, stars, keys, coins, boss_hp)` matched by `other` is ALREADY
-    /// matched by `self` (so `other` is completely shadowed if it comes later).
+    /// True if every state `other` can use is ALREADY taken by `self` (so `other` is
+    /// completely shadowed if it comes later). A tighter `max_frames` is no shadow: it
+    /// prunes late states, which `stage_max_frames_overlap` reports with its own fix.
     fn subsumes(&self, other: &StageFilter) -> bool {
         if self.level != other.level {
             return false;
@@ -418,10 +422,12 @@ impl StageFilter {
                 return false;
             }
         }
-        if let Some(r) = self.require_ddd_sub {
-            if other.require_ddd_sub != Some(r) {
-                return false;
-            }
+        // A filter `self` sets must be set alike in `other`.
+        if (self.require_ddd_sub.is_some() && self.require_ddd_sub != other.require_ddd_sub)
+            || (self.act.is_some() && self.act != other.act)
+            || (self.boss_bhv.is_some() && self.boss_bhv != other.boss_bhv)
+        {
+            return false;
         }
         self.min_stars <= other.min_stars
             && self.max_stars >= other.max_stars
@@ -432,6 +438,7 @@ impl StageFilter {
             && self.min_boss_hp <= other.min_boss_hp
             && self.max_boss_hp >= other.max_boss_hp
             && self.min_frames.unwrap_or(0) <= other.min_frames.unwrap_or(0)
+            && self.max_frames.unwrap_or(u32::MAX) >= other.max_frames.unwrap_or(u32::MAX)
     }
 
     /// True if there exists at least one `(level, area, stars, keys, coins, boss_hp)` matched by both.
@@ -440,6 +447,11 @@ impl StageFilter {
             return false;
         }
         if let (Some(a), Some(b)) = (self.area, other.area)
+            && a != b
+        {
+            return false;
+        }
+        if let (Some(a), Some(b)) = (self.act, other.act)
             && a != b
         {
             return false;
@@ -477,6 +489,45 @@ fn collect_authored_names(node: &Value, out: &mut Vec<String>) {
         }
         Value::Array(arr) => arr.iter().for_each(|v| collect_authored_names(v, out)),
         _ => {}
+    }
+}
+
+/// Warns about a Stage's `rare_directives` and `bound_directives` that can never run:
+/// excluded for the whole atlas, or weighted `<= 0` with no rule of the Stage raising them.
+fn check_protected_directives(tree: &Tree, params: &Value, stage: &str, findings: &mut Vec<Finding>) {
+    use crate::ga::matches_directive_entry;
+    use objective_scattershot::objective::lookup_weight;
+    let weights = |v: Option<&Value>| -> BTreeMap<String, f64> {
+        let map = v.and_then(Value::as_object).into_iter().flatten();
+        map.filter_map(|(k, w)| Some((k.clone(), w.as_f64()?))).collect()
+    };
+    let stage_weights = weights(params.get("directive_weights"));
+    let rules: Vec<_> = params.get("directive_rules").and_then(Value::as_array).into_iter().flatten()
+        .map(|r| weights(r.get("weights"))).collect();
+    let root_weights = weights(tree.insts[0].params.get("directive_weights"));
+    for list in ["rare_directives", "bound_directives"] {
+        for (i, item) in params.get(list).and_then(Value::as_array).into_iter().flatten().enumerate() {
+            let Some(kind) = item.as_str().or_else(|| item.get("kind")?.as_str()) else { continue };
+            let reason = if let Some(pat) = tree.exclude_directives().iter().find(|pat| matches_directive_entry(pat, kind)) {
+                format!("`exclude_directives` entry `{pat}` drops it")
+            } else {
+                let weight = [&stage_weights, &tree.config.directive_weights, &root_weights]
+                    .into_iter()
+                    .find_map(|m| lookup_weight(m, kind));
+                let Some(w) = weight.filter(|&w| w <= 0.0) else { continue };
+                if rules.iter().any(|r| lookup_weight(r, kind).is_some_and(|w| w > 0.0)) {
+                    continue;
+                }
+                format!("its effective weight is {w}")
+            };
+            findings.push(Finding {
+                severity: Severity::Warning,
+                code: "protected_directive_disabled",
+                path: format!("{stage}.params.{list}[{i}]"),
+                message: format!("`{kind}` can never run in Stage `{stage}`: {reason}"),
+                hint: format!("Remove `{kind}` from `{list}`, or give it a positive weight and no exclusion."),
+            });
+        }
     }
 }
 
@@ -904,7 +955,6 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
     let mut stages: Vec<StageFilter> = Vec::new();
     let mut with_bonus = 0usize;
     let mut without_bonus = Vec::new();
-    let mut bonus_by_level: BTreeMap<(u16, Option<u8>), Vec<(String, Option<i32>)>> = BTreeMap::new();
 
     for inst in &tree.insts {
         if inst.kind != "Stage" {
@@ -944,6 +994,7 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
             continue;
         };
         let area = p.get("area").and_then(Value::as_u64).map(|v| v as u8);
+        let act = p.get("act").and_then(Value::as_u64).map(|v| v as u8);
         let min_stars = p.get("min_stars").and_then(Value::as_i64).unwrap_or(0) as i16;
         let max_stars = p.get("max_stars").and_then(Value::as_i64).unwrap_or(120) as i16;
         let min_keys = p.get("min_keys").and_then(Value::as_u64).unwrap_or(0) as u8;
@@ -1021,12 +1072,14 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
         } else {
             without_bonus.push(name.clone());
         }
-        bonus_by_level.entry((level, area)).or_default().push((name.clone(), stage_bonus));
+
+        check_protected_directives(&tree, p, &name, &mut findings);
 
         let sf = StageFilter {
             name: name.clone(),
             level,
             area,
+            act,
             min_stars,
             max_stars,
             min_keys,
@@ -1035,6 +1088,7 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
             max_coins,
             min_boss_hp,
             max_boss_hp,
+            boss_bhv: boss_bhv.filter(|_| min_boss_hp_opt.or(max_boss_hp_opt).is_some()).map(str::to_string),
             require_ddd_sub,
             min_frames,
             max_frames,
@@ -1079,6 +1133,7 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
             let mut probe = St::default();
             probe.level = level;
             probe.area = area.unwrap_or(1);
+            probe.act = act.unwrap_or(0);
             probe.stars = min_stars;
             probe.keys = min_keys;
             probe.coins = min_coins.max(0);
@@ -1148,7 +1203,7 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
                 without_bonus.len(),
                 without_bonus.iter().take(5).cloned().collect::<Vec<_>>().join(", ")
             ),
-            hint: "Declare explicit `stage_bonus` on EVERY Stage in a declarative atlas so legacy 16-star bonus rules never fire unexpectedly.".into(),
+            hint: "Declare explicit `stage_bonus` on EVERY Stage in a declarative atlas so the frontier orders them: a Stage without one counts as 0.".into(),
         });
     }
 
@@ -1246,6 +1301,47 @@ mod tests {
         // PostSub is disjoint from PreSub; Any is NOT subsumed by PostSub (PostSub requires the sub);
         // Dup IS subsumed by PostSub.
         assert_eq!(shadowed, vec!["Dup"], "{:?}", rep.findings);
+    }
+
+    #[test]
+    fn act_boss_and_frame_filters_keep_stages_apart() {
+        let shadowed = |first: &str, second: &str| {
+            let raw = format!(r#"{{ "atlas": {{ "kind": "Root", "children": [
+                {{ "kind": "Stage", "name": "A", "params": {{ "level": 24, {first} "stage_bonus": 1 }} }},
+                {{ "kind": "Stage", "name": "B", "params": {{ "level": 24, {second} "stage_bonus": 2 }} }}
+            ] }} }}"#);
+            let rep = validate_atlas_str("s.json", &raw);
+            assert!(!rep.findings.iter().any(|f| f.path == "B" && f.code == "stage_overlap") || first != r#""act": 1,"#);
+            rep.findings.iter().any(|f| f.code == "stage_shadowed")
+        };
+        assert!(shadowed("", r#""act": 2,"#), "setup: no filter takes everything");
+        assert!(!shadowed(r#""act": 1,"#, r#""act": 2,"#));
+        assert!(!shadowed(r#""act": 1,"#, ""));
+        assert!(shadowed(r#""act": 1,"#, r#""act": 1,"#));
+        assert!(!shadowed(r#""max_boss_hp": 2, "boss_bhv": "bhvWhompKingBoss","#, r#""max_boss_hp": 2, "boss_bhv": "bhvKingBobomb","#));
+        assert!(shadowed(r#""max_boss_hp": 2, "boss_bhv": "bhvKingBobomb","#, r#""max_boss_hp": 1, "boss_bhv": "bhvKingBobomb","#));
+        assert!(!shadowed(r#""max_frames": 1000,"#, ""));
+        assert!(shadowed(r#""max_frames": 1000,"#, r#""max_frames": 900,"#));
+    }
+
+    #[test]
+    fn protected_directives_that_can_never_run_are_reported() {
+        let flagged = |config: &str, params: &str| {
+            let raw = format!(r#"{{ "config": {{ {config} }}, "atlas": {{ "kind": "Root", "children": [
+                {{ "kind": "Stage", "name": "S", "params": {{ "level": 19, "stage_bonus": 1, {params} }} }} ] }} }}"#);
+            let rep = validate_atlas_str("p.json", &raw);
+            rep.findings.iter().any(|f| f.code == "protected_directive_disabled")
+        };
+        let rare = r#""rare_directives": ["Tech::SquishCancel"]"#;
+        assert!(!flagged("", rare));
+        assert!(flagged(r#""exclude_directives": ["Tech::*"]"#, rare));
+        assert!(flagged(r#""directive_weights": {"Tech::SquishCancel": 0.0}"#, rare));
+        let off = format!(r#"{rare}, "directive_weights": {{"Tech::*": 0.0}}"#);
+        assert!(flagged("", &off));
+        assert!(!flagged("", &format!(r#"{off}, "directive_rules": [{{"min_stars": 3, "weights": {{"Tech::SquishCancel": 8.0}}}}]"#)));
+        let bound = r#""bound_directives": [{"kind": "WallKick::Climb", "weight": 24.0, "target": {"kind": "Box", "min": [0, 0, 0], "max": [1, 1, 1]}}]"#;
+        assert!(!flagged("", bound));
+        assert!(flagged("", &format!(r#"{bound}, "directive_weights": {{"WallKick::Climb": 0.0}}"#)));
     }
 
     #[test]

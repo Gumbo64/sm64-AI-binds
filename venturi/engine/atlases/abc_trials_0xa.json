@@ -7,12 +7,12 @@
     "name": "ABCTrials",
     "params": {"grid_log2": 12, "key_holding": true, "key_red_coins": false},
     "children": [
-      {"kind": "Stage", "name": "Boot", "params": {"level": 1, "grid_log2": 14}},
+      {"kind": "Stage", "name": "Boot", "params": {"level": 1, "stage_bonus": 0, "grid_log2": 14}},
       {
         "kind": "Stage",
         "name": "Trials",
         "params": {
-          "level": 9,
+          "level": 9, "stage_bonus": 0,
           "area": 1,
           "grid_log2": 8,
           "y_grid_log2": 7,
@@ -2045,10 +2045,10 @@
           }
         ]
       },
-      {"kind": "Stage", "name": "GroundsExit", "params": {"level": 16, "grid_log2": 14, "max_frames": 0}},
-      {"kind": "Stage", "name": "CourtyardExit", "params": {"level": 26, "grid_log2": 14, "max_frames": 0}},
-      {"kind": "Stage", "name": "CastleExit", "params": {"level": 6, "grid_log2": 14, "max_frames": 0}},
-      {"kind": "Stage", "name": "Ending", "params": {"level": 25, "grid_log2": 9}}
+      {"kind": "Stage", "name": "GroundsExit", "params": {"level": 16, "stage_bonus": 0, "grid_log2": 14, "max_frames": 0}},
+      {"kind": "Stage", "name": "CourtyardExit", "params": {"level": 26, "stage_bonus": 0, "grid_log2": 14, "max_frames": 0}},
+      {"kind": "Stage", "name": "CastleExit", "params": {"level": 6, "stage_bonus": 0, "grid_log2": 14, "max_frames": 0}},
+      {"kind": "Stage", "name": "Ending", "params": {"level": 25, "stage_bonus": 0, "grid_log2": 9}}
     ]
   }
 }
