@@ -104,6 +104,15 @@
           "bound_directives": [],
           "directive_rules": [
             {
+              "min_x": -2252.0,
+              "max_x": -1638.0,
+              "min_y": -3071.0,
+              "max_y": -2650.0,
+              "min_z": -1022.0,
+              "max_z": -795.0,
+              "weights": { "Tech::SquishCancel": 32.0 }
+            },
+            {
               "min_x": -2450.0,
               "max_x": -1350.0,
               "min_y": -3250.0,
@@ -179,12 +188,17 @@
           {
             "kind": "BitFSSquishSite",
             "name": "BitFSSquishSite",
-            "doc": "Four rim directions per loaded pyramid during tilt or squish.",
+            "doc": "Four rims per pyramid. Favor the raised north edge on P84 for an eastward B27 push near 95 degrees, Track 85 bounce and west-facing cancel.",
             "params": {
               "max_dist": 309,
               "grid_log2": 0,
               "yaw_sectors": 0,
               "bound_directives": [
+                {
+                  "kind": "Inverse::DynGeo",
+                  "weight": 6,
+                  "target": { "kind": "PyramidTilt", "slot": 84, "nx": 0.0, "nz": 0.38 }
+                },
                 {
                   "kind": "Inverse::DynGeo",
                   "weight": 4,

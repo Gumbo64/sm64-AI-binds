@@ -189,6 +189,8 @@ pub struct St {
     pub play_mode: i16,
     /// `sDelayedWarpOp` (`WARP_OP_NONE = 0`; non-zero when a delayed/death warp is armed).
     pub delayed_warp_op: i16,
+    /// Frames remaining on the pending warp, zero when no warp is queued.
+    pub delayed_warp_timer: i16,
     pub transition: i16,
     /// Open dialog (`gDialogID`), -1 if none; whether it ends in a yes/no
     /// choice (`gLastDialogResponse`).

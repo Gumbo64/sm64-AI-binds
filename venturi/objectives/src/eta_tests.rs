@@ -38,6 +38,7 @@ fn st(level: u32, area: u8, pos: [f32; 3]) -> St {
         health: 0x880,
         play_mode: 0,
         delayed_warp_op: 0,
+        delayed_warp_timer: 0,
         transition: 0,
         dialog: -1,
         dialog_choice: false,

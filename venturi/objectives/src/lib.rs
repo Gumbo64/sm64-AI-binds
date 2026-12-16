@@ -158,6 +158,7 @@ impl Generator for Registry {
             }
             return out;
         }
+        inverse::PuDeathPlaneHop::generate(b, &mut out);
         // Mario's self objectives, from every b.
         for _ in 0..2 {
             let p = near_point(b, rng);

@@ -131,6 +131,7 @@ pub fn read_state_for_version(game: &SM64Game, frame: u32, objects: bool, versio
         } else {
             0
         };
+        let delayed_warp_op = m.i16(a.sDelayedWarpOp as usize);
         let st = St {
             frame,
             pos: m.vec3(mario + MARIO_pos),
@@ -164,7 +165,12 @@ pub fn read_state_for_version(game: &SM64Game, frame: u32, objects: bool, versio
             lives: m.i8(mario + MARIO_numLives),
             health: m.i16(mario + MARIO_health),
             play_mode: m.i16(a.sCurrPlayMode as usize),
-            delayed_warp_op: m.i16(a.sDelayedWarpOp as usize),
+            // Both portable layouts place sDelayedWarpTimer at sDelayedWarpOp + 0x16
+            // (US 0xb0a100, JP 0xa9ee40). Ignore the stale value after a warp.
+            delayed_warp_timer: if delayed_warp_op != 0 {
+                m.i16(a.sDelayedWarpOp as usize + 0x16)
+            } else { 0 },
+            delayed_warp_op,
             transition: m.i16(a.sTransitionTimer as usize),
             dialog: m.i16(a.gDialogID as usize),
             dialog_choice: m.i8(a.gLastDialogResponse as usize) == 1,

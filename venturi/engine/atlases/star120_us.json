@@ -2843,9 +2843,10 @@
           "key_coin_pareto": true,
           "key_supply_sig": true,
           "stage_bonus": 40,
-          "rare_directives": ["Tech::FastExit"],
+          "rare_directives": ["Tech::FastExit", "Inverse::PuDeathPlaneHop"],
           "directive_weights": {
             "Tech::FastExit": 18.0,
+            "Inverse::PuDeathPlaneHop": 18.0,
             "Pole::Climb": 2.0,
             "Inverse::DynLaunch": 20.0
           },

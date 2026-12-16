@@ -1009,6 +1009,7 @@ fn is_snap_excluded(kind: &str) -> bool {
             | "Inverse::DynGeo"
             | "Inverse::DynLaunch"
             | "Inverse::SpeedBuild"
+            | "Inverse::PuDeathPlaneHop"
             | "Tech::HyperWalk"
             | "Tech::BljRun"
             | "Tech::Blj"

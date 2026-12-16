@@ -54,3 +54,61 @@ fn unified_stage_gates_and_pipe_handoff() {
     assert!(tree.rare_directives(&s).is_empty());
     assert!(!active(&s, "BitFSPipeApproach"));
 }
+
+#[test]
+fn v38_lens_values_and_squish_eligibility() -> anyhow::Result<()> {
+    use obrrt_objectives::extra::tech::squishcancel::{SquishCancel, stomp_squish_mode};
+    use std::collections::BTreeSet;
+
+    let rom = std::env::var("JP_ROM")
+        .unwrap_or_else(|_| "/workspaces/sm64-combined/baserom.jp.z64".into());
+    let movie = std::env::var("BITFS_V38_M64").unwrap_or_else(|_| {
+        "/workspaces/sm64-combined/sm64-AI-binds/venturi/runs/ds_swarm/shared_notes/v38_bitfs_0xa_slbb_176fv_jp.m64".into()
+    });
+    if !std::path::Path::new(&rom).is_file() || !std::path::Path::new(&movie).is_file() {
+        eprintln!("Set JP_ROM and BITFS_V38_M64 for the BitFS replay check");
+        return Ok(());
+    }
+    let generator = obrrt_core::version::generator(&rom)?;
+    let mut game = generator.create_game()?;
+    let tree = Tree::load(ATLAS)?;
+    let mut cells = BTreeSet::new();
+    let mut values = vec![BTreeSet::new(); tree.insts.len()];
+    let mut counts = vec![0; tree.insts.len()];
+    let (mut eligible, mut rims) = (0, 0);
+    for (i, pad) in venturi::util::load_m64(&movie)?.into_iter().enumerate() {
+        game.step_game(pad)?;
+        let s = obrrt_core::read_state(&game, i as u32 + 1, true);
+        if !s.controllable() {
+            continue;
+        }
+        if s.zone() == (19, 1) && SquishCancel::applies(&s) {
+            eligible += 1;
+            rims += usize::from(stomp_squish_mode(&s).is_some());
+        }
+        let key = tree.key(&s);
+        if !cells.insert(key.to_vec()) {
+            continue;
+        }
+        for group in key.chunk_by(|a, b| a.0 == b.0) {
+            let id = group[0].0 as usize;
+            let lens = &tree.insts[id];
+            if !matches!(lens.kind.as_str(), "Stage" | "Root") {
+                values[id].insert(group.to_vec());
+                counts[id] += 1;
+            }
+        }
+    }
+    eprintln!(
+        "v38 eligible={eligible}, rims={rims}, cells={}",
+        cells.len()
+    );
+    assert!(eligible > 0 && rims > 0, "missing v38 squish opportunities");
+    for (id, vals) in values.iter().enumerate().filter(|(_, v)| !v.is_empty()) {
+        let name = &tree.insts[id].name;
+        eprintln!("{name:?} {} values in {} cells", vals.len(), counts[id]);
+        assert!(vals.len() <= 16, "{name:?}");
+        assert!(counts[id] * 5 <= cells.len() * 2, "{name:?}");
+    }
+    Ok(())
+}
