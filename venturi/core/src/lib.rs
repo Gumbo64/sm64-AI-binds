@@ -103,6 +103,8 @@ pub struct Obj {
     pub yaw: i32,
     /// Unclamped object face pitch and roll (collision rotation uses their low 16 bits).
     pub pitch_roll: [i32; 2],
+    /// Object horizontal speed along its movement direction (oForwardVel).
+    pub forward_vel: f32,
     /// BitFS tilting pyramid normal, upright for unrelated objects.
     pub pyramid_normal: [f32; 3],
     /// oTiltingPyramidMarioOnPlatform (s32), zero for unrelated objects.

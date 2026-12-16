@@ -347,6 +347,7 @@ const KNOWN_STAGE_PARAMS: &[&str] = &[
     "detail_max_y",
     "key_vy_sign",
     "key_yaw_quad",
+    "key_bitfs_orbit",
     "key_health",
     "key_red_coins",
     "key_red_coin_mask",
@@ -366,6 +367,7 @@ const KNOWN_STAGE_PARAMS: &[&str] = &[
     "bound_directives",
     "directive_weights",
     "directive_rules",
+    "rare_directives",
     "route_share",
     "stage_bonus",
     "min_frames",
@@ -500,6 +502,22 @@ fn walk_directives(node: &Value, path: &str, findings: &mut Vec<Finding>) {
         if let Some(dw) = p.get("directive_weights").and_then(Value::as_object) {
             check_weights_map(dw, &format!("{path}.params.directive_weights"), findings);
         }
+        if let Some(rare) = p.get("rare_directives").and_then(Value::as_array) {
+            for (i, kind) in rare.iter().enumerate() {
+                if let Some(k) = kind.as_str() {
+                    let item = format!("{path}.params.rare_directives[{i}]");
+                    if k.contains('*') {
+                        findings.push(Finding {
+                            severity: Severity::Error, code: "rare_directive_wildcard", path: item,
+                            message: "Rare directives must be exact kinds".into(),
+                            hint: "List individual kinds such as Tech::SquishCancel.".into(),
+                        });
+                    } else {
+                        check_directive_pattern(k, &item, findings);
+                    }
+                }
+            }
+        }
         if let Some(rules) = p.get("directive_rules").and_then(Value::as_array) {
             for (ri, r) in rules.iter().enumerate() {
                 let rpath = format!("{path}.params.directive_rules[{ri}]");
@@ -622,7 +640,7 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
                 code: "tree_load",
                 path: atlas_path.to_string(),
                 message: format!("failed to build Atlas tree: {e}"),
-                hint: "Check lens `kind` spelling (Root, Stage, Lens, PhaseLens, PauseGtLens, HolpFreezeLens, RngLens, HolpLens, Side, Busy, Boss, ClockHand, CapState, ObjectCount, BlueSwitchLens, MoneybagDupeLens, CorkBoxDupeLens, CloneHoldLens, SquishState, SquishCancel, BooDialogMerge, KoopaRace, BigBooHitPos, DelayedWarp, ObjSlotLens, BitFSPyramidTilt, TTCPendulumAccel, Tech*, ...) and parameter types.".into(),
+                hint: "Check lens `kind` spelling (Root, Stage, Lens, PhaseLens, PauseGtLens, HolpFreezeLens, RngLens, HolpLens, Side, Busy, Boss, ClockHand, CapState, ObjectCount, BlueSwitchLens, MoneybagDupeLens, CorkBoxDupeLens, CloneHoldLens, SquishState, SquishCancel, BooDialogMerge, KoopaRace, BigBooHitPos, DelayedWarp, ObjSlotLens, BitFSPyramidTilt, BitFSBullySpeedTier, BitFSSquishSite, BitFSDryTiltExit, TTCPendulumAccel, Tech*, ...) and parameter types.".into(),
             });
             return finish(atlas_path, None, 0, 0, false, findings);
         }
@@ -1090,7 +1108,7 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
                             intangible_timer: 0, timer: 0,
                             yaw: 0,
                             pitch_roll: [0; 2],
-                            pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0,
+                            pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0, forward_vel: 0.,
                             raw_1ac: [0; 4],
                         });
                     }

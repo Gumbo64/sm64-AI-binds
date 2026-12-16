@@ -706,7 +706,7 @@ pub(crate) mod testkit {
             intangible_timer: 0, timer: 0,
             yaw: 0,
             pitch_roll: [0; 2], raw_1ac: [0; 4],
-            pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0,
+            pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0, forward_vel: 0.,
         }
     }
 

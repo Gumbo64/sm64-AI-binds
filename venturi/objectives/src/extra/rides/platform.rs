@@ -756,7 +756,7 @@ mod v103_tests {
                 timer: 0,
                 yaw: 0,
                 pitch_roll: [0, 0],
-                pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0,
+                pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0, forward_vel: 0.,
                 raw_1ac: [0; 4],
             }
         };
@@ -784,7 +784,7 @@ mod intercept_tests {
         Obj {
             id: obrrt_core::ObjId { bhv, home: [100, 200, 300] },
             slot: 7,
-            pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0,
+            pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0, forward_vel: 0.,
             bhv,
             pos,
             home: [100.0, 200.0, 300.0],

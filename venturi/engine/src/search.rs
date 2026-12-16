@@ -3973,7 +3973,7 @@ impl Search {
                             | "rng"
                             | "gt"
                     ) || (inst.kind != "Side" && fname == "side")
-                        || (inst.kind == "Stage" && matches!(fname, "health" | "coin_pareto" | "supply_sig"))
+                        || (inst.kind == "Stage" && matches!(fname, "health" | "coin_pareto" | "supply_sig" | "bully_orbit"))
                         || inst.kind == "ClockHand";
                     if !spatial_or_cont {
                         mask |= 1u32 << fi;
@@ -4028,6 +4028,7 @@ impl Search {
             .with_save_budget_mb(cfg.save_budget_mb)
             .with_groups(tree.rank(), cfg.grouped)
             .with_milestone_masks(milestone_masks, star_collect_ids, boss_ids, switch_ids, stage_ids, lens_ids, held_fields, stage_bonuses)
+            .with_lane_roles(&tree)
             .with_busy_ids(busy_ids)
             .with_stage_barriers(stage_max_frames, stage_max_zone_frames)
             .with_stage_progresses(tree.stage_progresses())
@@ -7900,7 +7901,17 @@ impl Search {
             .filter(|(_, g)| !g.cells.is_empty())
             .map(|(i, g)| {
                 let best = (g.best_frames != u32::MAX).then_some(g.best_frames);
-                json!({"name": self.name(i), "cells": g.cells.len(), "visits": g.visits, "succ": g.succ, "best_frames": best})
+                let mut row = json!({"name": self.name(i), "cells": g.cells.len(), "visits": g.visits, "succ": g.succ, "best_frames": best});
+                if !self.tree.insts[i].obj.rare_directives().is_empty() {
+                    let mut by_progress = BTreeMap::<i32, (usize, f32)>::new();
+                    for lane in g.lanes.iter().filter(|l| l.prog == g.max_prog) {
+                        let (cells, visits) = by_progress.entry(lane.sub_prog).or_default();
+                        *cells += lane.cells.len();
+                        *visits += lane.visits;
+                    }
+                    row["sub_progress"] = json!(by_progress);
+                }
+                row
             })
             .collect()
     }

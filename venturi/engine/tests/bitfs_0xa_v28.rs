@@ -143,7 +143,7 @@ fn mock_obj(bhv_name: &str, slot: u16, pos: [f32; 3], action: i32) -> Obj {
         yaw: 0,
         pitch_roll: [0, 0],
         pyramid_normal: [0.0, 1.0, 0.0],
-        pyramid_mario_on_platform: 0,
+        pyramid_mario_on_platform: 0, forward_vel: 0.,
         raw_1ac: [0; 4],
     }
 }

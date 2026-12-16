@@ -1,6 +1,7 @@
 //! The objective kinds a schema can use, by name.
 
 mod abc;
+mod bitfs;
 pub mod gate;
 pub mod dyn_platform;
 pub mod generic;
@@ -75,6 +76,9 @@ fn build_kind(kind: &str, p: Value) -> Result<Box<dyn Objective>> {
         "TTMCoinOrder" => Box::new(serde_json::from_value::<lenses120::TTMCoinOrder>(p)?),
         "DelayedWarp" => Box::new(serde_json::from_value::<lenses120::DelayedWarp>(p)?),
         "ObjSlotLens" => Box::new(serde_json::from_value::<lenses120::ObjSlotLens>(p)?),
+        "BitFSBullySpeedTier" => Box::new(serde_json::from_value::<bitfs::BitFSBullySpeedTier>(p)?),
+        "BitFSSquishSite" => Box::new(serde_json::from_value::<bitfs::BitFSSquishSite>(p)?),
+        "BitFSDryTiltExit" => Box::new(serde_json::from_value::<bitfs::BitFSDryTiltExit>(p)?),
         "BitFSPyramidTilt" => Box::new(serde_json::from_value::<lenses120::BitFSPyramidTilt>(p)?),
         "BitFSSeesaw" => Box::new(serde_json::from_value::<lenses120::BitFSSeesaw>(p)?),
         "BitFSTrackTransfer" => Box::new(serde_json::from_value::<lenses120::BitFSTrackTransfer>(p)?),

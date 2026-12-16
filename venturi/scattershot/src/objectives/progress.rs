@@ -463,6 +463,9 @@ pub struct Stage {
     /// Optional 4-quadrant yaw when moving/airborne (for turnaround corridors).
     #[serde(default)]
     pub key_yaw_quad: bool,
+    /// Keep distinct approaches to a moving sub-lava Bully in BitFS.
+    #[serde(default)]
+    pub key_bitfs_orbit: bool,
     /// Optional Mario health wedges (0..8), useful in lava stages where consecutive
     /// lava boosts revisit the same platform at lower health.
     #[serde(default)]
@@ -530,6 +533,9 @@ pub struct Stage {
     /// Setting `0.0` excludes a directive inside this Stage.
     #[serde(default)]
     pub directive_weights: BTreeMap<String, f64>,
+    /// Eligible kinds with a minimum share after frame-cost allocation.
+    #[serde(default)]
+    pub rare_directives: Vec<String>,
     /// Ordered conditional spatial/state directive rules checked before `directive_weights`.
     #[serde(default)]
     pub directive_rules: Vec<DirectiveRule>,
@@ -659,6 +665,7 @@ impl Objective for Stage {
             "coin_pareto",
             "supply_sig",
             "delayed_warp",
+            "bully_orbit",
         ]
     }
 
@@ -667,7 +674,7 @@ impl Objective for Stage {
     }
 
     fn needs_objects(&self) -> bool {
-        (self.key_red_coins && self.wants_red_coin_mask())
+        self.key_bitfs_orbit || (self.key_red_coins && self.wants_red_coin_mask())
             || self.key_supply_sig
             || self.min_boss_hp.is_some()
             || self.max_boss_hp.is_some()
@@ -706,6 +713,10 @@ impl Objective for Stage {
 
     fn require_100c_first(&self, st: &St) -> bool {
         self.require_100c_first && self.inside(st)
+    }
+
+    fn rare_directives(&self) -> &[String] {
+        &self.rare_directives
     }
 
     fn directive_weight(&self, st: &St, kind: &str) -> Option<f64> {
@@ -780,6 +791,9 @@ impl Objective for Stage {
             if vd != 0 {
                 cx.put(1, vd);
             }
+        }
+        if self.key_bitfs_orbit && let Some(orbit) = super::bitfs::orbit_key(st) {
+            cx.put(12, orbit);
         }
         if self.key_yaw_quad {
             cx.put(2, ((st.yaw as u16 as u32 * 4) >> 16) as i32);

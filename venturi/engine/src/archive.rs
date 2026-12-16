@@ -298,6 +298,16 @@ pub struct Rollout {
     pub found: Vec<Found>,
 }
 
+/// Indexed by atlas objective ID. Only opt-in stages change sideways credit.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LaneRole {
+    Ordinary,
+    RareStage,
+    BullySpeed,
+    SquishSite,
+    DryExit,
+}
+
 /// What merging a rollout did.
 #[derive(Default, Clone, Copy)]
 pub struct Merged {
@@ -307,7 +317,7 @@ pub struct Merged {
     pub added: usize,
     /// Cells whose best was replaced by a faster state.
     pub improved: usize,
-    /// Reached new ground for the source's group (a new cell in it or a later one).
+    /// Stage advance or same-stage progress (any new cell in legacy stages).
     pub advanced: bool,
 }
 
@@ -806,6 +816,7 @@ pub struct Archive {
     /// Per-Lens bitmask of discrete milestone fields (non-spatial/non-distance)
     /// used to partition each Stage into Milestone Lanes for 3-level selection.
     milestone_masks: Vec<u32>,
+    lane_roles: Vec<LaneRole>,
     /// Per-Lens flag: true iff this Lens is a `StarCollect` lens (so states
     /// standing right next to an uncollected spawned star get a dedicated
     /// high-priority Near-Star Milestone Lane).
@@ -1008,6 +1019,7 @@ impl Archive {
             groups: vec![Group::new()],
             rank: vec![0],
             milestone_masks: Vec::new(),
+            lane_roles: Vec::new(),
             star_collect_ids: Vec::new(),
             boss_ids: Vec::new(),
             switch_ids: Vec::new(),
@@ -1148,6 +1160,17 @@ impl Archive {
         self
     }
 
+    pub(crate) fn with_lane_roles(mut self, tree: &crate::objective::Tree) -> Self {
+        self.lane_roles = tree.insts.iter().map(|inst| match inst.kind.as_str() {
+            "Stage" if !inst.obj.rare_directives().is_empty() => LaneRole::RareStage,
+            "BitFSBullySpeedTier" => LaneRole::BullySpeed,
+            "BitFSSquishSite" => LaneRole::SquishSite,
+            "BitFSDryTiltExit" => LaneRole::DryExit,
+            _ => LaneRole::Ordinary,
+        }).collect();
+        self
+    }
+
     /// The save-state RAM cap in MB (`--save-budget-mb`; 0 = unbounded).
     pub fn with_save_budget_mb(mut self, mb: usize) -> Archive {
         self.save_budget = mb << 20;
@@ -1176,6 +1199,7 @@ impl Archive {
             .with_stage_barriers(self.stage_max_frames.clone(), self.stage_max_zone_frames.clone())
             .with_stage_progresses(self.stage_progresses.clone())
             .with_countdown_bonuses(self.object_count_max.clone(), self.hp_boss_max.clone());
+        a.lane_roles.clone_from(&self.lane_roles);
         a.enforce_stage_barriers = self.enforce_stage_barriers;
         a.trial_from = self.trial_from;
         a.trial_goal = self.trial_goal;
@@ -2564,6 +2588,8 @@ impl Archive {
         let mut boss_bonus = 0i32;
         let mut switch_bonus = 0i32;
         let mut count_bonus = 0i32;
+        let mut bitfs_bonus = 0;
+        let mut site_bonus = 0;
         let coin_pareto = self.coin_pareto_val(&self.cells[i].key);
         let pre_100c = coin_pareto.is_some_and(|c| c < 100);
         for e in self.cells[i].key.iter() {
@@ -2613,6 +2639,14 @@ impl Archive {
                         boss_bonus = boss_bonus.max(45);
                     }
                 } else if e.1 == 0 {
+                    // A site breaks ties within a tier. Exit states outrank
+                    // even tier 15, regardless of pyramid or compass direction.
+                    match self.lane_roles.get(e.0 as usize) {
+                        Some(LaneRole::BullySpeed) => bitfs_bonus = bitfs_bonus.max(5 * e.2),
+                        Some(LaneRole::SquishSite) => site_bonus = 1,
+                        Some(LaneRole::DryExit) => bitfs_bonus = bitfs_bonus.max(80 + 5 * e.2),
+                        _ => {}
+                    }
                     if let Some(max_c) = self.object_count_max.get(e.0 as usize).copied().flatten() {
                         if !pre_100c {
                             count_bonus = count_bonus.max((max_c - e.2).clamp(0, max_c) * 10);
@@ -2736,7 +2770,8 @@ impl Archive {
         let stage_prog = policy_prog.unwrap_or_else(|| {
             keys_i * 1000 + eff_stars * 20 + ddd * 10 + route_stage_bonus
         });
-        let sub_prog = rc_bonus + coins_bonus + hold * 12 + near_star_bonus + boss_bonus + switch_bonus + count_bonus + alt_bonus;
+        let sub_prog = rc_bonus + coins_bonus + hold * 12 + near_star_bonus + boss_bonus + switch_bonus + count_bonus
+            + alt_bonus.max(bitfs_bonus + site_bonus);
         let g = &mut self.groups[group as usize];
         g.cells.push(i as u32);
         g.best_frames = g.best_frames.min(frames);
@@ -3241,6 +3276,10 @@ impl Archive {
         let (mut parent, mut start, mut entered) = (r.node, 0, false);
         let mut entry_frames = self.entry_frames(r.node);
         let src_group = self.cells[r.src].group as usize;
+        let strict = self.lane_roles.get(src_group) == Some(&LaneRole::RareStage);
+        // Snapshot before insertion can update the source lane's high water mark.
+        let src_lane = self.cells[r.src].lane as usize;
+        let src_sub = self.groups[src_group].lanes.get(src_lane).map_or(0, |l| l.sub_prog);
         let mut m = Merged::default();
         for f in r.found {
             let (frames, t) = (r.frames + f.t as u32 + 1, f.t);
@@ -3263,10 +3302,16 @@ impl Archive {
                     && (!src_cell.damaged || dst_cell.wedges < src_cell.wedges);
                 if !took_fresh_damage || !added {
                     m.changed += (i != r.src) as usize;
+                    let g = dst_cell.group as usize;
+                    if strict && g == src_group {
+                        // credit_inner awards full cell, lane and group credit
+                        // for either a new or improved higher milestone.
+                        m.advanced |= !dst_cell.busy && !took_fresh_damage
+                            && self.groups[g].lanes[dst_cell.lane as usize].sub_prog > src_sub;
+                    }
                     if added {
                         m.added += 1;
-                        let g = dst_cell.group as usize;
-                        m.advanced |= g == src_group || self.rank[g] > self.rank[src_group];
+                        m.advanced |= (!strict && g == src_group) || self.rank[g] > self.rank[src_group];
                     } else {
                         m.improved += 1;
                     }
@@ -4082,6 +4127,35 @@ mod tests {
             found: vec![f],
         };
         a.merge(r)
+    }
+
+    #[test]
+    fn rare_stage_credits_strict_milestones_and_focuses_the_fastest_lane() {
+        let tree = crate::objective::Tree::load(r#"{"kind":"Root","params":{},"children":[
+            {"kind":"Stage","params":{"level":19,"rare_directives":["Tech::SquishCancel"]},
+             "children":[{"kind":"BitFSBullySpeedTier","params":{}},{"kind":"BitFSDryTiltExit","params":{}}]}]}"#).unwrap();
+        let mut a = mk_archive().with_lane_roles(&tree)
+            .with_milestone_masks(vec![0, 0, 1, 1], vec![], vec![], vec![], vec![], vec![], vec![], vec![]);
+        let found = |x, tier| mk_found(vec![(0, 0, 4865), (1, 0, x), (2, 0, tier)], 1, 1, [0; 3], 8, false);
+        merge_one(&mut a, found(1, 5));
+        let src = 1;
+        let expand = |a: &mut Archive, f| {
+            let r = Rollout { src, node: a.cells[src].node as usize, frames: 2, p: 0.5,
+                inputs: vec![GamePad::default(); 2], found: vec![f] };
+            a.merge_batch_fallback(src, vec![r]).unwrap()
+        };
+        assert!(expand(&mut a, found(2, 6)).advanced);
+        assert_eq!(a.groups[1].lanes[1].sub_prog, 30);
+        assert_eq!((a.cells[src].succ, a.groups[1].lanes[0].succ, a.groups[1].succ), (1., 1., 1.));
+        assert!(!expand(&mut a, found(3, 5)).advanced);
+        assert_eq!((a.cells[src].succ, a.groups[1].lanes[0].succ, a.groups[1].succ), (1.35, 1., 1.));
+        let mut rng = SmallRng::seed_from_u64(39);
+        let picks = (0..1000).filter(|_| a.select_with_frontier(&mut rng, 1, 1.0) == 2).count();
+        assert!(picks >= 800, "{picks}");
+        let mut exit = found(4, 0);
+        exit.key.push((3, 0, 1));
+        assert!(expand(&mut a, exit).advanced);
+        assert!(a.groups[1].lanes.last().unwrap().sub_prog > 75);
     }
 
     /// v99 Fix 3: riding-harvest cells form a pool that `select_riding_harvest`

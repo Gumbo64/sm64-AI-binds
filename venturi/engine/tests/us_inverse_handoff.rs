@@ -57,7 +57,7 @@ fn ttc_pendulum(slot: u16, pos: [f32; 3], timer: i32, value: i32) -> Obj {
         pitch_roll: [0, 3000],
         raw_1ac: [0; 4],
         pyramid_normal: [0., 1., 0.],
-        pyramid_mario_on_platform: 0,
+        pyramid_mario_on_platform: 0, forward_vel: 0.,
     }
 }
 
