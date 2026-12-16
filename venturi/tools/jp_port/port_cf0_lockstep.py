@@ -11,7 +11,6 @@ close `V93 TTC:100c+S6` and `V94 TTC:S4` under `cf=0x0` at `+0f` (`128,804f`, -4
 from __future__ import annotations
 
 import argparse
-import bisect
 import ctypes
 import math
 import os
@@ -30,12 +29,15 @@ if THIS_DIR not in sys.path:
 import jp_core as jc
 from sm64_binds import GamePad, SM64GameGenerator
 
+from venturi_lib.stick import (ARCTAN_TABLE, ExactStickInverter as _StickCore,
+                               _angle_diff, _raw_stick_imag, _s16)
+
 ROM_LAYOUT = {
     "us": {
         "gMarioStates": 0xB0A010,
         "gCamera": 0xB098D4,
         "gCameraMovementFlags": 0xB098CE,
-        "gArctanTable": 0x7B9890,
+        "gArctanTable": ARCTAN_TABLE["us"],
         "rom_path": jc.US_ROM,
         "addr": jc.US,
     },
@@ -43,7 +45,7 @@ ROM_LAYOUT = {
         "gMarioStates": 0xA9ED50,
         "gCamera": 0xA9E614,
         "gCameraMovementFlags": 0xA9E60E,
-        "gArctanTable": 0x7B76D0,
+        "gArctanTable": ARCTAN_TABLE["jp"],
         "rom_path": jc.JP_ROM,
         "addr": jc.JP,
     },
@@ -60,15 +62,6 @@ RAW_STICK_ACTS = {
     0x08100340, 0x00100341, 0x00100342, 0x00100343, 0x00100344, 0x00100345,
 }
 CAM_BTN_MASK = 0x001F
-
-
-def _s16(v: int) -> int:
-    v &= 0xFFFF
-    return v - 0x10000 if v >= 0x8000 else v
-
-
-def _angle_diff(a: int, b: int) -> int:
-    return _s16(a - b)
 
 
 def _mem_base(game: Any) -> int:
@@ -94,87 +87,9 @@ def _load_snap(game: Any, snap: Tuple[bytes, bytes, int]) -> None:
         ctypes.memmove(base + hs, hp_b, len(hp_b))
 
 
-class ExactStickInverter:
-    """Bit-exact inverse of SM64's `adjust_analog_stick` + `atan2s(-ay, ax)`."""
-
-    def __init__(self, g, rom: str = "us") -> None:
-        atan_addr = ROM_LAYOUT[rom]["gArctanTable"]
-        raw_atan = bytes(g.read_memory(atan_addr, 1025 * 2))
-        self.atan_tbl = struct.unpack("<1025H", raw_atan)
-        full_by_yaw: Dict[int, Tuple[int, int, float]] = {}
-        partial_by_mag: Dict[int, List[Tuple[int, float, int, int]]] = {}
-
-        for sx in range(-128, 128):
-            ax = sx + 6 if sx <= -8 else (sx - 6 if sx >= 8 else 0)
-            for sy in range(-128, 128):
-                ay = sy + 6 if sy <= -8 else (sy - 6 if sy >= 8 else 0)
-                if ax == 0 and ay == 0:
-                    continue
-                mag = math.hypot(ax, ay)
-                yaw = self.atan2s(-ay, ax)
-                if mag >= 64.0:
-                    prev = full_by_yaw.get(yaw)
-                    score = abs(mag - 104.0)
-                    if prev is None or score < prev[2]:
-                        full_by_yaw[yaw] = (sx, sy, score)
-                else:
-                    imag = ((mag / 64.0) ** 2) * 32.0
-                    mb = int(round(imag * 4.0))
-                    partial_by_mag.setdefault(mb, []).append((yaw, imag, sx, sy))
-
-        self.full_yaws = sorted(full_by_yaw.keys())
-        self.full_sticks = [(full_by_yaw[y][0], full_by_yaw[y][1]) for y in self.full_yaws]
-        self.partial_by_mag = partial_by_mag
-
-    def _atan2_lookup(self, y: float, x: float) -> int:
-        if x == 0.0:
-            return self.atan_tbl[0]
-        idx = int(y / x * 1024.0 + 0.5)
-        return self.atan_tbl[0 if idx < 0 else (1024 if idx > 1024 else idx)]
-
-    def atan2s(self, y: float, x: float) -> int:
-        if x >= 0.0:
-            if y >= 0.0:
-                r = self._atan2_lookup(x, y) if y >= x else (0x4000 - self._atan2_lookup(y, x))
-            else:
-                ny = -y
-                r = (0x4000 + self._atan2_lookup(ny, x)) if ny < x else (0x8000 - self._atan2_lookup(x, ny))
-        else:
-            nx = -x
-            if y < 0.0:
-                ny = -y
-                r = (0x8000 + self._atan2_lookup(nx, ny)) if ny >= nx else (0xC000 - self._atan2_lookup(ny, nx))
-            else:
-                r = (0xC000 + self._atan2_lookup(y, nx)) if y < nx else (0x10000 - self._atan2_lookup(nx, y))
-        return _s16(r)
-
-    def _best_full(self, rel: int) -> Tuple[int, int]:
-        arr = self.full_yaws
-        n = len(arr)
-        i = bisect.bisect_left(arr, rel)
-        cands = [i % n, (i - 1) % n, (i + 1) % n]
-        best_idx = min(cands, key=lambda idx: abs(_angle_diff(arr[idx], rel)))
-        return self.full_sticks[best_idx]
-
+class ExactStickInverter(_StickCore):
     def invert(self, target_iyaw: int, target_imag: float, cur_cam_yaw: int) -> Tuple[int, int]:
-        if target_imag <= 1e-6:
-            return 0, 0
-        rel = _s16(target_iyaw - cur_cam_yaw)
-        if target_imag >= 31.999:
-            return self._best_full(rel)
-        mb = int(round(target_imag * 4.0))
-        best = None
-        best_cost = 1e18
-        for dm in (0, -1, 1, -2, 2, -3, 3):
-            bucket = self.partial_by_mag.get(mb + dm)
-            if not bucket:
-                continue
-            for yaw, imag, sx, sy in bucket:
-                cost = abs(imag - target_imag) * 400.0 + abs(_angle_diff(yaw, rel))
-                if cost < best_cost:
-                    best_cost = cost
-                    best = (sx, sy)
-        return best if best is not None else self._best_full(rel)
+        return super().invert(target_iyaw, target_imag, cur_cam_yaw)
 
     def small_lattice(self, target_iyaw: int, target_imag: float, cur_cam_yaw: int, limit: int = 12) -> List[Tuple[int, int]]:
         ref_mag = math.sqrt(max(0.0, target_imag) / 32.0) * 64.0
@@ -256,17 +171,6 @@ def state_cost(cur: Dict[str, Any], ref: Dict[str, Any], min_coins_req: int) -> 
     if (cur["cmf"] & 0x2000) != (ref["cmf"] & 0x2000):
         pen += 500.0
     return dp_xz + 3.0 * dp_y + 4.0 * dv_xz + 4.0 * dv_y + 10.0 * dfv + dy + pen
-
-
-def _raw_stick_imag(p: GamePad) -> float:
-    """Compute unscaled SM64 stick intendedMag (0..32) directly from raw pad (immune to 0.4x hold-action scaling!)."""
-    sx, sy = int(p.stick_x), int(p.stick_y)
-    ax = sx + 6 if sx <= -8 else (sx - 6 if sx >= 8 else 0)
-    ay = sy + 6 if sy <= -8 else (sy - 6 if sy >= 8 else 0)
-    if ax == 0 and ay == 0:
-        return 0.0
-    mag = min(64.0, math.hypot(ax, ay))
-    return ((mag / 64.0) ** 2) * 32.0
 
 
 def _exact_pad(inv: ExactStickInverter, r: Dict[str, Any], pre: Dict[str, Any], strip_cam: bool) -> GamePad:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""`venturi_cli.py gate-map` — end-to-end downstream gate map for a stranded prefix (v115 propagation toolkit).
+"""`venturi_cli.py gate map` — end-to-end downstream gate map for a stranded prefix (v115 propagation toolkit).
 
 Given a Frame-0 verified prefix `.m64` and a reference (master) `.m64`:
 
@@ -36,9 +36,11 @@ for _d in (THIS_DIR, os.path.join(THIS_DIR, "jp_port"), os.path.join(THIS_DIR, "
     if _d not in sys.path:
         sys.path.insert(0, _d)
 
-RNG_CYCLE_LEN = 65114
+from venturi_lib.commands import ConsistentValue
+from venturi_lib import visits
+from venturi_lib.rng import RNG_CYCLE_LEN, build_rng_index, rng_signed_delta
+
 NEEDLE_MIN_SEEDS = 8192
-HUB_LEVELS = {6, 16, 26}
 
 COURSE_NAMES = {
     9: "BoB", 24: "WF", 12: "JRB", 5: "CCM", 4: "BBH", 7: "HMC", 22: "LLL", 8: "SSL", 23: "DDD", 10: "SL",
@@ -74,18 +76,13 @@ _RNG_INDEX: Optional[Dict[int, int]] = None
 def rng_index() -> Dict[int, int]:
     global _RNG_INDEX
     if _RNG_INDEX is None:
-        import midlevel_0f as m0
-        _RNG_INDEX = m0.build_rng_index()
+        _RNG_INDEX = build_rng_index()
     return _RNG_INDEX
 
 
 def call_gap(cur_rng: int, ref_rng: int) -> Optional[int]:
     """Signed LFSR call gap `cur - ref` in (-32557, +32557]; None if a seed is off-cycle."""
-    idx = rng_index()
-    if cur_rng not in idx or ref_rng not in idx:
-        return None
-    d = (idx[cur_rng] - idx[ref_rng]) % RNG_CYCLE_LEN
-    return d - RNG_CYCLE_LEN if d > RNG_CYCLE_LEN // 2 else d
+    return rng_signed_delta(ref_rng, cur_rng)
 
 
 def signed_mod(x: int, m: int) -> int:
@@ -218,58 +215,46 @@ def modular_plan(D: int, gates: Sequence[Dict[str, Any]], max_pad: int = 64) -> 
 # ---------------------------------------------------------------------------
 
 def _visit_bounds(rom: str, pads: Sequence[Any], stop_at: Optional[int] = None) -> List[Dict[str, Any]]:
-    """All castle-landing visit boundaries (same rule as seed_census.resolve_visit / segment_db)."""
+    """Include terminal records in reports, even when they cannot be joined."""
     import seed_census as sc
-    g, s = sc._new_game(rom)
-    b0 = sc._boundary(0, s)
-    b0["pos"] = tuple(s.pos)
-    bounds = [b0]
-    prev_lv = s.level
-    cur_course = cur_entry = None
-    last = (s.stars, b0["sf"], b0["cs"])
-    n = len(pads) if stop_at is None else min(stop_at, len(pads))
-    for f in range(n):
-        g.step_game(pads[f])
-        lv = s.level
-        if lv not in HUB_LEVELS and lv != 1:
-            if prev_lv in HUB_LEVELS or cur_course is None:
-                cur_course, cur_entry = lv, f + 1
-        elif lv in HUB_LEVELS and prev_lv not in HUB_LEVELS and prev_lv != 1:
-            sf, cs = sc._save_bits(s)
-            if (s.stars, sf, cs) != last:
-                b = sc._boundary(f + 1, s, cur_course, cur_entry)
-                b["pos"] = tuple(s.pos)
-                bounds.append(b)
-                last = (s.stars, sf, cs)
-                cur_course = cur_entry = None
-        prev_lv = lv
-    return bounds
+    return list(visits.boundaries(*sc._new_game(rom), pads, stop_at))
 
 
 def find_seam(pre_bounds: Sequence[Dict[str, Any]], ref_bounds: Sequence[Dict[str, Any]]) -> Tuple[int, int]:
-    """Latest prefix boundary whose (stars, course_stars) matches a ref boundary -> (pre_idx, ref_idx)."""
-    ref_key = {}
-    for j, b in enumerate(ref_bounds):
-        ref_key.setdefault((b["stars"], b["cs"]), j)
-    for i in range(len(pre_bounds) - 1, 0, -1):
-        b = pre_bounds[i]
-        j = ref_key.get((b["stars"], b["cs"]))
-        if j is not None:
-            return i, j
-    # fall back: star count only
-    ref_stars = {}
-    for j, b in enumerate(ref_bounds):
-        ref_stars.setdefault(b["stars"], j)
-    for i in range(len(pre_bounds) - 1, 0, -1):
-        j = ref_stars.get(pre_bounds[i]["stars"])
-        if j is not None:
-            return i, j
+    """Prefer a matching save mask, then fall back to star count as before."""
+    for keys in (("stars", "cs"), ("stars",)):
+        refs = {}
+        for j, b in enumerate(ref_bounds):
+            if visits.joinable(b):
+                refs.setdefault(tuple(b[k] for k in keys), j)
+        for i in range(len(pre_bounds) - 1, 0, -1):
+            b = pre_bounds[i]
+            if visits.joinable(b):
+                j = refs.get(tuple(b[k] for k in keys))
+                if j is not None:
+                    return i, j
     raise ValueError("no prefix visit boundary matches any reference boundary")
 
 
 def _course_of(b: Dict[str, Any]) -> str:
     lv = b.get("course_visited")
     return COURSE_NAMES.get(lv, f"L{lv}") if lv else "-"
+
+
+class _SpliceTail:
+    """One continuous replay, with a new deadline for each expected exit."""
+
+    def __init__(self, pads, start):
+        self.pads, self.start, self.deadline = pads, start, len(pads)
+
+    def __len__(self):
+        return len(self.pads) - self.start
+
+    def __iter__(self):
+        for f in range(self.start, len(self.pads)):
+            if f >= self.deadline:
+                raise TimeoutError("visit exit deadline")
+            yield self.pads[f]
 
 
 def track_splice(rom: str, splice_pads: Sequence[Any], ref_bounds: Sequence[Dict[str, Any]], ref_j: int,
@@ -281,41 +266,25 @@ def track_splice(rom: str, splice_pads: Sequence[Any], ref_bounds: Sequence[Dict
     rows: List[Dict[str, Any]] = []
     for f in range(cur_f):
         g.step_game(splice_pads[f])
-    k = ref_j  # next ref boundary to match = k + 1
-    entry = {"frame": cur_f, "rng": int(s.rng), "gt": int(s.gt), "cf": int(s.camera_selection_flags)}
-    prev_lv = s.level
-    cur_course = None
-    sf0, cs0 = sc._save_bits(s)
-    last = (s.stars, sf0, cs0)
+    tail = _SpliceTail(splice_pads, cur_f)
+    stream = visits.boundaries(g, s, tail, offset=cur_f)
+    entry = next(stream)
     first_fail = None
-    f = cur_f
-    while k + 1 < len(ref_bounds) and f < len(splice_pads):
+    for k in range(ref_j, len(ref_bounds) - 1):
         rb_in, rb_out = ref_bounds[k], ref_bounds[k + 1]
-        deadline = rb_out["frame"] + D + slack
-        got = None
-        while f < min(deadline, len(splice_pads)):
-            g.step_game(splice_pads[f])
-            f += 1
-            lv = s.level
-            if lv not in HUB_LEVELS and lv != 1 and (prev_lv in HUB_LEVELS or cur_course is None):
-                cur_course = lv
-            elif lv in HUB_LEVELS and prev_lv not in HUB_LEVELS and prev_lv != 1:
-                sf, cs = sc._save_bits(s)
-                if (s.stars, sf, cs) != last:
-                    last = (s.stars, sf, cs)
-                    got = {"frame": f, "stars": int(s.stars), "sf": sf, "cs": cs, "rng": int(s.rng),
-                           "gt": int(s.gt), "cf": int(s.camera_selection_flags), "course": cur_course}
-                    cur_course = None
-                    prev_lv = lv
-                    break
-            prev_lv = lv
+        tail.deadline = rb_out["frame"] + D + slack
+        try:
+            got = next(stream, None)
+        except TimeoutError:
+            got = None
         dc = call_gap(entry["rng"], rb_in["rng"])
         row = {"visit": f"V{k:03d}", "course": _course_of(rb_out), "ref_entry_f": rb_in["frame"],
                "entry_f": entry["frame"], "D": entry["frame"] - rb_in["frame"],
                "cur_rng": entry["rng"], "ref_rng": rb_in["rng"], "dc": dc,
                "gt_mod64": entry["gt"] % 64, "ref_gt_mod64": rb_in["gt"] % 64,
                "cf": entry["cf"], "ref_cf": rb_in["cf"]}
-        ok = got is not None and got["stars"] == rb_out["stars"] and got["cs"] == rb_out["cs"]
+        ok = (got is not None and all(got[key] == rb_out[key] for key in ("kind", "stars", "sf", "cs"))
+              and (got["grand_star_f"] is None) == (rb_out["grand_star_f"] is None))
         row["pass"] = bool(ok)
         if got is not None:
             row["exit_f"] = got["frame"]
@@ -326,49 +295,21 @@ def track_splice(rom: str, splice_pads: Sequence[Any], ref_bounds: Sequence[Dict
             first_fail = row
             break
         entry = got
-        k += 1
     return {"rows": rows, "first_fail": first_fail}
 
 
-def _visit_payload(g, s, pads, E: int, X: int) -> Dict[str, Any]:
-    """seed_census._ref_traj equivalent from the CURRENT live state at frame E (no prefix re-replay)."""
+def _visit_payload(g, s, pads, E: int, X: int, boundary=None) -> Dict[str, Any]:
     import seed_census as sc
-    save_snap, load_snap = sc._snap_api()
-    snap = save_snap(g)
-    rng0, gt0, cf0 = int(s.rng), int(s.gt), int(s.camera_selection_flags)
-    entry_zone = (int(s.level), int(s.area), int(s.stars))
-    tr, zones = [], []
-    course_level = course_entry_f = entry_mode = course_entry_rng = None
-    for f in range(E, X):
-        g.step_game(pads[f])
-        tr.append((s.pos, s.action, s.coins, s.stars))
-        zones.append((s.level, s.area))
-        if course_level is None and sc.is_course_level(int(s.level)):
-            course_level, course_entry_f, entry_mode = int(s.level), f + 1, sc.entry_mode_of(s)
-            course_entry_rng = int(s.rng)
-    ez = zones[-1]
-    arr = E + 1
-    for i in range(len(zones) - 1, -1, -1):
-        if zones[i] != ez:
-            arr = E + i + 2
-            break
-    sf, cs = sc._save_bits(s)
-    ref = {"stars": int(s.stars), "save_flags": sf, "course_stars": cs, "coins": int(s.coins),
-           "exit_level": ez[0], "exit_area": ez[1], "exit_frame": arr, "exit_rng": int(s.rng),
-           "exit_gt": int(s.gt), "exit_cf": int(s.camera_selection_flags),
-           "course_level": course_level, "course_entry_f": course_entry_f, "course_entry_rng": course_entry_rng,
-           "entry_mode": entry_mode if entry_mode is not None else 0}
-    return {"snap": snap, "rng0": rng0, "gt0": gt0, "cf0": cf0, "entry_zone": entry_zone, "tr": tr,
-            "ref": ref, "E": E, "X": X, "tol": 0, "abort_coins": 0, "abort_frames": 0}
+    payload = sc.reference_payload(g, s, pads, E, X, 0)
+    visits.mark_exit(payload["ref"], boundary)
+    return payload
 
 
 def _run_jobs(rom: str, ref_m64: str, payload: Dict[str, Any], jobs: List[Tuple[int, int]], workers: int,
               g=None, s=None, pads=None) -> List[Dict[str, Any]]:
     import seed_census as sc
     if workers <= 1 or len(jobs) < 8:
-        sc._G.clear()
-        sc._G.update(payload)
-        sc._G.update(g=g, s=s, pads=pads)
+        sc.bind_worker(payload, g, s, pads)
         return [sc.run_one(j) for j in jobs]
     ctx = mp.get_context("forkserver")
     with ctx.Pool(workers, initializer=sc._init_from_payload, initargs=(rom, ref_m64, payload)) as pool:
@@ -405,7 +346,7 @@ def probe_downstream(rom: str, ref_m64: str, ref_pads, ref_bounds, ref_j: int, D
         E, X = ref_bounds[k]["frame"], ref_bounds[k + 1]["frame"]
         course = _course_of(ref_bounds[k + 1])
         t0 = time.time()
-        payload = _visit_payload(g, s, ref_pads, E, X)
+        payload = _visit_payload(g, s, ref_pads, E, X, ref_bounds[k + 1])
         snap_x = save_snap(g)
         burn = call_gap(int(s.rng), payload["rng0"])
         idx = rng_index()
@@ -525,8 +466,14 @@ def _all_sets(legs: Dict[str, int], burns: Dict[str, int], mod: int, max_set: in
 # CLI
 # ---------------------------------------------------------------------------
 
+def parse_probe_seeds(spec):
+    import seed_census as sc
+    return [] if str(spec).strip() == "0" else sc.parse_seeds(str(spec))
+
+
 def run_gate_map(args: argparse.Namespace, log=print) -> Dict[str, Any]:
     import seed_census as sc
+    seeds = parse_probe_seeds(args.seeds)
     jc = sc._jc()
     t0 = time.time()
     _, pre_pads = jc.load_m64(os.path.abspath(args.prefix))
@@ -547,8 +494,10 @@ def run_gate_map(args: argparse.Namespace, log=print) -> Dict[str, Any]:
             "pos_dist": round(sum((a - b) ** 2 for a, b in zip(pb["pos"], rb["pos"])) ** 0.5, 3)}
     # upstream history: where did the prefix's D / dc come from?
     hist = []
-    rkey = {(b["stars"], b["cs"]): b for b in ref_b}
+    rkey = {(b["stars"], b["cs"]): b for b in ref_b if visits.joinable(b)}
     for b in pre_b[1:i + 1]:
+        if not visits.joinable(b):
+            continue
         r = rkey.get((b["stars"], b["cs"]))
         if r is None:
             continue
@@ -565,7 +514,6 @@ def run_gate_map(args: argparse.Namespace, log=print) -> Dict[str, Any]:
     log("[gate-map] tracking splice ...")
     actual = track_splice(args.rom, splice, ref_b, j, D)
     courses = set(c.strip() for c in args.courses.split(",")) if args.courses else None
-    seeds = sc.parse_seeds(str(args.seeds)) if int(args.seeds or 0) > 0 or str(args.seeds) == "all" else []
     log("[gate-map] probing downstream visits (hub-frame pokes on ref) ...")
     probes = probe_downstream(args.rom, os.path.abspath(args.ref), ref_pads, ref_b, j, D, seeds,
                               parse_sweep(args.gt_sweep), args.census, int(args.workers), args.max_visits,
@@ -646,14 +594,14 @@ def _format_plan(pl: Dict[str, Any], title: str) -> List[str]:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="venturi_cli.py gate-map", description=__doc__.split("\n\n")[0])
+    p = argparse.ArgumentParser(prog="venturi_cli.py gate map", description=__doc__.split("\n\n")[0])
     p.add_argument("prefix", help="Frame-0 verified prefix .m64 (stranded save)")
     p.add_argument("--ref", required=True, help="Reference (master) .m64")
     p.add_argument("--rom", choices=("jp", "us"), required=True)
     p.add_argument("--seeds", default="32", help="Poke-census seeds per gated visit (N, 'all', or 0 to skip)")
     p.add_argument("--census", choices=("gated", "all", "none"), default="gated",
                    help="Which downstream visits get the seed census (default: gated = phase-failing only)")
-    p.add_argument("--gt-sweep", default="-32:31", help="gt offsets swept on phase-failing visits ('all64', 'a:b', list, 'none')")
+    p.add_argument("--gt-sweep", "--gt-deltas", action=ConsistentValue, default="-32:31", help="gt offsets swept on phase-failing visits ('all64', 'a:b', list, 'none')")
     p.add_argument("--courses", default=None, help="Only probe these courses (comma list, e.g. LLL,SSL,SL,TTC)")
     p.add_argument("--max-visits", type=int, default=None, help="Probe at most N downstream visits")
     p.add_argument("--max-pad", type=int, default=64)
@@ -665,11 +613,15 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    args = build_parser().parse_args(list(argv) if argv is not None else None)
-    if str(args.seeds) != "all" and int(args.seeds) <= 0:
+    parser = build_parser()
+    args = parser.parse_args(list(argv) if argv is not None else None)
+    if str(args.seeds).strip() == "0":
         args.census = "none"
     log = (lambda *a, **k: None) if args.quiet else (lambda *a, **k: print(*a, file=sys.stderr, flush=True))
-    res = run_gate_map(args, log=log)
+    try:
+        res = run_gate_map(args, log=log)
+    except ValueError as exc:
+        parser.error(str(exc))
     if args.out:
         os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
         with open(args.out, "w") as f:

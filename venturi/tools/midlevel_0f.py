@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Turnkey 0f mid-level RNG manip & Class-C divergence absorption tool (`venturi_cli.py midlevel-0f`).
+"""Turnkey 0f mid-level RNG manip & Class-C divergence absorption tool (`venturi_cli.py gate midlevel-0f`).
 
 Implements the measured high-yield 0f mid-level perturbation hierarchy (from `midlevel_0f_survey.json`
 and our TTC / HMC:100c Class-C breakthroughs):
@@ -32,7 +32,6 @@ import json
 import math
 import multiprocessing as mp
 import os
-import struct
 import sys
 import time
 from pathlib import Path
@@ -45,7 +44,8 @@ for _d in (THIS_DIR, JP_PORT_DIR, GPU_MATRIX_DIR):
     if _d not in sys.path:
         sys.path.insert(0, _d)
 
-RNG_CYCLE_LEN = 65114
+from venturi_lib.m64 import write_m64_preserving_header as _write_m64_preserving_header
+from venturi_lib.rng import RNG_CYCLE_LEN, build_rng_index
 
 CAM_BUTTONS: Tuple[Tuple[str, int], ...] = (
     ("cu", 0x0008),
@@ -91,27 +91,6 @@ WALKDUST_MAX_FVEL = 16.0
 
 def clamp_stick(v: int) -> int:
     return max(-128, min(127, int(v)))
-
-
-def build_rng_index() -> Dict[int, int]:
-    """Map every reachable SM64 gRandomSeed16 value to its index in the 65,114-state LFSR cycle."""
-    idx: Dict[int, int] = {}
-    r = 0
-    for i in range(RNG_CYCLE_LEN):
-        idx[r] = i
-        if r == 0x560A:
-            r = 0
-        s0 = (r & 0xFF) << 8
-        s0 = s0 ^ r
-        r = ((s0 & 0xFF) << 8) | ((s0 & 0xFF00) >> 8)
-        s0 = ((s0 & 0xFF) << 1) ^ r
-        s1 = (s0 >> 1) ^ 0xFF80
-        if (s0 & 1) == 0:
-            r = 0 if s1 == 0xAA55 else (s1 ^ 0x1FF4)
-        else:
-            r = s1 ^ 0x8180
-        r &= 0xFFFF
-    return idx
 
 
 def parse_modes(modes_str: str) -> Tuple[str, ...]:
@@ -301,24 +280,6 @@ def generate_candidates_for_frame(
                 _push("walkdust", f"dust_{tag}_m{st[0]:+d}_{st[1]:+d}", [(b0, st[0], st[1])])
 
     return cands
-
-
-def _write_m64_preserving_header(src_m64: str, dst_m64: str, pads_raw: Sequence[Tuple[int, int, int]]) -> None:
-    """Write a canonical `.m64` preserving the source's exact 0x400 header with updated frame/VI counts."""
-    with open(src_m64, "rb") as f:
-        hdr = bytearray(f.read(0x400))
-    if len(hdr) < 0x400:
-        raise ValueError(f"source m64 header too short ({len(hdr)} bytes): {src_m64}")
-    n = len(pads_raw)
-    struct.pack_into("<I", hdr, 0x18, n)  # input sample count
-    struct.pack_into("<I", hdr, 0x0C, n * 2)  # VI count estimate
-    os.makedirs(os.path.dirname(os.path.abspath(dst_m64)), exist_ok=True)
-    with open(dst_m64, "wb") as f:
-        f.write(hdr)
-        buf = bytearray(4 * n)
-        for i, (btn, sx, sy) in enumerate(pads_raw):
-            struct.pack_into(">Hbb", buf, 4 * i, int(btn) & 0xFFFF, int(sx), int(sy))
-        f.write(buf)
 
 
 def apply_options_to_pads(
@@ -861,7 +822,7 @@ def cmd_mine(args: argparse.Namespace) -> int:
         if args.out:
             print(f"SAVED: {os.path.abspath(args.out)}")
             print(
-                f"NEXT:  python3 tools/venturi_cli.py midlevel-0f solve --bank {args.out} "
+                f"NEXT:  python3 tools/venturi_cli.py gate midlevel-0f solve --bank {args.out} "
                 f"--target-rng <0xHEX,...> --out runs/midlevel_solved.m64"
             )
     return 0
@@ -1393,7 +1354,7 @@ def cmd_absorb(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="venturi_cli.py midlevel-0f",
+        prog="venturi_cli.py gate midlevel-0f",
         description="0f mid-level RNG manip & Class-C divergence absorption tool (stick1, wiggle2, snow cam, btn).",
     )
     sub = p.add_subparsers(dest="cmd", required=True)

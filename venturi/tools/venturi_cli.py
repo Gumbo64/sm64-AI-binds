@@ -17,24 +17,37 @@ Quick start (copy-paste):
         -- --guide-m64 /workspaces/sm64-combined/sm64-binds-jp/tas/tasvideos-7310M-120star.m64 --guide-from 23657 --guide-to 26173
     python3 tools/venturi_cli.py verify runs/jp120_m1_star33.m64 --expect-stars 33
     python3 tools/venturi_cli.py verify runs/pass2_compile/master_pass2_120star_jp.m64 --expect-grand-star
-    python3 tools/venturi_cli.py fix-header my.m64 --rom jp
-    python3 tools/venturi_cli.py invariance my.m64 --at 133074 --trials 20 --mode both
+    python3 tools/venturi_cli.py m64 fix-header my.m64 --rom jp
+    python3 tools/venturi_cli.py gate invariance my.m64 --at 133074 --trials 20 --mode both
     python3 tools/venturi_cli.py diff a.m64 b.m64 --from-a 1000 --from-b 1000 --max-frames 5000
     python3 tools/venturi_cli.py inspect my.m64 --frames 100,200 --objects
-    python3 tools/venturi_cli.py seed-census my.m64 --rom jp --visit V081 --seeds 512 --gt-mods 0,-1
-    python3 tools/venturi_cli.py midlevel-0f mine my.m64 --rom jp --from 18500 --to 18625 --out bank.json
-    python3 tools/venturi_cli.py midlevel-0f absorb broken.m64 --ref master.m64 --rom jp --at 18629 --offset 31 --out fixed.m64
-    python3 tools/venturi_cli.py gate-map prefix.m64 --ref master.m64 --rom us --seeds 32 --workers 2 --out gm.json
-    python3 tools/venturi_cli.py viewer-url my.m64 --start 133000
+    python3 tools/venturi_cli.py gate census my.m64 --rom jp --visit V081 --seeds 512 --gt-mods 0,-1
+    python3 tools/venturi_cli.py gate midlevel-0f mine my.m64 --rom jp --from 18500 --to 18625 --out bank.json
+    python3 tools/venturi_cli.py gate midlevel-0f absorb broken.m64 --ref master.m64 --rom jp --at 18629 --offset 31 --out fixed.m64
+    python3 tools/venturi_cli.py gate map prefix.m64 --ref master.m64 --rom us --seeds 32 --workers 2 --out gm.json
+    python3 tools/venturi_cli.py m64 viewer-url my.m64 --start 133000
     python3 tools/venturi_cli.py audit-atlas engine/atlases/star120_jp.json runs/jp120_m1_star33.m64
-    python3 tools/venturi_cli.py export runs/<atlas_search_run_dir> --stars 17 --out s17.m64
+    python3 tools/venturi_cli.py m64 export runs/<atlas_search_run_dir> --stars 17 --out s17.m64
 
 Exit codes: 0 = pass / ok, 1 = check failed (e.g. expected stars not reached), 2 = usage or input error.
-Every subcommand accepts --json for machine-readable output (a single JSON object on stdout).
+Use --json on supported commands for machine-readable output.
 """
 import os
 from pathlib import Path
 import sys
+
+TOOLS_DIR = os.path.dirname(os.path.abspath(__file__))
+if TOOLS_DIR not in sys.path:
+    sys.path.insert(0, TOOLS_DIR)
+from venturi_lib import commands
+from venturi_lib.commands import ConsistentValue
+
+
+# Hooks must work in a plain Git checkout without replay bindings.
+if __name__ == "__main__" and commands.is_local(sys.argv[1:]):
+    from venturi_lib.review import main as local_main
+    sys.exit(local_main(sys.argv[1:]))
+
 
 # ---------------------------------------------------------------------------------------------
 # Self-bootstrap: re-exec under a venv that has sm64_binds (system python3 does NOT have it).
@@ -84,18 +97,12 @@ from sm64_binds import SM64GameGenerator, GamePad  # noqa: E402
 # ---------------------------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------------------------
-WASM = {
-    "jp": "/workspaces/sm64-combined/sm64-binds-jp/WASM/sm64_headless.jp.wasm",
-    "us": "/workspaces/sm64-combined/sm64-binds/WASM/sm64_headless.us.wasm",
-}
-ROM_FILE = {"jp": jc.JP_ROM, "us": jc.US_ROM}
+from venturi_lib.roms import ROM_FILE, WASM
+from venturi_lib.m64 import (COUNTRY_TO_ROM, HDR_ALT_CRC, HDR_CANON, M64_DATA_OFFSET,
+                             CliError, build_header, detect_rom, encode_inputs, header_info, read_m64)
+from venturi_lib.rng import RNG_CYCLE_LEN, forward_rng_calls, rng_distance
+
 ADDR = {"jp": jc.JP, "us": jc.US}
-# Header CRC1 / country conventions. "canonical" = what this project (and venturi archive.rs) writes.
-# The viewer and this CLI also accept the byte-swapped variant (tasvideos US movies use it).
-HDR_CANON = {"jp": (0x4EAA3D0E, 0x004A), "us": (0x635A2BFF, 0x0045)}
-HDR_ALT_CRC = {"jp": 0x0E3DAA4E, "us": 0xFF2B5A63}
-COUNTRY_TO_ROM = {0x4A: "jp", 0x45: "us"}
-M64_DATA_OFFSET = 0x400
 
 COURSES = [  # index = course number (1-based); 0 = castle secret stars (stored in save flags)
     "CASTLE", "BOB", "WF", "JRB", "CCM", "BBH", "HMC", "LLL", "SSL", "DDD", "SL", "WDW", "TTM",
@@ -233,112 +240,6 @@ def format_cutscene_tax(tax):
     if tax.get("from_frame") is not None and tax.get("to_frame") is not None:
         span = f" f{tax['from_frame']}..f{tax['to_frame']}"
     return f"cutscene={tax['cutscene']}f / gameplay={tax['gameplay']}f (total={tax['total']}f{span}{detail})"
-
-
-class CliError(Exception):
-    """Usage / input problem -> exit code 2 with an actionable message."""
-
-
-# ---------------------------------------------------------------------------------------------
-# M64 header helpers
-# ---------------------------------------------------------------------------------------------
-def read_m64(path):
-    if not os.path.isfile(path):
-        raise CliError(f"file not found: {path}\nFIX: pass a path to an existing .m64 (relative to cwd or absolute).")
-    with open(path, "rb") as fp:
-        raw = fp.read()
-    if len(raw) < M64_DATA_OFFSET:
-        raise CliError(f"{path} is only {len(raw)} bytes; a v3 .m64 needs a 0x400-byte header.")
-    hdr = raw[:M64_DATA_OFFSET]
-    body = raw[M64_DATA_OFFSET:]
-    if len(body) % 4:
-        body = body[: len(body) - len(body) % 4]
-    pads = [struct.unpack_from(">Hbb", body, i * 4) for i in range(len(body) // 4)]
-    return hdr, pads
-
-
-def header_info(hdr, n_inputs):
-    magic = hdr[:4]
-    version = struct.unpack_from("<I", hdr, 4)[0]
-    vis = struct.unpack_from("<I", hdr, 0x0C)[0]
-    samples = struct.unpack_from("<I", hdr, 0x18)[0]
-    start_type = hdr[0x1C]
-    controllers = hdr[0x15]
-    crc = struct.unpack_from("<I", hdr, 0xE4)[0]
-    country = struct.unpack_from("<H", hdr, 0xE8)[0]
-    rom_name = hdr[0xC4:0xC4 + 32].split(b"\0")[0].decode("ascii", "replace")
-    rom_by_country = COUNTRY_TO_ROM.get(country & 0xFF)
-    rom_by_crc = None
-    for r in ("jp", "us"):
-        if crc in (HDR_CANON[r][0], HDR_ALT_CRC[r]):
-            rom_by_crc = r
-    return {
-        "magic_ok": magic == b"M64\x1a",
-        "version": version,
-        "vi_count": vis,
-        "input_samples": samples,
-        "input_count_in_file": n_inputs,
-        "samples_match_file": samples == n_inputs,
-        "start_type": start_type,
-        "start_from_power_on": start_type == 2,
-        "controllers": controllers,
-        "crc1": f"{crc:#010x}",
-        "country": f"{country:#06x}",
-        "rom_name": rom_name,
-        "rom_by_country": rom_by_country,
-        "rom_by_crc": rom_by_crc,
-    }
-
-
-def detect_rom(hdr, n_inputs, forced=None):
-    """Return (rom, info, problems). `forced` ('jp'/'us') wins over the header."""
-    info = header_info(hdr, n_inputs)
-    problems = []
-    if not info["magic_ok"]:
-        problems.append("bad magic (expected 'M64\\x1a')")
-    if info["version"] != 3:
-        problems.append(f"m64 version {info['version']} (expected 3 -> inputs start at 0x400)")
-    if not info["start_from_power_on"]:
-        problems.append(f"start_type={info['start_type']} (expected 2 = power-on; savestate movies are NOT supported)")
-    if info["rom_by_country"] and info["rom_by_crc"] and info["rom_by_country"] != info["rom_by_crc"]:
-        problems.append(f"header country says {info['rom_by_country']} but CRC says {info['rom_by_crc']}")
-    rom = forced or info["rom_by_crc"] or info["rom_by_country"]
-    if not info["magic_ok"] and hdr[:4] != b"M64\x1a":
-        raise CliError("no 'M64\\x1a' magic: this looks like a headerless input dump (or not an .m64 at all).\n"
-                       "FIX: venturi_cli.py fix-header <file> --rom jp|us --raw   (prepends a 0x400 header; inputs untouched)")
-    if rom is None:
-        raise CliError("cannot tell JP vs US from the header (unknown CRC/country).\nFIX: pass --rom jp or --rom us "
-                       "(and consider `venturi_cli.py fix-header <m64> --rom jp|us`).")
-    if forced and (info["rom_by_crc"] or info["rom_by_country"]) not in (None, forced):
-        problems.append(f"--rom {forced} overrides a header that says {info['rom_by_crc'] or info['rom_by_country']}")
-    canon_crc, canon_cc = HDR_CANON[rom]
-    crc = int(info["crc1"], 16)
-    cc = int(info["country"], 16)
-    info["header_canonical_for_rom"] = (crc == canon_crc and cc == canon_cc)
-    if crc not in (canon_crc, HDR_ALT_CRC[rom]) or (cc & 0xFF) != canon_cc:
-        problems.append(f"header crc1/country {info['crc1']}/{info['country']} != {rom.upper()} "
-                        f"({canon_crc:#010x}/{canon_cc:#06x}); FIX: venturi_cli.py fix-header <m64> --rom {rom}")
-    if not info["samples_match_file"]:
-        problems.append(f"header input_samples={info['input_samples']} but file holds {n_inputs} inputs "
-                        f"(FIX: fix-header rewrites the count)")
-    return rom, info, problems
-
-
-def build_header(old_hdr, n_inputs, rom):
-    hdr = bytearray(old_hdr[:M64_DATA_OFFSET]) if old_hdr and len(old_hdr) >= M64_DATA_OFFSET else bytearray(M64_DATA_OFFSET)
-    hdr[0:4] = b"M64\x1a"
-    struct.pack_into("<I", hdr, 4, 3)
-    struct.pack_into("<I", hdr, 0x0C, n_inputs * 2)  # VI count (2 VIs per input frame for SM64 @30fps)
-    hdr[0x15] = 1
-    struct.pack_into("<I", hdr, 0x18, n_inputs)
-    hdr[0x1C] = 2
-    struct.pack_into("<I", hdr, 0x20, 1)
-    if not hdr[0xC4:0xC4 + 14].startswith(b"SUPER MARIO 64"):
-        hdr[0xC4:0xC4 + 32] = b"SUPER MARIO 64".ljust(32, b"\0")
-    crc, cc = HDR_CANON[rom]
-    struct.pack_into("<I", hdr, 0xE4, crc)
-    struct.pack_into("<H", hdr, 0xE8, cc)
-    return bytes(hdr)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -661,8 +562,7 @@ def cmd_slice(args):
     new_hdr = build_header(hdr, n, rom)
     with open(out, "wb") as f:
         f.write(new_hdr)
-        for btn, sx, sy in pads[:n]:
-            f.write(struct.pack(">Hbb", btn, sx, sy))
+        f.write(encode_inputs(pads[:n]))
     res = {"pass": True, "src": args.m64, "out": out, "rom": rom, "frames": n, "src_frames": len(pads)}
     if args.json:
         print(json.dumps(res, indent=2))
@@ -703,7 +603,7 @@ def cmd_rephase(args):
     with tempfile.NamedTemporaryFile(dir=os.path.dirname(output), suffix=".m64", delete=False) as temp:
         pending = temp.name
         temp.write(build_header(hdr, len(candidate), "jp"))
-        temp.write(b"".join(struct.pack(">Hbb", *pad) for pad in candidate))
+        temp.write(encode_inputs(candidate))
     try:
         check = SimpleNamespace(m64=pending, rom="jp", until_frame=None, expect_stars=120,
                                 expect_grand_star=True, strict_header=True, events=False, json=True)
@@ -1404,20 +1304,6 @@ def cmd_phases(args):
     return 0
 
 
-def forward_rng_calls(source, target):
-    """Shortest forward distance, including the rare seeds outside the main cycle."""
-    from tas120_explore.rng_toggles.mine_toggle_bank import RNG_INDEX, _rng_step, rng_distance
-
-    seen = set()
-    while source != target and source not in RNG_INDEX and source not in seen:
-        seen.add(source)
-        source = _rng_step(source)
-    if source == target:
-        return len(seen)
-    remaining = rng_distance(source, target)
-    return None if remaining is None else len(seen) + remaining
-
-
 def cmd_rng_budget(args):
     if not math.isfinite(args.calls_per_frame) or args.calls_per_frame <= 0:
         raise CliError("--calls-per-frame must be finite and positive")
@@ -1732,7 +1618,7 @@ def cmd_export(args):
         sel = sorted(pool, key=lambda c: (-c["keys"], -c["stars"], c["busy"], c["frames"]))[:1]
         how = "best cell (most keys, then stars, non-busy, fewest frames)" + (f" in L{args.level}" if args.level is not None else "")
     if not sel:
-        raise CliError(f"no cell matches ({how}). FIX: run `venturi_cli.py export {run_dir} --list 20` to see what the run reached.")
+        raise CliError(f"no cell matches ({how}). FIX: run `venturi_cli.py m64 export {run_dir} --list 20` to see what the run reached.")
     c = sel[0]
     raw = tree_lineage(run_dir, c["node"])
     n_in = len(raw) // 4
@@ -1787,7 +1673,7 @@ def cmd_export(args):
         result["handoff"] = handoff
         lines.extend(handoff_lines(handoff))
         rc = rc or int(not handoff["pass"])
-    lines.append(f"NEXT   python3 tools/venturi_cli.py viewer-url {out}")
+    lines.append(f"NEXT   python3 tools/venturi_cli.py m64 viewer-url {out}")
     emit(args, result, lines)
     return rc
 
@@ -2372,7 +2258,7 @@ VISIT_MATRIX = os.path.join("docs", "JP120_VISIT_MATRIX.md")
 
 def _m64_inputs(path):
     try:
-        return max(0, (os.path.getsize(path) - 0x400) // 4)
+        return max(0, (os.path.getsize(path) - M64_DATA_OFFSET) // 4)
     except OSError:
         return None
 
@@ -3087,8 +2973,6 @@ def replay_summary(path, rom=None, trial_goal=None, trial_from=0, trial_atlas=No
                    trial_req_masks_first_frame=req_masks_first_frame,
                    trial_req_masks_first_stars=req_masks_first_stars)
         if trial_rng_start is not None and trial_rng_end is not None:
-            from tas120_explore.rng_toggles.mine_toggle_bank import RNG_CYCLE_LEN, rng_distance
-
             out["trial_rng"] = {
                 "from_seed": f"{trial_rng_start:#06x}", "goal_seed": f"{trial_rng_end:#06x}",
                 "calls_mod_cycle": rng_distance(trial_rng_start, trial_rng_end), "cycle": RNG_CYCLE_LEN,
@@ -3935,7 +3819,7 @@ def _check_stickless_export(path, start, forbid, hold):
 
 
 def cmd_run(args):
-    """Idiot-proof atlas_search launcher: freshness check, atlas lint, ROM match, duration guard, auto-verify."""
+    """Bounded atlas_search launcher: freshness check, atlas lint, ROM match, duration guard, auto-verify."""
     atlas = args.atlas
     if not os.path.isfile(atlas):
         raise CliError(f"atlas not found: {atlas}")
@@ -5162,27 +5046,47 @@ def cmd_archive(args):
 
 
 def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if commands.is_local(argv):
+        from venturi_lib.review import main as local_main
+        return local_main(argv)
+
     p = argparse.ArgumentParser(
-        prog="venturi_cli.py",
-        description=__doc__.split("\n\n")[0] + "  Frame F = state after F inputs (frame 0 = power-on).",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="Run `venturi_cli.py <command> --help` for the recipes of each command.",
+        prog="venturi_cli.py", usage="%(prog)s <command> ...",
+        description=commands.help_text(), formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Run venturi_cli.py <command> --help for details. Frame F is the state after F inputs.",
     )
-    sub = p.add_subparsers(dest="cmd", metavar="<command>")
+    sub = p.add_subparsers(metavar="<command>", help=argparse.SUPPRESS)
+    groups = {}
+    for group in commands.GROUPS:
+        parent = sub.add_parser(group)
+        groups[group] = parent.add_subparsers(metavar="<verb>", required=True)
 
     def add(name, fn, help_, epilog):
-        sp = sub.add_parser(name, help=help_, description=help_, epilog=epilog,
-                            formatter_class=argparse.RawDescriptionHelpFormatter)
-        sp.set_defaults(fn=fn)
+        path = commands.ALIASES.get(name)
+        options = dict(description=help_, epilog=epilog, formatter_class=argparse.RawDescriptionHelpFormatter)
+        if path:
+            group, verb = path
+            sp = groups[group].add_parser(verb, help=help_, **options)
+        else:
+            sp = sub.add_parser(name, **options)
+        sp.set_defaults(fn=fn, cmd=name)
         sp.add_argument("--json", action="store_true", help="print one JSON object instead of text")
         return sp
+
+    def expectations(sp, *, save_flags=True):
+        sp.add_argument("--expect-stars", type=int, help="require at least N stars")
+        sp.add_argument("--expect-grand-star", action="store_true", help="require the Grand Star cutscene")
+        if save_flags:
+            sp.add_argument("--expect-save-flags", metavar="MASK|NAMES",
+                            help="require all specified save bits (e.g. 0x04 or METAL_CAP,KEY_2)")
 
     sp = add("doctor", cmd_doctor, "Preflight health check: stale binaries, disk space, zombie searches, ROMs, GPU sidecar.",
              "examples:\n  venturi_cli.py doctor          # report issues (exit 1 if binaries stale or disk critical)\n"
              "  venturi_cli.py doctor --fix    # auto-rebuild any stale release binaries")
     sp.add_argument("--fix", action="store_true", help="rebuild stale release binaries automatically")
 
-    sp = add("run", cmd_run, "Idiot-proof atlas_search launcher: checks binary freshness, lints atlas, auto-sets --guide-rom, verifies export.",
+    sp = add("run", cmd_run, "Bounded atlas_search launcher: checks binary freshness, lints atlas, auto-sets --guide-rom, verifies export.",
              "examples:\n"
              "  # 1) single visit from a verified prefix, guided by the US 7310M slice (look up frames with\n"
              "  #    `venturi_cli.py status --visit V019`):\n"
@@ -5212,7 +5116,7 @@ def main(argv=None):
     sp.add_argument("--wasm-override", help="isolated WASM module path passed via VENTURI_WASM_OVERRIDE (hack ROMs only)")
     sp.add_argument("--threads", type=int, default=4)
     sp.add_argument("--save-budget-mb", type=int, default=2000)
-    sp.add_argument("--seed", help="prefix .m64 to start the search from (verified Frame-0 movie)")
+    sp.add_argument("--seed", "--prefix-m64", action=ConsistentValue, help="prefix .m64 to start the search from (verified Frame-0 movie)")
     sp.add_argument("--load-m64", help="baseline route .m64 to optimize (auto-promotes to speedup)")
     sp.add_argument("--load-run", action="append", default=[], help="previous run directory (<out>/run) to resume (repeatable)")
     sp.add_argument("--transplant-run", action="append", default=[],
@@ -5234,12 +5138,9 @@ def main(argv=None):
                     help="buttons always cleared on generated inputs (e.g. A, A,Z, 0x8000 for strict 0xA searches)")
     sp.add_argument("--hold-buttons", metavar="MASK|NAMES",
                     help="buttons always held on generated inputs (e.g. A for strict 0.5xA searches)")
-    sp.add_argument("--out", required=True, help="output work directory (writes run/, search.log, search.pid, cmd.txt)")
+    sp.add_argument("--out", "--out-dir", action=ConsistentValue, required=True, help="output work directory (writes run/, search.log, search.pid, cmd.txt)")
     sp.add_argument("--export-m64", help="export path (default <out>/best.m64)")
-    sp.add_argument("--expect-stars", type=int, help="auto-verify exported .m64 has at least N stars")
-    sp.add_argument("--expect-grand-star", action="store_true", help="auto-verify exported .m64 grabs the Grand Star")
-    sp.add_argument("--expect-save-flags", metavar="MASK|NAMES",
-                    help="auto-verify exported .m64 preserves required save_flags bits (e.g. 0x04 or METAL_CAP,KEY_2)")
+    expectations(sp)
     sp.add_argument("--allow-long", action="store_true",
                     help=f"allow >{BLIND_RUN_CAP_MIN}m run (only after a short run showed progress)")
     sp.add_argument("--no-rebuild", action="store_true", help="fail instead of auto-rebuilding stale release binaries")
@@ -5278,23 +5179,20 @@ def main(argv=None):
              "Replay frames and first_hit exclude that poll.")
     sp.add_argument("m64")
     sp.add_argument("--rom", choices=["jp", "us"], help="force ROM (default: from header CRC/country)")
-    sp.add_argument("--expect-stars", type=int, help="fail unless the star count reaches N")
-    sp.add_argument("--expect-grand-star", action="store_true", help="fail unless ACT_JUMBO_STAR_CUTSCENE (0x1909) is reached")
-    sp.add_argument("--expect-save-flags", metavar="MASK|NAMES",
-                    help="fail unless all specified save_flags bits are set (hex mask e.g. 0x04 or names e.g. METAL_CAP,KEY_2)")
-    sp.add_argument("--until-frame", type=int, help="stop replaying at this frame")
+    expectations(sp)
+    sp.add_argument("--until-frame", "--to", action=ConsistentValue, type=int, help="stop replaying at this frame")
     sp.add_argument("--events", action="store_true", help="list every star event with frame + mask change")
     sp.add_argument("--strict-header", action="store_true", help="also fail on header warnings")
 
     sp = add("slice", cmd_slice, "Truncate an .m64 to its first N frames with a canonical header (for --seed prefixes).",
-             "examples:\n  venturi_cli.py slice runs/pass2_compile/master_pass2_120star_jp_2fv7.m64 --frames 24200 --out /tmp/seed.m64")
+             "examples:\n  venturi_cli.py m64 slice runs/pass2_compile/master_pass2_120star_jp_2fv7.m64 --frames 24200 --out /tmp/seed.m64")
     sp.add_argument("m64")
-    sp.add_argument("--frames", type=int, required=True, help="number of inputs to keep from frame 0")
+    sp.add_argument("--frames", "--count", action=ConsistentValue, type=int, required=True, help="number of inputs to keep from frame 0")
     sp.add_argument("--out", required=True, help="output .m64 path")
     sp.add_argument("--rom", choices=["jp", "us"], help="force ROM (default: from header)")
 
     sp = add("rephase", cmd_rephase, "Apply input edits and rebalance neutral JP act-select pads.",
-             "example: venturi_cli.py rephase master.m64 --delete 30290..30316 --out rephased.m64")
+             "example: venturi_cli.py splice rephase master.m64 --delete 30290..30316 --out rephased.m64")
     sp.add_argument("m64", help="reference power-on JP 120-star master")
     sp.add_argument("--delete", action="append", default=[], metavar="START..END",
                     help="delete input indices in the half-open reference range (repeatable)")
@@ -5305,8 +5203,8 @@ def main(argv=None):
     sp.add_argument("--out", required=True, help="write the independently verified candidate here")
 
     sp = add("fix-header", cmd_fix_header, "Rewrite the 0x400-byte .m64 header for JP or US (inputs untouched).",
-             "examples:\n  venturi_cli.py fix-header out.m64 --rom jp            # in place, writes out.m64.bak\n"
-             "  venturi_cli.py fix-header in.m64 --rom us --out us.m64\n  venturi_cli.py fix-header in.m64 --rom jp --dry-run\n"
+             "examples:\n  venturi_cli.py m64 fix-header out.m64 --rom jp            # in place, writes out.m64.bak\n"
+             "  venturi_cli.py m64 fix-header in.m64 --rom us --out us.m64\n  venturi_cli.py m64 fix-header in.m64 --rom jp --dry-run\n"
              "writes: magic M64\\x1a, version 3, VI=2*N, samples=N, 1 controller, power-on start, CRC1+country\n"
              "(JP 0x4eaa3d0e/0x004a, US 0x635a2bff/0x0045 -- the venturi archive.rs convention).")
     sp.add_argument("m64")
@@ -5317,24 +5215,23 @@ def main(argv=None):
     sp.add_argument("--raw", action="store_true", help="the file is a headerless input dump (4 bytes/frame): prepend a header")
 
     sp = add("invariance", cmd_invariance, "#211 audit: perturb RNG and/or global timer at --at and re-check the outcome.",
-             "examples:\n  venturi_cli.py invariance v077.m64 --at 133074 --trials 20 --mode both --expect-stars 81\n"
-             "  venturi_cli.py invariance seg.m64 --at 5000 --mode rng            # compare to unperturbed end state\n"
+             "examples:\n  venturi_cli.py gate invariance v077.m64 --at 133074 --trials 20 --mode both --expect-stars 81\n"
+             "  venturi_cli.py gate invariance seg.m64 --at 5000 --mode rng            # compare to unperturbed end state\n"
              "pass criterion: --expect-stars/--expect-grand-star if given, else identical end stars+masks+level.\n"
              "the perturbation is a TEST-ONLY RAM write; never ship movies built that way.")
     sp.add_argument("m64")
     sp.add_argument("--at", type=int, required=True, help="frame at which to perturb (usually the course entry)")
-    sp.add_argument("--until", type=int, help="replay the tail only up to this frame (default: end of file)")
+    sp.add_argument("--until", "--to", action=ConsistentValue, type=int, help="replay the tail only up to this frame (default: end of file)")
     sp.add_argument("--trials", type=int, default=20)
     sp.add_argument("--mode", choices=["rng", "gt", "both"], default="both")
     sp.add_argument("--rom", choices=["jp", "us"])
-    sp.add_argument("--expect-stars", type=int)
-    sp.add_argument("--expect-grand-star", action="store_true")
+    expectations(sp, save_flags=False)
     sp.add_argument("--report-coins", action="store_true",
                     help="report failed trials' peak and end coins and first shortfall against the baseline")
     sp.add_argument("--report-first-hit", action="store_true",
                     help="report the first new star and course-to-hub transition after --at for every trial")
     sp.add_argument("--min-pass", type=int, help="pass threshold (default: all trials)")
-    sp.add_argument("--seed", type=int, default=211, help="seed for choosing perturbations (reproducible)")
+    sp.add_argument("--seed", "--rng-seed", action=ConsistentValue, type=int, default=211, help="seed for choosing perturbations (reproducible)")
 
     sp = add("diff", cmd_diff, "Find the first frame where two replays diverge (input/pos/vel/action/rng/gt/coins/stars). Works cross-ROM.",
              "examples:\n  venturi_cli.py diff a.m64 b.m64\n"
@@ -5353,15 +5250,15 @@ def main(argv=None):
     sp.add_argument("--tol", type=float, default=0.0, help="tolerance for pos/vel/fvel (default exact)")
 
     sp = add("rng-budget", cmd_rng_budget, "Price the forward RNG-call deficit between two replay checkpoints.",
-             "example: venturi_cli.py rng-budget cand.m64 ref.m64 --at 102586 --ref-at 102685 "
+             "example: venturi_cli.py gate rng-budget cand.m64 ref.m64 --at 102586 --ref-at 102685 "
              "--calls-per-frame 72.5\nChoose equivalent checkpoints and supply the measured burn rate for your dial location.")
     sp.add_argument("candidate")
     sp.add_argument("reference")
     sp.add_argument("--at", type=int, required=True, help="candidate frame (also the reference frame by default)")
     sp.add_argument("--ref-at", type=int, help="reference frame for a checkpoint reached at a different time")
     sp.add_argument("--rom", choices=["jp", "us"], help="override both header ROMs")
-    sp.add_argument("--rom-cand", choices=["jp", "us"], help="override candidate ROM")
-    sp.add_argument("--rom-ref", choices=["jp", "us"], help="override reference ROM")
+    sp.add_argument("--rom-cand", "--rom-a", action=ConsistentValue, choices=["jp", "us"], help="override candidate ROM")
+    sp.add_argument("--rom-ref", "--rom-b", action=ConsistentValue, choices=["jp", "us"], help="override reference ROM")
     sp.add_argument("--calls-per-frame", type=float, default=4.0,
                     help="assumed RNG burn rate (default: 4 calls/frame, the L6A2 dial)")
 
@@ -5384,8 +5281,8 @@ def main(argv=None):
                     help="report cutscene=NNf / gameplay=MMf breakdown across the inspected frame span")
 
     sp = add("phases", cmd_phases, "One-pass per-visit phase breakdown (exit / hub / sel / gp) + selector-pad audit (sel != 44).",
-             "examples:\n  venturi_cli.py phases runs/ds_swarm/master_live_120star_jp.m64 --rom jp --from 101000 --to 106500\n"
-             "  venturi_cli.py phases master.m64 --rom jp --from 101000 --to 106500 --guide tasvideos-7310M-120star.m64 --guide-rom us")
+             "examples:\n  venturi_cli.py m64 phases runs/ds_swarm/master_live_120star_jp.m64 --rom jp --from 101000 --to 106500\n"
+             "  venturi_cli.py m64 phases master.m64 --rom jp --from 101000 --to 106500 --guide tasvideos-7310M-120star.m64 --guide-rom us")
     sp.add_argument("m64")
     sp.add_argument("--rom", choices=["jp", "us"])
     sp.add_argument("--from", dest="from_frame", type=int, default=0, help="first frame to include in output (replay starts at 0)")
@@ -5394,7 +5291,7 @@ def main(argv=None):
     sp.add_argument("--guide-rom", choices=["jp", "us"], help="ROM version for --guide (auto-detected if omitted)")
 
     sp = add("handoff", cmd_handoff, "Compare replay join signatures and verify the donor continuation through its next star.",
-             "example: venturi_cli.py handoff candidate.m64 donor.m64 --at 121450 --ref-at 121450")
+             "example: venturi_cli.py splice handoff candidate.m64 donor.m64 --at 121450 --ref-at 121450")
     sp.add_argument("candidate")
     sp.add_argument("reference")
     sp.add_argument("--at", type=int, required=True, help="candidate join frame")
@@ -5403,7 +5300,7 @@ def main(argv=None):
     sp.add_argument("--expect-next-star", type=parse_next_star, help="required first new save bit as COURSE:BIT (1-based)")
 
     sp = add("viewer-url", cmd_viewer_url, "Print a sm64-viewer URL (localhost:5173) that plays the .m64.",
-             "examples:\n  venturi_cli.py viewer-url runs/jp120_m1_star33.m64 --start 40000 --title M1\n"
+             "examples:\n  venturi_cli.py m64 viewer-url runs/jp120_m1_star33.m64 --start 40000 --title M1\n"
              "the viewer's /oss proxy (:8091) serves the venturi/ tree; files outside it are symlinked into\n"
              "runs/_cli_viewer/. The URL is checked against :8091. Servers are never started or stopped here.")
     sp.add_argument("m64")
@@ -5414,11 +5311,11 @@ def main(argv=None):
     sp.add_argument("--rom", choices=["jp", "us"])
 
     sp = add("export", cmd_export, "Export a cell of an atlas_search run directory as a Frame-0 .m64 (then verify it).",
-             "examples:\n  venturi_cli.py export runs/my_run --list 20                 # what did the run reach?\n"
-             "  venturi_cli.py export runs/my_run --out best.m64             # best cell (keys, stars, non-busy, fewest frames)\n"
-             "  venturi_cli.py export runs/my_run --stars 17 --out s17.m64   # fastest cell that has >= 17 stars\n"
-             "  venturi_cli.py export runs/my_run --level 24 --stars 17      # ... restricted to level 24\n"
-             "  venturi_cli.py export runs/my_run --cell 1234                # exact line index of cells.jsonl\n"
+             "examples:\n  venturi_cli.py m64 export runs/my_run --list 20                 # what did the run reach?\n"
+             "  venturi_cli.py m64 export runs/my_run --out best.m64             # best cell (keys, stars, non-busy, fewest frames)\n"
+             "  venturi_cli.py m64 export runs/my_run --stars 17 --out s17.m64   # fastest cell that has >= 17 stars\n"
+             "  venturi_cli.py m64 export runs/my_run --level 24 --stars 17      # ... restricted to level 24\n"
+             "  venturi_cli.py m64 export runs/my_run --cell 1234                # exact line index of cells.jsonl\n"
              "the .m64 gets the run's ROM header (game_version / stats.json, or --rom) and is replayed from frame 0.")
     sp.add_argument("run_dir")
     sp.add_argument("--out", help="output .m64 (default: <run_dir>/export_cell<N>.m64)")
@@ -5454,9 +5351,9 @@ def main(argv=None):
     sp.add_argument("extra", nargs="*", help="extra args after `--` are passed to atlas_audit")
 
     sp = add("plan-route", cmd_plan_route, "Compute the 3-level Nested SCC Condensation DAG, reachable mod-64 phase shifts, and optimal legal reorderings.",
-             "examples:\n  venturi_cli.py plan-route runs/ds_swarm/shared_notes/phase_tails/full_120star_phase_rng_cache.json\n"
-             "  venturi_cli.py plan-route full_120star_phase_rng_cache.json --course SL,CCM,JRB\n"
-             "  venturi_cli.py plan-route full_120star_phase_rng_cache.json --course SL --upstream-save 24 --json")
+             "examples:\n  venturi_cli.py gate plan-route runs/ds_swarm/shared_notes/phase_tails/full_120star_phase_rng_cache.json\n"
+             "  venturi_cli.py gate plan-route full_120star_phase_rng_cache.json --course SL,CCM,JRB\n"
+             "  venturi_cli.py gate plan-route full_120star_phase_rng_cache.json --course SL --upstream-save 24 --json")
     sp.add_argument("input", help="path to full_120star_phase_rng_cache.json or a RouteGraphSpec JSON")
     sp.add_argument("--course", help="comma-separated course filter for detailed phase-shift tables (e.g. SL,CCM,JRB)")
     sp.add_argument("--upstream-save", type=int, help="filter phase-shift rows matching this upstream save (mod 64)")
@@ -5473,7 +5370,7 @@ def main(argv=None):
              "  venturi_cli.py gpu midlevel -- --help # run mid-level 0f manip miner\n"
              "  venturi_cli.py gpu reorg -- --help   # run GPU hub-bridge / reorg planner\n"
              "  venturi_cli.py gpu dag -- stats --rom jp # query/reconstruct SQLite replay DAG")
-    sp.add_argument("action", choices=["status", "start", "mitm", "midlevel", "basins", "reorg", "screen", "stitch", "db-ingest", "db-solve", "dag"],
+    sp.add_argument("action", choices=commands.ACTIONS["gpu"],
                     help="GPU action or script to execute (in-process CUDA/Triton or auto-started sidecar)")
     sp.add_argument("extra", nargs="*", help="arguments forwarded after `--` to the GPU script")
 
@@ -5499,6 +5396,11 @@ def main(argv=None):
              "pass all flags after `--` (see `python3 tools/vi_scorer.py --help`).")
     sp.add_argument("extra", nargs="*", help="arguments forwarded after `--` to tools/vi_scorer.py")
 
+    for verb, leaf in commands.GROUPS["vi"].items():
+        if leaf.mode == "scorer" and verb != "score":
+            child = groups["vi"].add_parser(verb, help=f"Run VI scorer {verb}")
+            child.set_defaults(fn=cmd_vi_score, cmd=leaf.owner)
+
     sp = add("vi-proxy", cmd_vi_proxy,
              "Fast per-frame VI-lag proxy from SM64 RAM (frustum-visible objs/billboards/water) + ridge calibration vs "
              "vi-score traces + camera-steer lag-edit candidates (never SL/CCM).",
@@ -5523,40 +5425,40 @@ def main(argv=None):
              "Seed-wide divergence census: poke every entry RNG (+gt deltas) at a visit/window entry, replay the movie's own "
              "inputs, report PASS X/N, divergence Pareto + gObjectPool culprit, and optionally ingest passing edges into the DAG.",
              "examples:\n"
-             "  venturi_cli.py seed-census my.m64 --rom jp --visit V081                      # 512-seed triage (~10s)\n"
-             "  venturi_cli.py seed-census my.m64 --rom jp --visit V081 --seeds all --gt-mods 0,-1 \\\n"
+             "  venturi_cli.py gate census my.m64 --rom jp --visit V081                      # 512-seed triage (~10s)\n"
+             "  venturi_cli.py gate census my.m64 --rom jp --visit V081 --seeds all --gt-mods 0,-1 \\\n"
              "      --out runs/census_v081.json --ingest-dag                              # + DAG edges/census rows\n"
-             "  venturi_cli.py seed-census my.m64 --rom us --from 104008 --to 104668 --seeds 2048 --exit-tol 5\n"
+             "  venturi_cli.py gate census my.m64 --rom us --from 104008 --to 104668 --seeds 2048 --exit-tol 5\n"
              "  venturi_cli.py gpu dag -- ingest-census --rom jp --json runs/census_v081.json  # ingest later\n"
-             "all flags are forwarded verbatim; see `venturi_cli.py seed-census --help` for the full list.")
+             "all flags are forwarded verbatim; see `venturi_cli.py gate census --help` for the full list.")
     sp.add_argument("extra", nargs="*", help="arguments forwarded to tools/seed_census.py")
 
     sp = add("splice-bench", cmd_splice_bench,
              "Autosplice readiness benchmark: frozen foreign entry states (rng, dgt, entry_mode) through T0 verbatim / "
              "T1 0f absorb / T2 hub dial / T3 re-solve tiers -> SOLVED-0F | SOLVED-SEARCH | PARTIAL | UNSOLVED.",
              "examples:\n"
-             "  venturi_cli.py splice-bench --m64 my.m64 --rom jp --visit HMC:100c --n 8\n"
-             "  venturi_cli.py splice-bench --m64 my.m64 --rom jp --preset hardpoints --out scorecard.json\n"
-             "all flags are forwarded verbatim; see `venturi_cli.py splice-bench --help` for the full list.")
+             "  venturi_cli.py splice bench --m64 my.m64 --rom jp --visit HMC:100c --n 8\n"
+             "  venturi_cli.py splice bench --m64 my.m64 --rom jp --preset hardpoints --out scorecard.json\n"
+             "all flags are forwarded verbatim; see `venturi_cli.py splice bench --help` for the full list.")
     sp.add_argument("extra", nargs="*", help="arguments forwarded to tools/splice_bench.py")
 
     sp = add("autosplice", cmd_autosplice,
              "Unified 4-tier segment/IL autosplicer: ingest an IL (start_type=1) or prefix (start_type=2) .m64 "
              "at a visit/frame into a full 120* .m64 via T0 Freewheel -> T1 Forward Absorb -> T2 Backward Spread -> T3 atlas_search.",
              "examples:\n"
-             "  venturi_cli.py autosplice --segment il.m64 --into wr.m64 --rom us --at-level 14 --at-stars 117 --out out.m64\n"
-             "  venturi_cli.py autosplice --manifest sheet.json --into wr.m64 --rom us --report-md table.md\n"
-             "all flags are forwarded verbatim; see `venturi_cli.py autosplice --help` for the full list.")
+             "  venturi_cli.py splice auto --segment il.m64 --into wr.m64 --rom us --at-level 14 --at-stars 117 --out out.m64\n"
+             "  venturi_cli.py splice auto --manifest sheet.json --into wr.m64 --rom us --report-md table.md\n"
+             "all flags are forwarded verbatim; see `venturi_cli.py splice auto --help` for the full list.")
     sp.add_argument("extra", nargs="*", help="arguments forwarded to tools/autosplice.py")
 
     sp = add("midlevel-0f", cmd_midlevel_0f,
              "0f mid-level RNG manip & Class-C divergence absorber (stick1, wiggle2, snow cam, btn): mine toggle banks, "
              "solve exact target RNG seeds via 1/2-site MITM, or absorb mid-level divergences in-place at 0f cost.",
              "examples:\n"
-             "  venturi_cli.py midlevel-0f mine my.m64 --rom jp --from 18500 --to 18625 --out bank.json\n"
-             "  venturi_cli.py midlevel-0f solve --bank bank.json --target-rng 0x3f3e --out fixed.m64\n"
-             "  venturi_cli.py midlevel-0f absorb broken.m64 --ref master.m64 --rom jp --at 18629 --offset 31 --out fixed.m64\n"
-             "all flags are forwarded verbatim; see `venturi_cli.py midlevel-0f --help` for full subcommand help.")
+             "  venturi_cli.py gate midlevel-0f mine my.m64 --rom jp --from 18500 --to 18625 --out bank.json\n"
+             "  venturi_cli.py gate midlevel-0f solve --bank bank.json --target-rng 0x3f3e --out fixed.m64\n"
+             "  venturi_cli.py gate midlevel-0f absorb broken.m64 --ref master.m64 --rom jp --at 18629 --offset 31 --out fixed.m64\n"
+             "all flags are forwarded verbatim; see `venturi_cli.py gate midlevel-0f --help` for full subcommand help.")
     sp.add_argument("extra", nargs="*", help="arguments forwarded to tools/midlevel_0f.py")
 
     sp = add("gate-map", cmd_gate_map,
@@ -5564,9 +5466,9 @@ def main(argv=None):
              "hub-frame phase probe + gt sweep + seed census -> gate class (clear/gt_window/envfx_phase/rng_set/"
              "rng_needle), and a modular phase plan (pure-gt pads + same-course reorder sets with door-RNG gaps).",
              "examples:\n"
-             "  venturi_cli.py gate-map prefix.m64 --ref master.m64 --rom us --seeds 32 --workers 2\n"
-             "  venturi_cli.py gate-map prefix.m64 --ref master.m64 --rom jp --courses LLL,SSL,SL,TTC --json --out gm.json\n"
-             "all flags are forwarded verbatim; see `venturi_cli.py gate-map --help`.")
+             "  venturi_cli.py gate map prefix.m64 --ref master.m64 --rom us --seeds 32 --workers 2\n"
+             "  venturi_cli.py gate map prefix.m64 --ref master.m64 --rom jp --courses LLL,SSL,SL,TTC --json --out gm.json\n"
+             "all flags are forwarded verbatim; see `venturi_cli.py gate map --help`.")
     sp.add_argument("extra", nargs="*", help="arguments forwarded to tools/gate_map.py")
 
     sp = add("archive", cmd_archive, "Seamless 30 TiB Google Drive archive (gdrive:sm64_rclone/{hashmaps,replays}) for DAG, hashmaps, packs, runs, and .m64s.",
@@ -5576,7 +5478,7 @@ def main(argv=None):
              "  venturi_cli.py archive push runs/my_run --delete-local # pack, verify remote size, then free local\n"
              "  venturi_cli.py archive pull replays/runs/foo.tar.gz runs/restored\n"
              "  venturi_cli.py archive offload-old --min-age-min 60 --min-mb 100")
-    sp.add_argument("action", choices=["status", "list", "push", "pull", "sync-db", "offload-old"])
+    sp.add_argument("action", choices=commands.ACTIONS["archive"])
     sp.add_argument("path", nargs="?", help="local path (push) or remote archive path (pull)")
     sp.add_argument("dest", nargs="?", help="local destination directory (pull)")
     sp.add_argument("--subdir", help="remote subfolder under gdrive:sm64_rclone/ (hashmaps|replays/runs|replays/masters|replays/shared_notes)")
@@ -5598,33 +5500,7 @@ def main(argv=None):
     import publish_viewer
     publish_viewer.add_publish_args(sp)
 
-    # Split off pass-through args at the first bare `--` BEFORE argparse sees them, so flags meant for
-    # atlas_search / atlas_audit (e.g. `-- --corridor off --guide-m64 x.m64`) can never be mistaken
-    # for this CLI's own options or positionals.
-    argv = list(sys.argv[1:] if argv is None else argv)
-    if argv and argv[0] == "splice-bench":
-        import splice_bench
-        return splice_bench.main([a for a in argv[1:] if a != "--"])
-    if argv and argv[0] == "autosplice":
-        import autosplice
-        return autosplice.main([a for a in argv[1:] if a != "--"])
-    if argv and argv[0] == "seed-census":
-        # Forward verbatim (incl. --help) so `seed-census --help` shows tools/seed_census.py's full help.
-        import seed_census
-        rest = argv[1:]
-        return seed_census.main([a for a in rest if a != "--"])
-    if argv and argv[0] == "gate-map":
-        import gate_map
-        return gate_map.main([a for a in argv[1:] if a != "--"])
-    if argv and argv[0] == "midlevel-0f":
-        # Forward verbatim (incl. --help) so `midlevel-0f --help` shows tools/midlevel_0f.py's full help.
-        import midlevel_0f
-        rest = argv[1:]
-        return midlevel_0f.main([a for a in rest if a != "--"])
-    passthru = []
-    if "--" in argv:
-        i = argv.index("--")
-        argv, passthru = argv[:i], argv[i + 1:]
+    argv, passthru = commands.prepare(argv)
     args = p.parse_args(argv)
     args.extra = list(getattr(args, "extra", None) or []) + passthru
     if not getattr(args, "fn", None):

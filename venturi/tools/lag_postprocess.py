@@ -39,6 +39,9 @@ sys.path.insert(0, str(THIS_DIR))
 sys.path.insert(0, str(THIS_DIR / "jp_port"))
 sys.path.insert(0, str(THIS_DIR / "gpu_matrix"))
 
+
+from venturi_lib.commands import ConsistentValue
+
 import vi_scorer  # noqa: E402
 
 # v87: same-camera-mode lag post-processing must keep the reference's OWN C-left/right/down/up presses
@@ -519,7 +522,7 @@ def main(argv=None) -> int:
     if argv[:1] == ["self-test"]:
         return self_test()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--in", dest="in_m64", required=True)
+    ap.add_argument("--in", "--m64", action=ConsistentValue, dest="in_m64", required=True)
     ap.add_argument("--rom", choices=("us", "jp"), required=True)
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--visit", help="e.g. V098")
@@ -536,7 +539,7 @@ def main(argv=None) -> int:
     ap.add_argument("--buttons", default="C_LEFT,C_RIGHT,C_DOWN,C_UP,R")
     ap.add_argument("--workers", type=int, default=3)
     ap.add_argument("--no-vi", action="store_true", help="WASM exactness only (no mupen VI measurement)")
-    ap.add_argument("--report", help="write JSON report")
+    ap.add_argument("--report", "--report-json", action=ConsistentValue, help="write JSON report")
     ap.add_argument("--require-path-exact", action="store_true",
                     help="also require Mario's position to match the reference on EVERY frame (max_dp == 0), "
                          "not just the bit-exact visit end state (rng/gt/pos/stars/coins/cf)")

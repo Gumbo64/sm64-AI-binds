@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Autosplice readiness benchmark (`venturi_cli.py splice-bench`).
+"""Autosplice readiness benchmark (`venturi_cli.py splice bench`).
 
 BENCHMARK ONLY (never a result, never a searcher, never exports a movie): measures how "solved" a visit is
 for autosplicing by feeding it a deterministic, frozen suite of FOREIGN entry states
@@ -30,10 +30,10 @@ gPaintingMarioYEntry (0=LOW 1=MID 2=HIGH), 0 elsewhere. `--entry-modes ref` (def
 mode; `--entry-modes all` spreads vectors over every mode of the course (TTC 4, WDW 3).
 
 examples:
-  venturi_cli.py splice-bench --m64 master.m64 --rom jp --visit V081
-  venturi_cli.py splice-bench --m64 master.m64 --rom jp --preset hardpoints --n 8 --out scorecard.json
-  venturi_cli.py splice-bench --m64 master.m64 --rom jp --visit HMC:100c --entry-modes all --json
-  venturi_cli.py splice-bench --m64 master.m64 --rom us --from 104008 --to 104668 --n 16 --t1-hops 1
+  venturi_cli.py splice bench --m64 master.m64 --rom jp --visit V081
+  venturi_cli.py splice bench --m64 master.m64 --rom jp --preset hardpoints --n 8 --out scorecard.json
+  venturi_cli.py splice bench --m64 master.m64 --rom jp --visit HMC:100c --entry-modes all --json
+  venturi_cli.py splice bench --m64 master.m64 --rom us --from 104008 --to 104668 --n 16 --t1-hops 1
 """
 from __future__ import annotations
 
@@ -53,10 +53,12 @@ for _d in (THIS_DIR, os.path.join(THIS_DIR, "jp_port"), os.path.join(THIS_DIR, "
     if _d not in sys.path:
         sys.path.insert(0, _d)
 
+from venturi_lib.commands import ConsistentValue
+from venturi_lib import visits as visit_clock
+from venturi_lib.rng import RNG_CYCLE_LEN, rng_tables
 import seed_census as sc  # noqa: E402
 
 SCHEMA = "venturi_splice_bench_v1"
-RNG_CYCLE_LEN = 65114
 DGT_SPAN = (0, -1, -4, -31)
 TRACK_TOL = 25.0
 GRADE_ORDER = ("SOLVED-0F", "SOLVED-SEARCH", "PARTIAL", "UNSOLVED")
@@ -97,20 +99,9 @@ KB_ACTS = frozenset({
 # Deterministic test vectors
 # ---------------------------------------------------------------------------
 
-_CYCLE: Optional[List[int]] = None
-
-
 def rng_cycle() -> List[int]:
     """The 65,114 reachable gRandomSeed16 values in LFSR order (index -> value)."""
-    global _CYCLE
-    if _CYCLE is None:
-        import midlevel_0f as m0
-        idx = m0.build_rng_index()
-        out = [0] * RNG_CYCLE_LEN
-        for v, i in idx.items():
-            out[i] = v
-        _CYCLE = out
-    return _CYCLE
+    return rng_tables()[1]
 
 
 def entry_modes_for(level: Optional[int]) -> List[int]:
@@ -204,36 +195,7 @@ def t1_targets(f_div: Optional[int], div_kind: Optional[str], hazard_f: Optional
 # ---------------------------------------------------------------------------
 
 def list_visits(rom: str, pads) -> List[Dict[str, Any]]:
-    """All castle-landing -> castle-landing visits (same ids as seed_census.resolve_visit / segment_db)."""
-    g, s = sc._new_game(rom)
-    bounds = [sc._boundary(0, s)]
-    prev_lv = s.level
-    cur_course = cur_entry = None
-    last = (s.stars, bounds[0]["sf"], bounds[0]["cs"])
-    for f, p in enumerate(pads):
-        g.step_game(p)
-        lv = s.level
-        if lv not in sc.HUB_LEVELS and lv != 1:
-            if prev_lv in sc.HUB_LEVELS or cur_course is None:
-                cur_course, cur_entry = lv, f + 1
-        elif lv in sc.HUB_LEVELS and prev_lv not in sc.HUB_LEVELS and prev_lv != 1:
-            sf, cs = sc._save_bits(s)
-            if (s.stars, sf, cs) != last:
-                bounds.append(sc._boundary(f + 1, s, cur_course, cur_entry))
-                last = (s.stars, sf, cs)
-                cur_course = cur_entry = None
-        prev_lv = lv
-    if bounds[-1]["frame"] < len(pads):
-        bounds.append(sc._boundary(len(pads), s, cur_course or 21, cur_entry))
-    out = []
-    for i in range(len(bounds) - 1):
-        b0, b1 = bounds[i], bounds[i + 1]
-        c0, c1 = bytes.fromhex(b0["cs"]), bytes.fromhex(b1["cs"])
-        gained = {ci + 1: (c1[ci] & ~c0[ci]) & 0xFF for ci in range(min(len(c0), len(c1))) if c1[ci] & ~c0[ci]}
-        out.append({"visit_id": f"V{i:03d}", "idx": i, "from": b0["frame"], "to": b1["frame"],
-                    "course_level": b1["course_visited"] or b1["level"], "course_entry_f": b1["course_entry_f"],
-                    "gained": gained, "entry_state": b0, "exit_state": b1})
-    return out
+    return list(visit_clock.visits(*sc._new_game(rom), pads))
 
 
 def find_visit(visits: List[Dict[str, Any]], spec: str) -> Dict[str, Any]:
@@ -262,7 +224,7 @@ def find_visit(visits: List[Dict[str, Any]], spec: str) -> Dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Worker: T0 / T1 / T2 per case (runs inside a seed_census forkserver worker; uses sc._G)
+# Worker: T0 / T1 / T2 per case (runs inside a seed_census forkserver worker; uses sc.worker_state())
 # ---------------------------------------------------------------------------
 
 def _pin(s, ref_course, mode):
@@ -275,7 +237,7 @@ def _pin(s, ref_course, mode):
 
 def _poke_entry(case):
     import ctypes
-    G = sc._G
+    G = sc.worker_state()
     _, load_snap = sc._snap_api()
     g, s = G["g"], G["s"]
     load_snap(g, G["snap"])
@@ -289,7 +251,7 @@ def _continue(start_f: int, overrides: Dict[int, Any], case, stop_on_div: bool, 
     """Step from the CURRENT state at frame start_f to X(+tol) using ref pads (+overrides), tracking ref traj.
     Divergence = action/coins/stars differ or |pos| > track_tol (checked from strict_from on; coins skipped
     with ignore_coins, used past a known coin-only divergence)."""
-    G = sc._G
+    G = sc.worker_state()
     g, s, pads, tr, E, X, tol, ref = G["g"], G["s"], G["pads"], G["tr"], G["E"], G["X"], G["tol"], G["ref"]
     ref_course = ref.get("course_level")
     mode = case.get("force_mode")
@@ -299,6 +261,8 @@ def _continue(start_f: int, overrides: Dict[int, Any], case, stop_on_div: bool, 
     arr = None
     prev_zone = None
     x_state = None
+    entry = ref.get("course_entry_f")
+    entered = sc.is_course_level(s.level) or (entry is not None and entry <= start_f)
     end = E + len(tr)
     for f in range(start_f, end):
         p = overrides.get(f)
@@ -315,9 +279,9 @@ def _continue(start_f: int, overrides: Dict[int, Any], case, stop_on_div: bool, 
         if s.action in sc.DEATH_ACTS:
             died = True
         zone = (s.level, s.area)
-        if zone != prev_zone:
-            arr = f + 1 if zone == ez else None
-            prev_zone = zone
+        entered = entered or sc.is_course_level(s.level)
+        arr = visit_clock.arrival(ref, s, f + 1, entered, prev_zone, arr)
+        prev_zone = zone
         if f + 1 == X:
             sf, cs = sc._save_bits(s)
             x_state = (int(s.stars), sf, cs, zone)
@@ -340,7 +304,7 @@ def _raw(p) -> Tuple[int, int, int]:
 def _ref_hp_trace() -> List[int]:
     """Reference Mario health per frame of the window: [hp at E, hp after frame E, ..., hp after E+len(tr)-1].
     Runs in the parent (one replay of the window) and ships to workers in the payload as `tr_hp`."""
-    G = sc._G
+    G = sc.worker_state()
     _, load_snap = sc._snap_api()
     g, s, pads, E, tr = G["g"], G["s"], G["pads"], G["E"], G["tr"]
     load_snap(g, G["snap"])
@@ -354,7 +318,7 @@ def _ref_hp_trace() -> List[int]:
 def _hazard_scan(case, f_from: int) -> Tuple[Optional[int], Optional[str]]:
     """Replay the case's T0 (ref inputs) and return the first hazard frame > f_from before the visit exit X
     (knockback / death action, or an HP drop larger than the reference's), as (frame, kind) or (None, None)."""
-    G = sc._G
+    G = sc.worker_state()
     g, s, pads, tr, E, X = G["g"], G["s"], G["pads"], G["tr"], G["E"], G["X"]
     hp_ref = G.get("tr_hp")
     ref_course = G["ref"].get("course_level")
@@ -383,7 +347,7 @@ def _sweep(case, overrides: Dict[int, Any], lo: int, hi: int, step: int, modes, 
     import midlevel_0f as m0
     from sm64_binds import GamePad
     import port_cf0_lockstep as pcl
-    G = sc._G
+    G = sc.worker_state()
     g, s, pads, E = G["g"], G["s"], G["pads"], G["E"]
     ref = G["ref"]
     ref_course = ref.get("course_level")
@@ -445,7 +409,7 @@ def _sweep(case, overrides: Dict[int, Any], lo: int, hi: int, step: int, modes, 
 def bench_case(job: Tuple[Dict[str, Any], Dict[str, Any]]) -> Dict[str, Any]:
     case, opt = job
     t0 = time.time()
-    G = sc._G
+    G = sc.worker_state()
     fm = case["entry_mode"] if case.get("force_mode") is not None else None
     r0 = sc.run_one((case["rng_in"], case["dgt"]) + ((fm,) if fm is not None else ()))
     out = {**case, "t0": {k: r0.get(k) for k in ("mode", "pass", "fdiv", "div_kind", "exit_frame", "entry_mode",
@@ -559,16 +523,15 @@ def bench_visit(m64: str, rom: str, E: int, X: int, label: str, opt: Dict[str, A
                 visit: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     t0 = time.time()
     sc._init_worker(rom, m64, E, X, opt["exit_tol"], 0, 0)
-    ref = sc._G["ref"]
+    payload = sc.worker_payload(visit)
+    ref = payload["ref"]
     course = ref.get("course_level")
-    vecs = gen_vectors(opt["n"], opt["seed"], sc._G["rng0"], int(ref.get("entry_mode", 0)), course,
+    vecs = gen_vectors(opt["n"], opt["seed"], payload["rng0"], int(ref.get("entry_mode", 0)), course,
                        opt["entry_modes"])
     for v in vecs:
         if opt["entry_modes"] == "all" and course in (sc.LEVEL_TTC, sc.LEVEL_WDW):
             v["force_mode"] = v["entry_mode"]
             v["force_mode_differs"] = v["entry_mode"] != int(ref.get("entry_mode", 0))
-    payload = {k: sc._G[k] for k in ("snap", "rng0", "gt0", "cf0", "entry_zone", "tr", "ref", "E", "X", "tol",
-                                     "abort_coins", "abort_frames")}
     if opt.get("t1_hops", 0) > 0 and opt.get("t1_hazard", True):
         payload["tr_hp"] = _ref_hp_trace()  # reference HP per frame for T1 hazard detection
     ctx = mp.get_context("forkserver")
@@ -615,7 +578,7 @@ def bench_visit(m64: str, rom: str, E: int, X: int, label: str, opt: Dict[str, A
     return {
         "label": label, "visit_id": visit["visit_id"] if visit else None, "from": E, "to": X, "frames": X - E,
         "course_level": course, "course_entry_f": ref.get("course_entry_f"),
-        "ref_entry": {"rng": sc._G["rng0"], "gt": sc._G["gt0"], "gt_mod64": sc._G["gt0"] % 64,
+        "ref_entry": {"rng": payload["rng0"], "gt": payload["gt0"], "gt_mod64": payload["gt0"] % 64,
                       "entry_mode": int(ref.get("entry_mode", 0)),
                       "entry_mode_name": sc.entry_mode_name(course, ref.get("entry_mode", 0)),
                       **({"ttc_speed": ref.get("ttc_speed")} if course == sc.LEVEL_TTC else {})},
@@ -665,7 +628,7 @@ def format_table(card: Dict[str, Any]) -> str:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog="venturi_cli.py splice-bench", description=__doc__.split("\n\n")[0],
+    ap = argparse.ArgumentParser(prog="venturi_cli.py splice bench", description=__doc__.split("\n\n")[0],
                                  epilog="\n\n".join(__doc__.split("\n\n")[1:]),
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--m64", required=True, help="reference movie (.m64)")
@@ -677,8 +640,8 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--preset", choices=sorted(PRESETS), help="named visit set (hardpoints = HMC/WF/SSL/SL/WDW/TTC 100c)")
     ap.add_argument("--to", type=int)
     ap.add_argument("--n", type=int, default=8, help="foreign entry states per visit (default 8)")
-    ap.add_argument("--seed", type=int, default=42, help="test-vector seed (default 42; frozen suite)")
-    ap.add_argument("--dgts", default="0,-1,-4,-31", help="gGlobalTimer deltas cycled over the vectors")
+    ap.add_argument("--seed", "--rng-seed", action=ConsistentValue, type=int, default=42, help="test-vector seed (default 42; frozen suite)")
+    ap.add_argument("--dgts", "--gt-deltas", action=ConsistentValue, default="0,-1,-4,-31", help="gGlobalTimer deltas cycled over the vectors")
     ap.add_argument("--entry-modes", choices=["ref", "all"], default="ref",
                     help="ref = keep the reference TTC speed / WDW tier; all = spread vectors over every mode")
     ap.add_argument("--exit-tol", type=int, default=0)
@@ -704,7 +667,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--t3-exec", action="store_true", help="actually launch the T3 venturi_cli.py run commands")
     ap.add_argument("--t3-out", default="runs/splice_bench_t3")
     ap.add_argument("--out", help="write the JSON scorecard here")
-    ap.add_argument("--md", help="write the Markdown table here")
+    ap.add_argument("--md", "--report-md", action=ConsistentValue, help="write the Markdown table here")
     ap.add_argument("--json", action="store_true", help="print JSON instead of the table")
     return ap
 

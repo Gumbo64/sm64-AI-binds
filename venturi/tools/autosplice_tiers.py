@@ -22,9 +22,10 @@ import struct
 import time
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from venturi_lib.rng import RNG_CYCLE_LEN, random_u16, rng_tables
+
 HUB_LEVELS = (6, 16, 26)
 NON_COURSE_LEVELS = (0, 1) + HUB_LEVELS
-RNG_CYCLE_LEN = 65114
 # `core/src/layout/common.rs` (identical in WASM and N64 RDRAM struct layouts).
 MARIO_marioBodyState = 152
 BODY_heldObjLastPosition = 24
@@ -39,37 +40,6 @@ README_END = "<!-- AUTOSPLICE_TABLE:END -->"
 # ---------------------------------------------------------------------------
 # LFSR helpers (pure)
 # ---------------------------------------------------------------------------
-def random_u16(s: int) -> int:
-    if s == 22026:
-        s = 0
-    t = ((s << 8) & 0xFFFF) ^ s
-    t = (((t & 0xFF) << 1) ^ (((t & 0xFF) << 8) | (t >> 8))) & 0xFFFF
-    n = (t >> 1) ^ 0xFF80
-    if t & 1:
-        return (n ^ 0x8180) & 0xFFFF
-    if n == 43605:
-        return 0
-    return (n ^ 0x1FF4) & 0xFFFF
-
-
-_IDX: Optional[List[int]] = None
-_SEQ: Optional[List[int]] = None
-
-
-def rng_tables() -> Tuple[List[int], List[int]]:
-    global _IDX, _SEQ
-    if _IDX is None:
-        idx = [-1] * 65536
-        seq: List[int] = []
-        s = 0
-        for i in range(RNG_CYCLE_LEN):
-            idx[s] = i
-            seq.append(s)
-            s = random_u16(s)
-        _IDX, _SEQ = idx, seq
-    return _IDX, _SEQ  # type: ignore[return-value]
-
-
 def calls_between(a: int, b: int) -> Optional[int]:
     """Forward LFSR calls from seed `a` to seed `b` (None if either is off-cycle)."""
     idx, _ = rng_tables()

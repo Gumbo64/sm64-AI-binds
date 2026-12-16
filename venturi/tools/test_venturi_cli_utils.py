@@ -1,5 +1,10 @@
 import ctypes
+import hashlib
 import io
+import math
+import os
+import subprocess
+import sys
 import json
 import struct
 import tempfile
@@ -12,6 +17,7 @@ from unittest.mock import Mock, patch
 import venturi_cli
 from venturi_cli import jc
 import rephase_master
+from venturi_lib import commands, m64, review, rng, stick, visits
 
 
 def mario(*, level=13, area=1, action=jc.ACT_IDLE, stars=89, save_menu=False, rng=0, **fields):
@@ -352,6 +358,8 @@ class CliErgonomicsTests(unittest.TestCase):
                 path.write_bytes(venturi_cli.build_header(None, 1, "jp") + b"\0" * 4)
             with patch.object(venturi_cli, "BASE_DIR", str(worker)), \
                     patch.object(venturi_cli, "_list_running_searches", return_value=[]), \
+                    patch.object(venturi_cli, "_gpu_sidecar_status", return_value={}), \
+                    patch.object(venturi_cli, "_gdrive_status", return_value={}), \
                     redirect_stdout(io.StringIO()) as output:
                 self.assertEqual(venturi_cli.main(["status", "--json"]), 0)
             live, baseline = json.loads(output.getvalue())["incumbents"][:2]
@@ -663,6 +671,337 @@ class CourseIndexAndButtonMaskTests(unittest.TestCase):
         self.assertEqual(venturi_cli._parse_button_mask("--forbid-buttons", "none"), 0)
         with self.assertRaises(venturi_cli.CliError):
             venturi_cli._parse_button_mask("--forbid-buttons", "BOGUS")
+
+
+class CommandSurfaceTests(unittest.TestCase):
+    def test_help(self):
+        out = io.StringIO()
+        with redirect_stdout(out), self.assertRaises(SystemExit) as result:
+            venturi_cli.main(["--help"])
+        self.assertEqual(result.exception.code, 0)
+        text = out.getvalue().split("options:")[0]
+        self.assertEqual([line.split()[0] for line in text.splitlines() if line.startswith("  ")],
+                         "doctor status run diagnose verify inspect diff audit-atlas m64 splice gate vi gpu "
+                         "archive publish review-core install-hooks".split())
+        self.assertIn("Maintenance", text)
+        for name in ("seed-census", "gate-map", "splice-bench", "autosplice", "vi-score", "vi-proxy"):
+            self.assertNotIn(name, text)
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(venturi_cli.main([]), 2)
+
+    def test_all_aliases_preserve_arguments(self):
+        aliases = {
+            "m64": "slice fix-header export phases viewer-url convert-cam",
+            "splice": "handoff rephase autosplice:auto splice-bench:bench",
+            "gate": "invariance rng-budget seed-census:census gate-map:map plan-route midlevel-0f",
+            "vi": "vi-score:score vi-proxy:proxy lag-post",
+        }
+        tail = ["export", "--title", "invariance", "--out=plan-route", "--", "vi-score", "--", "slice"]
+        for group, specs in aliases.items():
+            for spec in specs.split():
+                old, _, action = spec.partition(":")
+                expected = [group, action or old, *tail]
+                self.assertEqual(commands.normalize_argv([old, *tail]), expected)
+                self.assertEqual(commands.normalize_argv(expected), expected)
+        for root in "doctor status run diagnose verify inspect diff audit-atlas gpu archive publish".split():
+            self.assertEqual(commands.normalize_argv([root, *tail]), [root, *tail])
+
+    def test_original_parser_owners_and_defaults(self):
+        samples = {
+            "doctor": "--fix", "status": "--visit V019", "run": "a 1 --out runs/example -- --corridor off",
+            "diagnose": "runs/example", "verify": "a --expect-stars 120", "inspect": "a --frames -1",
+            "diff": "a b --rom-a us --rom-b jp", "audit-atlas": "a b -- --dump 1..2",
+            "gpu": "dag -- stats --rom jp", "archive": "status", "publish": "--dry-run",
+            "slice": "a --frames 12 --out b", "fix-header": "a --rom jp", "export": "a --stars 12",
+            "phases": "a", "viewer-url": "a --title export", "convert-cam": "-- --in a --out b",
+            "handoff": "a b --at 3 --ref-at 4", "rephase": "a --out b", "autosplice": "--into a --segment b",
+            "splice-bench": "--m64 a --visit V001", "invariance": "a --at 1", "rng-budget": "a b --at 7",
+            "seed-census": "a --visit V001 --json", "gate-map": "a --ref b --seeds all", "plan-route": "a",
+            "midlevel-0f": "absorb a --offset -1", "vi-score": "-- score --m64 a --rom jp",
+            "vi-proxy": "-- self-test", "lag-post": "-- --in a --out b",
+        }
+        for name, sample in samples.items():
+            with self.subTest(name=name), patch.object(venturi_cli, "cmd_" + name.replace("-", "_"), return_value=0) as fn:
+                tail = sample.split()
+                legacy = [name, *tail]
+                canonical = [*commands.ALIASES.get(name, (name,)), *tail]
+                if name == "vi-score":
+                    canonical = ["vi", *tail[1:]]
+                for args in (legacy, canonical):
+                    self.assertEqual(venturi_cli.main(args), 0)
+                    self.assertEqual(fn.call_args.args[0].cmd, name)
+                self.assertEqual(*[vars(call.args[0]) for call in fn.call_args_list])
+
+    def test_routing_and_separator_ownership(self):
+        tail = ["--json", "seed-census", "--", "fix-header", "--", "--help"]
+        with patch.object(venturi_cli, "cmd_seed_census", return_value=1) as delegate:
+            for prefix in (["seed-census", "--"], ["gate", "census", "--"]):
+                self.assertEqual(venturi_cli.main([*prefix, *tail]), 1)
+                self.assertEqual(delegate.call_args.args[0].extra, tail)
+            venturi_cli.main(["seed-census", "export", "--", *tail])
+            self.assertEqual(delegate.call_args.args[0].extra, ["export", *tail])
+        with patch.object(venturi_cli.subprocess, "call", return_value=7) as child:
+            for action in ("score", "bench", "self-test"):
+                for prefix in (["vi", action], ["vi-score", "--", action]):
+                    self.assertEqual(venturi_cli.main([*prefix, *tail]), 7)
+                    self.assertEqual(child.call_args.args[0][2:], [action, *tail])
+                    self.assertEqual(child.call_args.kwargs["cwd"], venturi_cli.BASE_DIR)
+            for old, path in (("convert-cam", "m64 convert-cam"), ("vi-proxy", "vi proxy"),
+                              ("lag-post", "vi lag-post")):
+                for prefix in ([old, "--"], path.split()):
+                    self.assertEqual(venturi_cli.main([*prefix, *tail]), 7)
+                    self.assertEqual(child.call_args.args[0][2:], tail)
+            child.reset_mock()
+            with redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+                venturi_cli.main(["vi-score", "--help"])
+            child.assert_not_called()
+        for prefix in (["run", "a.json", "1", "--out-dir", "export"], ["audit-atlas", "a", "b"], ["gpu", "dag"]):
+            with patch.object(venturi_cli, "cmd_" + prefix[0].replace("-", "_"), return_value=0) as handler:
+                self.assertEqual(venturi_cli.main([*prefix, "--", *tail]), 0)
+                self.assertEqual(handler.call_args.args[0].extra, tail)
+
+    def test_native_leaf_and_flag_conflict(self):
+        with patch.object(venturi_cli, "cmd_slice", return_value=0) as handler:
+            for prefix, flag in ((["slice"], "--frames"), (["m64", "slice"], "--count")):
+                venturi_cli.main([*prefix, "invariance", flag, "12", "--out", "gate-map", "--json"])
+                a = handler.call_args.args[0]
+                self.assertEqual((a.cmd, a.m64, a.frames, a.out, a.json), ("slice", "invariance", 12, "gate-map", True))
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                venturi_cli.main(["m64", "slice", "x", "--count", "1", "--frames", "2", "--out", "y"])
+
+
+class SharedPrimitiveTests(unittest.TestCase):
+    def test_m64_policies(self):
+        import midlevel_0f
+        self.assertIs(venturi_cli.read_m64, m64.read_m64)
+        pads = [(0xffff, -128, 127), (0x8001, 0, -1)]
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst = Path(tmp, "a.m64"), Path(tmp, "b.m64")
+            for rom in ("jp", "us"):
+                hdr = bytearray(m64.build_header(None, 2, rom))
+                hdr[0x1c], hdr[500] = 1, 99  # deliberate savestate template
+                struct.pack_into("<I", hdr, 0xe4, m64.HDR_ALT_CRC[rom])
+                src.write_bytes(hdr + b"\xff\xff\x80\x7f\x80\x01\0\xff" + b"_")
+                self.assertEqual(m64.read_m64(src), (bytes(hdr), pads))
+                self.assertEqual(m64.detect_rom(hdr, 2)[0], rom)
+                self.assertEqual(m64.detect_rom(hdr, 2, "jp")[0], "jp")
+                with self.assertRaises(venturi_cli.CliError):
+                    venturi_cli.load_power_on_movie(src)
+                h, p = jc.load_m64(src)
+                self.assertEqual(jc.pads_to_tuples(p), pads)
+                jc.save_m64(dst, h, p, rom=rom)
+                self.assertEqual(dst.read_bytes()[:1024], m64.update_header(hdr, 2, rom))
+                midlevel_0f._write_m64_preserving_header(src, dst, pads[:1])
+                struct.pack_into("<I", hdr, 0x18, 1)
+                struct.pack_into("<I", hdr, 0x0c, 2)
+                self.assertEqual(dst.read_bytes(), hdr + b"\xff\xff\x80\x7f")
+            src.write_bytes(b"short")
+            self.assertEqual(jc.load_m64(src), (b"short", []))
+            with self.assertRaises(m64.CliError):
+                m64.read_m64(src)
+
+    def test_rng_all_steps_and_off_cycle(self):
+        import autosplice
+        import midlevel_0f
+        # Frozen from the pre-extraction _random_u16 on all u16 values.
+        steps = b"".join(struct.pack("<H", rng.random_u16(x)) for x in range(65536))
+        self.assertEqual(hashlib.sha256(steps).hexdigest(),
+                         "1cc7a6a8d0aab1ea17c78c4750983c64930bf533001c60f86828453d8986cac3")
+        idx, seq = rng.rng_tables()
+        self.assertIs(autosplice._init_rng()[1], seq)
+        self.assertEqual(len(seq), 65114)
+        self.assertEqual(midlevel_0f.build_rng_index(), {x: i for x, i in enumerate(idx) if i >= 0})
+        self.assertEqual(rng.rng_signed_delta(0, seq[-1]), -1)
+        self.assertIsNone(autosplice.rng_calls_between(22026, seq[1]))
+        self.assertEqual(venturi_cli.forward_rng_calls(22026, seq[1]), 1)
+
+    def test_exact_stick_tables_and_keyword_adapters(self):
+        import convert_camera_mode as camera
+        import port_cf0_lockstep as port
+        table = struct.pack("<1025H", *(round(math.atan(i / 1024) * 32768 / math.pi) for i in range(1025)))
+        for rom, address in (("jp", 0x7B76D0), ("us", 0x7B9890)):
+            game = Mock()
+            game.read_memory.return_value = table
+            inv = camera.ExactStickInverter(game, rom)
+            game.read_memory.assert_called_once_with(address, 2050)
+            self.assertNotIn("all_intents", vars(inv))
+            # Original converter's ordered tables for the synthetic atan fixture, all 65,536 sticks.
+            tables = (inv.full_yaws, inv.full_sticks, inv.partial_by_mag, inv.all_intents)
+            self.assertEqual(hashlib.sha256(repr(tables).encode()).hexdigest(),
+                             "8e201cd8280135e3c6dc7ec1ec80b9904876ccc362bc21d33c535ca1316122ef")
+            other = port.ExactStickInverter(game, rom)
+            for yaw, mag, cam, expected in ((0, 0, 0, (0, 0)), (0, 32, 0, (-7, -110)),
+                                             (32767, 31.999, -1, (-7, 110)), (-12345, 31.998, 800, (-67, -25))):
+                self.assertEqual(inv.invert(target_wyaw=yaw, target_imag=mag, cur_cam_yaw=cam), expected)
+                self.assertEqual(other.invert(target_iyaw=yaw, target_imag=mag, cur_cam_yaw=cam), expected)
+            self.assertEqual(stick._angle_diff(-32768, 32767), 1)
+
+
+class VisitClockTests(unittest.TestCase):
+    @staticmethod
+    def game(rom):
+        state = SimpleNamespace(level=16, area=1, stars=0, save_flags=0, course_stars=b"\0", rng=0, gt=0,
+                                camera_selection_flags=4, pos=(0, 1, 2), action=0, coins=0, transition=0,
+                                dialog=-1, time_stop=0)
+
+        def step(pad):
+            state.gt += 1
+            state.action = state.transition = 0
+            vars(state).update(pad)
+        return SimpleNamespace(step_game=step), state
+
+    def test_delayed_preempted_and_terminal(self):
+        import gate_map
+        import seed_census
+        import splice_bench
+        pads = [dict(level=9), dict(level=6, action=0x20467),  # unchanged death return
+                dict(level=9), dict(level=6, stars=1, course_stars=b"\x40", transition=1), {},
+                dict(level=7), dict(level=6, stars=2, course_stars=b"\x41", transition=1),
+                dict(level=21), dict(level=34, action=0x1909), {}]
+        with patch.object(seed_census, "_new_game", self.game):
+            bounds = gate_map._visit_bounds("jp", pads)
+            self.assertEqual([(b["frame"], b["kind"]) for b in bounds],
+                             [(0, "boot"), (5, "castle_actionable"), (7, "course_exit"), (10, "movie_end")])
+            self.assertEqual(gate_map.find_seam(bounds, bounds), (1, 1))
+            self.assertEqual(gate_map._visit_bounds("jp", pads, 4)[-1]["kind"], "movie_end")
+            rows = splice_bench.list_visits("jp", pads)
+            self.assertEqual(rows[0]["gained"], {1: 64})
+            self.assertEqual(rows[2]["course_level"], 21)
+            self.assertEqual(rows[2]["exit_state"]["grand_star_f"], 9)
+            self.assertEqual(seed_census.resolve_visit("jp", pads, "V001"), rows[1])
+            self.assertIsNone(gate_map.track_splice("jp", pads, bounds, 1, 0)["first_fail"])
+            delayed = [*pads[:4], dict(transition=1), *pads[4:]]
+            self.assertEqual(gate_map.track_splice("jp", delayed, bounds, 0, 0, slack=0)["first_fail"]["visit"], "V000")
+            self.assertEqual(gate_map.track_splice("jp", pads[:-2], bounds, 1, 0)["first_fail"]["visit"], "V002")
+
+    def test_reference_tolerance_and_exit_clock(self):
+        import seed_census
+        game, state = self.game("us")
+        pads = [dict(level=9), dict(level=6, transition=1), {}, dict(level=7)]
+        snapshots = (lambda g: vars(state).copy(), lambda g, saved: vars(state).update(saved))
+        with patch.object(seed_census, "_snap_api", return_value=snapshots):
+            payload = seed_census.reference_payload(game, state, pads, 0, 3, 5)
+        self.assertEqual((state.gt, payload["tol"], len(payload["tr"])), (3, 1, 4))
+        ref = payload["ref"]
+        self.assertEqual(ref["exit_frame"], 2)
+        visits.mark_exit(ref, {"kind": "castle_actionable", "frame": 3})
+        self.assertEqual(ref["exit_frame"], 3)
+        state.transition = 1
+        self.assertIsNone(visits.arrival(ref, state, 2, True, None, None))
+        state.transition = 0
+        self.assertEqual(visits.arrival(ref, state, 3, True, (6, 1), None), 3)
+
+    def test_seed_options_without_replay(self):
+        from gate_map import parse_probe_seeds
+        for spec, count in (("0", 0), ("32", 32), ("all", 65536), ("list:0,1", 2)):
+            self.assertEqual(len(parse_probe_seeds(spec)), count)
+        with self.assertRaises(ValueError):
+            parse_probe_seeds("-1")
+
+
+class LocalReviewTests(unittest.TestCase):
+    """Synthetic Git objects only. No Rust files, cargo build, reviewer or push required."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.cli = Path(venturi_cli.__file__).resolve()
+        self.git("init", "-q", "-b", "master")
+        self.git("config", "user.email", "test@example.invalid")
+        self.git("config", "user.name", "Test")
+        self.git("config", "core.hooksPath", ".git/hooks")
+        self.git("commit", "-qm", "baseline", "--allow-empty")
+        self.base = self.git("rev-parse", "HEAD")
+        self.git("switch", "-qc", "topic")
+
+    def git(self, *args, data=None):
+        return subprocess.check_output(["git", *args], input=data, cwd=self.root, text=True).strip()
+
+    def stage(self, path):
+        blob = self.git("hash-object", "-w", "--stdin", data="synthetic change\n")
+        self.git("update-index", "--add", "--cacheinfo", f"100644,{blob},{path}")
+
+    def cli_run(self, *args, code=0):
+        result = subprocess.run([sys.executable, "-S", str(self.cli), *args],
+                                cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(result.returncode, code, result.stderr)
+        return result.stdout.strip()
+
+    def test_core_and_marketplace_ranges(self):
+        self.stage("venturi/objectives/src/search.rs")
+        self.git("commit", "-qm", "marketplace")
+        success = "PASS: Marketplace-only diff (0 core engine files changed)"
+        self.assertEqual(self.cli_run("review-core", "--dry-run"), success)
+        for path in review.CORE:
+            self.stage(path)
+        self.assertEqual(self.cli_run("review-core"), success)
+        self.assertIn("sampling.rs", self.cli_run("review-core", "--staged", "--dry-run"))
+        self.git("commit", "-qm", "core")
+        out = self.cli_run("review-core", "--dry-run", "--reviewer", "claude")
+        self.assertIn("False holonomy", out)
+        for path in review.CORE:
+            self.assertIn(path, out)
+        self.assertNotIn("objectives", out)
+        self.assertEqual(self.cli_run("review-core", "HEAD"), success)
+        # Index-only objects appear as unstaged deletions in this working tree.
+        self.assertIn("m64.rs", self.cli_run("review-core", "--working", "--dry-run"))
+        self.cli_run("review-core", "not-a-ref", "--dry-run", code=2)
+
+    def test_verdict_bound_to_reviewer_and_digest(self):
+        self.stage(review.CORE[0])
+        self.git("commit", "-qm", "core")
+        args = SimpleNamespace(reviewer="codex", staged=False, working=False, head="HEAD", base=None, dry_run=False)
+        real_run = subprocess.run
+
+        def fake_run(cmd, **kwargs):
+            if cmd[0] == "git":
+                return real_run(cmd, **kwargs)
+            self.assertEqual(cmd[:4], ["codex", "exec", "-m", "gpt-6.3-astra"])
+            self.assertIn("read-only", cmd)
+            prompt = kwargs["input"]
+            self.assertIn("+synthetic change", prompt)
+            self.assertIn("False monotonicity", prompt)
+            output = next((line for line in prompt.splitlines() if line.startswith(verdict + " codex ")), "PASS")
+            return SimpleNamespace(returncode=0, stdout="1. a\n2. b\n3. c\n4. d\n" + output)
+
+        with patch.object(subprocess, "run", fake_run), redirect_stdout(io.StringIO()):
+            for verdict, code in (("PASS", 0), ("BLOCK", 1)):
+                self.assertEqual(review.review(self.root, args), code)
+            verdict = "INVALID"
+            with self.assertRaises(ValueError):
+                review.review(self.root, args)
+
+    def test_hook_preview_install_and_pushed_refs(self):
+        hook = self.root / ".git/hooks/pre-push"
+        preview = self.cli_run("install-hooks", "--dry-run")
+        self.assertIn("cargo test -p venturi --test core_purity -- --test-threads=2", preview)
+        self.assertIn("review-core", preview)
+        self.assertFalse(hook.exists())
+        self.cli_run("install-hooks")
+        self.assertTrue(os.access(hook, os.X_OK))
+        self.assertIn("already installed", self.cli_run("install-hooks"))
+        (self.root / "venturi").mkdir()
+        # Record both commands without executing either one.
+        for name in ("cargo", "python3"):
+            fake = self.root / name
+            fake.write_text(f"#!{sys.executable}\nimport sys\nwith open('calls', 'a') as f:\n"
+                            "    print(*sys.argv[1:], file=f)\n")
+            fake.chmod(0o755)
+        self.git("commit", "-qm", "local", "--allow-empty")
+        local = self.git("rev-parse", "HEAD")
+        self.git("commit", "-qm", "other head", "--allow-empty")
+        zero = "0" * len(local)
+        refs = (f"(delete) {zero} refs/heads/old {self.base}\n"
+                f"refs/heads/topic {local} refs/heads/topic {self.base}\n"
+                f"refs/heads/topic {local} refs/heads/new {zero}\n")
+        subprocess.run([hook, "origin"], cwd=self.root, text=True, input=refs, check=True,
+                       env=dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}"))
+        calls = (self.root / "venturi/calls").read_text().splitlines()
+        self.assertEqual(calls[1:], [f"tools/venturi_cli.py review-core {self.base} --head {local}"] * 2)
+        hook.write_text("owned by someone else")
+        self.cli_run("install-hooks", code=2)
+        self.assertEqual(hook.read_text(), "owned by someone else")
 
 
 if __name__ == "__main__":

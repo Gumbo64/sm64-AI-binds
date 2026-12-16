@@ -43,7 +43,9 @@ python3 tools/venturi_cli.py verify runs/<name>/best.m64 --rom jp --expect-stars
 
 ---
 
-## 2. All 18 Subcommands (Quick Reference)
+## 2. Command reference
+
+The daily loop and six verb groups make up the 14 primary commands. Existing top-level spellings still work.
 
 | Command | Purpose | Key Usage |
 |---|---|---|
@@ -55,16 +57,18 @@ python3 tools/venturi_cli.py verify runs/<name>/best.m64 --rom jp --expect-stars
 | `inspect` | Dump Mario state (`pos/vel/yaw/action/rng/gt/coins/stars`) + live objects | `venturi_cli.py inspect <f.m64> --frames F1,F2 --objects --radius 5000` |
 | `diff` | First divergence frame between two `.m64`s (works cross-ROM US vs JP) | `venturi_cli.py diff <a.m64> <b.m64> --rom jp` |
 | `audit-atlas` | Replay a reference `.m64` through `atlas_audit` (bucket loops, fallthrough) | `venturi_cli.py audit-atlas <atlas.json> <ref.m64>` |
-| `invariance` | Perturb RNG and/or `gGlobalTimer` at `--at` to test downstream stability | `venturi_cli.py invariance <f.m64> --at <F> --trials 20 --mode both` |
-| `export` | Export best cell from a run archive as a Frame-0 `.m64` and verify it | `venturi_cli.py export runs/<x>/run --stars <N> --out <out.m64>` |
-| `phases` | Per-visit phase breakdown (`exit / hub / sel / gp`) + selector-pad audit | `venturi_cli.py phases <f.m64> --rom jp` |
-| `handoff` | Check join signatures and verify donor continuation through next star | `venturi_cli.py handoff <prefix.m64> <donor.m64>` |
-| `rng-budget` | Compute forward `gRandomSeed16` call deficit between two checkpoints | `venturi_cli.py rng-budget <a.m64> <b.m64>` |
-| `slice` | Truncate `.m64` to first `N` inputs with canonical header (`--seed`) | `venturi_cli.py slice <in.m64> <N> <out.m64>` |
-| `rephase` | Apply input edits and rebalance neutral JP act-select pads | `venturi_cli.py rephase ...` |
-| `fix-header` | Rewrite `0x400`-byte `.m64` header for JP or US (inputs untouched) | `venturi_cli.py fix-header <f.m64> --rom jp` |
-| `plan-route` | Nested SCC Condensation DAG + reachable mod-64 phase shifts & reorderings | `venturi_cli.py plan-route ...` |
-| `viewer-url` | Print a live `sm64-viewer` playback URL for a `.m64` | `venturi_cli.py viewer-url <f.m64>` |
+| `m64` | `slice`, `fix-header`, `export`, `phases`, `viewer-url`, `convert-cam` | `venturi_cli.py m64 slice in.m64 --count 100 --out prefix.m64` |
+| `splice` | `handoff`, `rephase`, `auto`, `bench` | `venturi_cli.py splice handoff a.m64 b.m64 --at 100 --ref-at 105` |
+| `gate` | `invariance`, `rng-budget`, `census`, `map`, `plan-route`, `midlevel-0f` | `venturi_cli.py gate census run.m64 --visit V081 --rom jp --seeds 512` |
+| `vi` | `score`, `bench`, `self-test`, `proxy`, `lag-post` | `venturi_cli.py vi score --m64 run.m64 --rom us` |
+| `gpu` | `status`, `start`, `mitm`, `midlevel`, `basins`, `reorg`, `screen`, `stitch`, `db-ingest`, `db-solve`, `dag` | `venturi_cli.py gpu dag -- stats --rom jp` |
+| `archive` | `status`, `list`, `push`, `pull`, `sync-db`, `offload-old` | `venturi_cli.py archive status` |
+
+### Maintenance
+
+- `publish --dry-run` previews viewer updates.
+- `review-core [base] --dry-run` lists core changes in `base..HEAD` (default `master`) and the four review checks. Use `--staged` for the index or `--working` for all tracked edits since HEAD. Without `--dry-run` a core diff goes to the local `claude` or `codex` CLI via stdin. `--reviewer` selects one explicitly. A pass returns 0, a block returns 1 and review errors return 2.
+- `install-hooks --dry-run` previews the effective Git hook path and script. Omit `--dry-run` to install the pre-push hook. It runs the core purity test and reviews pushed commits. Linked worktrees normally share the same hook directory. Existing unmanaged hooks are protected.
 
 Run `python3 tools/venturi_cli.py <command> --help` for full flag details.
 
@@ -132,12 +136,12 @@ When launching isolated swarm workers (`tools/codex_sandbox_worker.sh`, `tools/c
 
 ---
 
-## 6. 0f Mid-Level RNG Manip & Class-C Absorption (`venturi_cli.py midlevel-0f`)
+## 6. 0f Mid-Level RNG Manip & Class-C Absorption (`venturi_cli.py gate midlevel-0f`)
 
-Use `venturi_cli.py midlevel-0f` (`tools/midlevel_0f.py`) whenever a spliced visit fails on a mid-level RNG/timer divergence (small Bomp push, coin scatter, `gt-1` drift, TTC random, `WDW:100c`) before throwing away the reference route:
+Use `venturi_cli.py gate midlevel-0f` (`tools/midlevel_0f.py`) whenever a spliced visit fails on a mid-level RNG/timer divergence (small Bomp push, coin scatter, `gt-1` drift, TTC random, `WDW:100c`) before throwing away the reference route:
 
-- `venturi_cli.py midlevel-0f mine FILE --rom <jp|us> --from F0 --to F1 [--eval-at F2] [--modes stick1,wiggle2,cam] --out bank.json`
-- `venturi_cli.py midlevel-0f solve --bank bank.json --target-rng 0xHEX[,...] [--target-json basin.json] --out fixed.m64`
-- `venturi_cli.py midlevel-0f absorb BROKEN.m64 --ref REF.m64 --rom <jp|us> --at F_DIV --offset DGT [--window 100 --check-to F_END] --out fixed.m64`
+- `venturi_cli.py gate midlevel-0f mine FILE --rom <jp|us> --from F0 --to F1 [--eval-at F2] [--modes stick1,wiggle2,cam] --out bank.json`
+- `venturi_cli.py gate midlevel-0f solve --bank bank.json --target-rng 0xHEX[,...] [--target-json basin.json] --out fixed.m64`
+- `venturi_cli.py gate midlevel-0f absorb BROKEN.m64 --ref REF.m64 --rom <jp|us> --at F_DIV --offset DGT [--window 100 --check-to F_END] --out fixed.m64`
 
 Every exported `.m64` preserves the canonical `0x400` header, enforces `camera_selection_flags` (`cf & 4`) safety by default, uses zero RAM edits, and must still pass Frame-0 `venturi_cli.py verify`.

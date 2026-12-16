@@ -3,15 +3,20 @@
 import ctypes
 import math
 import os
+import sys
 import struct
 from sm64_binds import SM64GameGenerator, GamePad
 
 # ---------------------------------------------------------------------------
 # Paths & ROMs
 # ---------------------------------------------------------------------------
-BASE_DIR = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
-US_ROM = "/workspaces/sm64-combined/sm64-AI-binds/baserom.us.z64"
-JP_ROM = "/workspaces/sm64-combined/baserom.jp.z64"
+TOOLS_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if TOOLS_DIR not in sys.path:
+    sys.path.insert(0, TOOLS_DIR)
+from venturi_lib import m64
+from venturi_lib.roms import JP_ROM, US_ROM
+
+BASE_DIR = os.path.dirname(TOOLS_DIR)
 US_M64 = "/workspaces/sm64-combined/sm64-binds/tas/tasvideos-7310M-120star.m64"
 ROUTE_JSON = os.path.join(BASE_DIR, "docs/star120_7310m_route.json")
 OUT_DIR = os.path.join(BASE_DIR, "tools/jp_port")
@@ -454,37 +459,11 @@ def scan_jp_objects(sj, behaviors=None, star_or_key_only=False):
 # .m64 I/O
 # ---------------------------------------------------------------------------
 def load_m64(path):
-    raw = open(path, "rb").read()
-    hdr = raw[:1024]
-    body = raw[1024:]
-    pads = [GamePad(*struct.unpack_from(">Hbb", body, i * 4)) for i in range(len(body) // 4)]
-    return hdr, pads
+    return m64.read_m64(path, strict=False, pad_factory=GamePad)
 
 
 def save_m64(path, template_hdr, pads, *, rom="jp"):
-    if template_hdr and len(template_hdr) >= 1024:
-        hdr = bytearray(template_hdr[:1024])
-    else:
-        hdr = bytearray(1024)
-        hdr[0:4] = b"M64\x1a"
-        struct.pack_into("<I", hdr, 4, 3)
-        hdr[0x15] = 1
-        hdr[0x1C] = 2
-        struct.pack_into("<I", hdr, 0x20, 1)
-        hdr[0xC4:0xC4 + 14] = b"SUPER MARIO 64"
-    n = len(pads)
-    struct.pack_into("<I", hdr, 0x0C, n * 2)
-    struct.pack_into("<I", hdr, 0x18, n)
-    crc, country = {"jp": (0x4EAA3D0E, 0x004A), "us": (0x635A2BFF, 0x0045)}[rom]
-    struct.pack_into("<I", hdr, 0xE4, crc)
-    struct.pack_into("<H", hdr, 0xE8, country)
-    body = b"".join(struct.pack(">Hbb", p.button & 0xFFFF, p.stick_x, p.stick_y) for p in pads)
-    parent = os.path.dirname(path)
-    if parent:
-        os.makedirs(parent, exist_ok=True)
-    with open(path, "wb") as fp:
-        fp.write(hdr)
-        fp.write(body)
+    m64.write_m64(path, template_hdr, pads_to_tuples(pads), rom=rom)
 
 
 def pads_to_tuples(pads):

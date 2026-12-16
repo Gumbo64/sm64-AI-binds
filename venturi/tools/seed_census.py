@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Seed-wide divergence census (`venturi_cli.py seed-census`).
+"""Seed-wide divergence census (`venturi_cli.py gate census`).
 
 DIAGNOSTIC + DAG-INDEXING ONLY (never a result, never a searcher): savestate the
 movie at a window entry frame, poke `gRandomSeed16` (and optionally
@@ -26,10 +26,10 @@ edge + the census summary into `runs/gpu_gates/dag_<rom>.sqlite`
 `.pack` bytes).
 
 examples:
-  venturi_cli.py seed-census MOVIE.m64 --rom jp --visit V082                # 512-seed triage
-  venturi_cli.py seed-census MOVIE.m64 --rom jp --visit V082 --seeds all --gt-mods 0,-1 \\
+  venturi_cli.py gate census MOVIE.m64 --rom jp --visit V082                # 512-seed triage
+  venturi_cli.py gate census MOVIE.m64 --rom jp --visit V082 --seeds all --gt-mods 0,-1 \\
       --out runs/census_v082.json --ingest-dag
-  venturi_cli.py seed-census MOVIE.m64 --rom us --from 104008 --to 104668 --seeds 2048 --exit-tol 5
+  venturi_cli.py gate census MOVIE.m64 --rom us --from 104008 --to 104668 --seeds 2048 --exit-tol 5
 """
 from __future__ import annotations
 
@@ -51,6 +51,9 @@ BASE_DIR = os.path.dirname(THIS_DIR)
 for _d in (THIS_DIR, os.path.join(THIS_DIR, "jp_port"), os.path.join(THIS_DIR, "gpu_matrix")):
     if _d not in sys.path:
         sys.path.insert(0, _d)
+
+from venturi_lib.commands import ConsistentValue
+from venturi_lib import visits
 
 HUB_LEVELS = {6, 16, 26}
 POS_EPS = 0.1
@@ -201,18 +204,11 @@ def behavior_name(rom: str, bhv: int) -> str:
 
 def resolve_visit(rom: str, pads: Sequence[Any], visit: str) -> Dict[str, Any]:
     """Stop the shared Segment DB boundary iterator at the requested exit."""
-    from segment_db import iter_boundaries
     want = int(visit.upper().lstrip("V"))
-    g, s = _new_game(rom)
-    boundaries = iter_boundaries(g, s, pads)
-    b0 = next(boundaries)
     count = 0
-    for b1 in boundaries:
+    for item in visits.visits(*_new_game(rom), pads):
         if count == want:
-            return {"visit_id": f"V{want:03d}", "idx": want, "from": b0["frame"], "to": b1["frame"],
-                    "course_level": b1["course_visited"] or b1["level"], "course_entry_f": b1["course_entry_f"],
-                    "entry_state": b0, "exit_state": b1}
-        b0 = b1
+            return item
         count += 1
     raise ValueError(f"{visit}: movie has only {count} visits")
 
@@ -226,13 +222,17 @@ _G: Dict[str, Any] = {}
 
 def _ref_traj(rom: str, m64: str, E: int, X: int, tol: int) -> Dict[str, Any]:
     jc = _jc()
-    save_snap, _ = _snap_api()
     _, pads = jc.load_m64(m64)
-    if X + tol > len(pads):
-        tol = max(0, len(pads) - X)
     g, s = _new_game(rom)
     for x in pads[:E]:
         g.step_game(x)
+    return dict(reference_payload(g, s, pads, E, X, tol), pads=pads, g=g, s=s)
+
+
+def reference_payload(g, s, pads, E, X, tol):
+    """Build a serializable worker payload from frame E and leave the cursor at X."""
+    save_snap, load_snap = _snap_api()
+    tol = min(tol, max(0, len(pads) - X))
     snap = save_snap(g)
     rng0, gt0, cf0 = int(s.rng), int(s.gt), int(s.camera_selection_flags)
     entry_zone = (int(s.level), int(s.area), int(s.stars))
@@ -242,7 +242,7 @@ def _ref_traj(rom: str, m64: str, E: int, X: int, tol: int) -> Dict[str, Any]:
     course_entry_f = E if course_level is not None else None
     entry_mode = entry_mode_of(s) if course_level is not None else None
     course_entry_rng = int(s.rng) if course_level is not None else None
-    for f in range(E, X + tol):
+    for f in range(E, X):
         g.step_game(pads[f])
         tr.append((s.pos, s.action, s.coins, s.stars))
         zones.append((s.level, s.area))
@@ -257,11 +257,12 @@ def _ref_traj(rom: str, m64: str, E: int, X: int, tol: int) -> Dict[str, Any]:
         if zones[i] != ez:
             arr = E + i + 2
             break
-    # re-run to grab exact exit state at X
-    _, load_snap = _snap_api()
-    load_snap(g, snap)
-    for f in range(E, X):
-        g.step_game(pads[f])
+    if tol:
+        exit_snap = save_snap(g)
+        for f in range(X, X + tol):
+            g.step_game(pads[f])
+            tr.append((s.pos, s.action, s.coins, s.stars))
+        load_snap(g, exit_snap)
     sf, cs = _save_bits(s)
     ref = {"stars": int(s.stars), "save_flags": sf, "course_stars": cs, "coins": int(s.coins),
            "exit_level": ez[0], "exit_area": ez[1], "exit_frame": arr, "exit_rng": int(s.rng),
@@ -270,7 +271,7 @@ def _ref_traj(rom: str, m64: str, E: int, X: int, tol: int) -> Dict[str, Any]:
                entry_mode=entry_mode if entry_mode is not None else 0)
     if course_level == LEVEL_TTC:
         ref["ttc_speed"] = entry_mode
-    return {"snap": snap, "rng0": rng0, "gt0": gt0, "cf0": cf0, "entry_zone": entry_zone, "tr": tr, "pads": pads, "g": g, "s": s,
+    return {"snap": snap, "rng0": rng0, "gt0": gt0, "cf0": cf0, "entry_zone": entry_zone, "tr": tr, "abort_coins": 0, "abort_frames": 0,
             "ref": ref, "E": E, "X": X, "tol": tol}
 
 
@@ -283,11 +284,22 @@ def _init_worker(rom: str, m64: str, E: int, X: int, tol: int, abort_coins: int,
 def _init_from_payload(rom: str, m64: str, payload: Dict[str, Any]) -> None:
     """Worker init: fresh game + the parent's entry savestate (no prefix replay per worker)."""
     jc = _jc()
-    _G.clear()
-    _G.update(payload)
     _, pads = jc.load_m64(m64)
-    g, s = _new_game(rom)
-    _G.update(pads=pads, g=g, s=s)
+    bind_worker(payload, *_new_game(rom), pads)
+
+
+def bind_worker(payload, g, s, pads):
+    _G.clear()
+    _G.update(payload, g=g, s=s, pads=pads)
+
+
+def worker_state():
+    return _G
+
+
+def worker_payload(visit):
+    visits.mark_exit(_G["ref"], visit.get("exit_state") if visit else None)
+    return {k: v for k, v in _G.items() if k not in ("g", "s", "pads")}
 
 
 def _worker_ref() -> Dict[str, Any]:
@@ -313,10 +325,6 @@ def run_one(job: Tuple[int, ...]) -> Dict[str, Any]:
     x_state = None
     aborted = None
     ab_c, ab_f = G["abort_coins"], G["abort_frames"]
-    actionable = ref.get("actionable", False)
-    grand_star = ref.get("grand_star", False)
-    if actionable:
-        from segment_db import is_hub_actionable
     ref_course = ref.get("course_level")
     pin = force_mode is not None and ref_course in (LEVEL_TTC, LEVEL_WDW)
     lv0 = int(s.level)
@@ -351,14 +359,8 @@ def run_one(job: Tuple[int, ...]) -> Dict[str, Any]:
         if act in DEATH_ACTS:
             died = True
         zone = (s.level, s.area)
-        if zone != prev_zone:
-            arr = f + 1 if not (actionable or grand_star) and zone == ez else None
-            prev_zone = zone
-        if arr is None and zone == ez:
-            if actionable and e_mode is not None and is_hub_actionable(s):
-                arr = f + 1
-            elif grand_star and act == 0x1909 and zone == (34, 1):
-                arr = f + 1
+        arr = visits.arrival(ref, s, f + 1, e_mode is not None, prev_zone, arr)
+        prev_zone = zone
         if f + 1 == X:
             sf, cs = _save_bits(s)
             x_state = (int(s.stars), sf, cs, int(s.coins), zone, int(s.rng), int(s.gt), int(s.camera_selection_flags))
@@ -526,12 +528,7 @@ def census(m64: str, rom: str, E: int, X: int, seeds: Sequence[int], gt_mods: Se
     _init_worker(rom, m64, E, X, tol, abort_coins, abort_frames)  # ONE prefix replay (parent)
     G = _worker_ref()
     tol = G["tol"]
-    if visit and visit["exit_state"]["kind"] == "castle_actionable":
-        G["ref"].update(actionable=True, exit_frame=X)
-    elif visit and visit["exit_state"]["grand_star_f"] is not None:
-        G["ref"].update(grand_star=True, exit_frame=visit["exit_state"]["grand_star_f"])
-    payload = {k: _G[k] for k in ("snap", "rng0", "gt0", "cf0", "entry_zone", "tr", "ref", "E", "X", "tol",
-                                  "abort_coins", "abort_frames")}
+    payload = worker_payload(visit)
     with ctx.Pool(workers, initializer=_init_from_payload, initargs=(rom, m64, payload)) as pool:
         cs = max(1, min(64, len(jobs) // (workers * 8) or 1))
         for i, r in enumerate(pool.imap_unordered(run_one, jobs, chunksize=cs)):
@@ -653,7 +650,7 @@ def ingest_dag(json_path: str, rom: str, gates_dir: Optional[str]) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog="venturi_cli.py seed-census", description=__doc__.split("\n\n")[0],
+    ap = argparse.ArgumentParser(prog="venturi_cli.py gate census", description=__doc__.split("\n\n")[0],
                                  epilog="\n\n".join(__doc__.split("\n\n")[1:]),
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("m64", help="reference movie (.m64); its inputs are replayed unchanged")
@@ -663,7 +660,7 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--from", dest="frm", type=int, help="window entry frame F_entry (state after F inputs)")
     ap.add_argument("--to", type=int, help="window exit frame F_exit (with --from)")
     ap.add_argument("--seeds", default="512", help="N evenly-spaced seeds, 'all' (65536), list:0x1,0x2 or a file (default 512)")
-    ap.add_argument("--gt-mods", default="0", help="gGlobalTimer deltas csv (e.g. 0,-1,-4), range:a:b, or all64 (default 0)")
+    ap.add_argument("--gt-mods", "--gt-deltas", action=ConsistentValue, default="0", help="gGlobalTimer deltas csv (e.g. 0,-1,-4), range:a:b, or all64 (default 0)")
     ap.add_argument("--workers", type=int, default=min(8, os.cpu_count() or 1))
     ap.add_argument("--exit-tol", type=int, default=0, help="allowed |exit arrival - ref| frames (default 0 = exact)")
     ap.add_argument("--early-abort-coins", type=int, default=0,

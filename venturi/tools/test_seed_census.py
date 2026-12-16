@@ -66,7 +66,8 @@ class TestParsing(unittest.TestCase):
         for flag in ("--visit", "--seeds", "--gt-mods", "--top-divs", "--ingest-dag", "--exit-tol"):
             self.assertIn(flag, out.stdout)
         top = subprocess.run([sys.executable, CLI, "--help"], capture_output=True, text=True)
-        self.assertIn("seed-census", top.stdout)
+        self.assertIn("census", top.stdout)
+        self.assertNotIn("seed-census", top.stdout)
         dag = subprocess.run([sys.executable, DAG, "ingest-census", "--help"], capture_output=True, text=True)
         self.assertEqual(dag.returncode, 0, dag.stderr)
         self.assertIn("--json", dag.stdout)
