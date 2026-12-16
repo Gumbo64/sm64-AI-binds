@@ -33,7 +33,7 @@ const BAIT_STAND: usize = 30;
 const FETCH: f32 = 1200.;
 const FETCH_DY: f32 = 150.;
 /// Radius of a push: 117 enlarged, 65 plain (97 from Mario's centre, and held
-/// 100 away, so a plain one never pushes).
+/// 100 away, so a plain one never pushes). King Bob-omb is exactly 100.
 const ENLARGED: f32 = 100.;
 /// The shove a frame: 117 + 37 - 5 - 100.
 pub(super) const PUSH: f32 = 49.;
@@ -42,7 +42,7 @@ pub(super) const PUSH: f32 = 49.;
 const CLIMB_HORIZON: usize = 190;
 
 /// From SSL's entry: the saddle between the two dunes, the valley floor, the
-/// side and top of the pyramid's south ramp, the east edge of the trough in
+/// side and top of the pyramid's south ramp, the west edge of the trough in
 /// its platform (pushcarry's throw), then the alcove up the face.
 const PYRAMID_PATH: &[[f32; 3]] = &[
     [950., 130., 5450.],
@@ -51,7 +51,7 @@ const PYRAMID_PATH: &[[f32; 3]] = &[
     [-1300., 0., 2560.],
     [-1890., 0., 2080.],
     [-1970., 90., 1700.],
-    [-1885., 256., 450.],
+    [-2221., 256., 450.],
     [-1960., 1103., -590.],
 ];
 /// Turns of that line by frame from the hold, (until, x, y, buttons): over the
@@ -61,13 +61,13 @@ const PYRAMID_PATH: &[[f32; 3]] = &[
 const PYRAMID_LINES: [&[(u8, i8, i8, u16)]; 2] = [
     &[
         (29, -39, 0, 0), (37, 30, 0, A), (45, 90, 0, A), (56, -30, 0, A), (75, -40, 0, A), (88, -43, 0, 0),
-        (100, -112, 0, 0), (101, -112, 60, 0), (115, -40, 60, 0), (120, 30, 60, 0), (124, 64, 0, 0),
-        (130, 56, 0, 0), (138, 75, 0, 0), (141, 100, 0, 0), (190, -127, 0, 0),
+        (101, -90, 0, 0), (104, 0, 90, 0), (112, 80, 90, 0), (115, 40, 90, 0), (124, -60, 90, 0),
+        (190, 0, 0, 0),
     ],
     &[
-        (29, -39, 0, 0), (37, 30, 0, A), (45, 90, 0, A), (56, -30, 0, A), (75, -40, 0, A), (88, -44, 0, 0),
-        (100, -110, 0, 0), (101, -110, 60, 0), (115, -40, 60, 0), (120, 90, 60, 0), (124, 64, 0, 0),
-        (130, 56, 0, 0), (138, 75, 0, 0), (141, 100, 0, 0), (190, -127, 0, 0),
+        (29, -39, 0, 0), (37, 30, 0, A), (45, 90, 0, A), (56, -30, 0, A), (75, -40, 0, A), (88, -43, 0, 0),
+        (101, -112, 0, 0), (104, 0, 90, 0), (110, 80, 90, 0), (115, 40, 90, 0), (124, -80, 90, 0),
+        (190, 0, 0, 0),
     ],
 ];
 /// Where the static collision has no floor within a step of walkable ground,

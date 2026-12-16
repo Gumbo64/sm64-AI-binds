@@ -5,7 +5,7 @@
 //! adds to it: hold jumps with the stick back (16 u/f, uncapped losses above),
 //! and slides down dunes (70 u/f and more). So the rule keeps his back to the
 //! next point: idle turns at once, air only drifts sideways.
-use obrrt_core::buttons::{A_BUTTON as A, B_BUTTON as B};
+use obrrt_core::buttons::{A_BUTTON as A, B_BUTTON as B, Z_TRIG as Z};
 use obrrt_core::layout::ACT_FLAG_AIR;
 use obrrt_core::{GamePad, St};
 
@@ -25,12 +25,24 @@ const ACT_HOLD_BUTT_SLIDE_AIR: u32 = 0x0100_08A2;
 const ACT_AIR_THROW: u32 = 0x8300_08AB;
 const ACT_AIR_THROW_LAND: u32 = 0x8000_0A36;
 const ACT_BUTT_SLIDE: u32 = 0x0084_0452;
+const ACT_JUMP: u32 = 0x0300_0880;
 /// Sliding slower than this, a jump that lands at once still gains: it sheds a
 /// quarter of the speed that fights the shove.
 const CLIMB: f32 = 40.;
 
 /// ... and this far under the end: nearer, the lip already holds him.
 const SHED: f32 = 270.;
+
+/// The lip wall at the top of the face (z -255, y 1024 to 1103) ends at this x.
+const LIP: f32 = -1919.;
+/// The shove's wall check reads 60 above him, so from here the wall stops it.
+const LIP_Y: f32 = 964.;
+/// Speed up the hover east of the wall must reach before the jump: it keeps
+/// 80%, and only what exceeds the shove carries him back off the face.
+const LIP_FV: f32 = 66.;
+/// Up the face he heads for this x, and from this height on for the wall's end.
+const LANE: f32 = -1925.;
+const LANE_TOP: f32 = 900.;
 
 /// The hop off the brink starts this far before the drop.
 const BRINK: f32 = 80.;
@@ -65,10 +77,24 @@ fn hands_free(s: &St) -> bool {
     )
 }
 
+/// The slide up the face: the facing to hold in degrees, 0 with his back to the
+/// pyramid. First across to the lane, easing off in time to straighten out
+/// (a young slide turns 2.8 degrees a frame). At the top, west of `LIP` after
+/// the shove the wall throws him back down, so it keeps the shoved x `margin`
+/// east of there until he is fast enough to jump.
+fn lane(s: &St, yaw: f32, margin: f32) -> f32 {
+    if s.pos[1] < LANE_TOP {
+        (0.3 * (s.pos[0] - 0.05 * yaw * yaw.abs() - LANE)).clamp(-50., 50.)
+    } else {
+        ((s.pos[0] - LIP - margin) / PUSH).clamp(-0.5, 0.6).asin().to_degrees()
+    }
+}
+
 /// Hands free, every action may jump and slide: up the face on the shove, with
-/// a jump at once wherever the slide has grown fast enough to fight it. The
-/// genome's stick x turns the slide up to 90 degrees, its A keeps a slide going
-/// and its B jumps out of a fast one.
+/// a jump at once wherever the slide has grown fast enough to fight it, along
+/// the lane to the lip, off the lip wall and back over it in a ground pound.
+/// The genome's stick x turns the slide up to 90 degrees, its A keeps a slide
+/// going and its B jumps out of a fast one; in the jump its A cuts the rise.
 fn climb(end: [f32; 3], s: &St, a_last: bool, g: GamePad) -> GamePad {
     let toward = yaw_to(s.pos, end) + g.stick_x as i32 * 0x4000 / 127;
     let pad = |b: u16| {
@@ -76,11 +102,33 @@ fn climb(end: [f32; 3], s: &St, a_last: bool, g: GamePad) -> GamePad {
         GamePad::new(b, x, y)
     };
     let cut = g.button & A != 0;
+    let yaw = s.yaw as f32 * 180. / 32768.;
+    if s.action == ACT_JUMP && s.pos[1] > LIP_Y {
+        // The pound rises 110 on 15 shoves and then drops: pressed here, it
+        // ends behind the alcove's back wall.
+        let z = s.pos[2] - 15. * PUSH * yaw.to_radians().cos();
+        if (-637. ..-591.).contains(&z) && (1142. ..1165.).contains(&s.pos[1]) {
+            return GamePad::new(Z, 0, 0);
+        }
+        let (x, y) = stick_tilt(s, s.yaw as i32 + g.stick_x as i32 * 0x4000 / 127, 127.);
+        return GamePad::new(if cut { 0 } else { A }, x, y);
+    }
+    if matches!(s.action, ACT_BUTT_SLIDE | 0x0400_0470 | 0x0400_0471) {
+        // Once the speed is there, let the shove swing him behind the wall.
+        let fast = s.forward_vel >= LIP_FV;
+        let err = ((lane(s, yaw, if fast { -4. } else { 1. }) - yaw) * 6.).clamp(-70., 70.);
+        let turn = (err * 32768. / 180.) as i32;
+        let up = s.pos[1] < LANE_TOP;
+        let to = if up { s.yaw as i32 + 0x8000 - turn } else { s.yaw as i32 + turn };
+        let (x, y) = stick_tilt(s, to + g.stick_x as i32 * 0x4000 / 127, 127.);
+        let clipped = s.pos[1] >= LIP_Y && s.pos[0] - PUSH * yaw.to_radians().sin() < LIP;
+        let jump = g.button & B != 0 || !cut && (fast && clipped || s.forward_vel < CLIMB && s.pos[1] < end[1] - SHED);
+        let ready = s.action == ACT_BUTT_SLIDE && s.action_timer >= 5 && !a_last;
+        return GamePad::new(if ready && jump { A } else { 0 }, x, y);
+    }
     match s.action {
         // Off the landing he must drift in under the face past the drop.
         ACT_AIR_THROW | ACT_AIR_THROW_LAND => pad(A),
-        ACT_BUTT_SLIDE if s.action_timer < 5 || a_last => pad(0),
-        ACT_BUTT_SLIDE => pad(if g.button & B != 0 || s.forward_vel < CLIMB && s.pos[1] < end[1] - SHED && !cut { A } else { 0 }),
         _ if s.action & ACT_FLAG_AIR != 0 => pad(0),
         _ => pad(if a_last || cut { 0 } else { A }),
     }
@@ -223,6 +271,23 @@ mod tests {
         assert_eq!(buttons(&s, GamePad::new(B, 0, 0)), A);
         s.action_timer = 4;
         assert_eq!(buttons(&s, GamePad::new(B, 0, 0)), 0, "the slide reads no jump yet");
+        // At the lip: only fast, high enough, and shoved behind the wall.
+        (s.pos, s.action_timer, s.forward_vel) = ([-1920., 966., -198.], 5, 67.);
+        assert_eq!(buttons(&s, AHEAD), A);
+        for i in 0..3 {
+            let mut t = s.clone();
+            match i {
+                0 => t.pos[0] = -1918.,
+                1 => t.pos[1] = 960.,
+                _ => t.forward_vel = 60.,
+            }
+            assert_eq!(buttons(&t, AHEAD), 0, "{i}");
+        }
+        s.action = ACT_JUMP;
+        s.pos = [-1937., 1146., 102.];
+        assert_eq!(buttons(&s, AHEAD), Z);
+        s.pos[2] = 60.;
+        assert_eq!(buttons(&s, AHEAD), A);
         for hold in [ACT_HOLD_JUMP, ACT_HOLD_BUTT_SLIDE, ACT_HOLD_FREEFALL_LAND] {
             assert!(!hands_free(&at(hold, [0.; 3])));
         }

@@ -234,7 +234,7 @@ fn v135_ssl_entries_grow_the_bobomb_and_climb_with_it() -> anyhow::Result<()> {
             }
         }
         println!("f{start}: held +{}, thrown c+{thrown:?}, y {top} by c+{n} at {:?}", from.frame as usize - start - n, from.pos);
-        assert!(thrown.is_some_and(|f| f <= 121) && top > 930., "{thrown:?} {top}");
+        assert!(thrown.is_some_and(|f| f <= 121) && top >= 964., "{thrown:?} {top}");
         game.load_state(&entry)?;
     }
     Ok(())
