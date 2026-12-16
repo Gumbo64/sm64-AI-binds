@@ -212,56 +212,63 @@ fn play_seeds(
     Ok(ends)
 }
 
+/// Both SSL visits enter in the same state, so one set of seed lines must grow
+/// the Bob-omb from either and carry it up the pyramid, hands free before the
+/// fuse makes a hold action drop it (about 121 frames into the carry).
 #[test]
 #[ignore = "requires the US ROM and VENTURI_DSG_FIXTURES containing v135"]
-fn v135_ssl_entry_grows_and_carries_the_bobomb() -> anyhow::Result<()> {
+fn v135_ssl_entries_grow_the_bobomb_and_climb_with_it() -> anyhow::Result<()> {
+    use obrrt_core::{Generator, buttons::B_BUTTON};
     let dir = std::path::PathBuf::from(std::env::var("VENTURI_DSG_FIXTURES")?);
     let generator = obrrt_core::version::generator_from_bytes(crate::run::rom()?)?;
     let file = dir.join("us_v135_cf4_120star_128778_nosave_FRAMES_WR.m64");
     let pads = crate::util::load_m64(file.to_str().unwrap())?;
-    let mut game = generator.create_game()?;
-    let start = 68577;
-    for &pad in &pads[..start] {
-        game.step_game(pad)?;
-    }
-    let mut s = obrrt_core::read_state(&game, start as u32, true);
-    let mut save = game.save_state();
-    let offered = |s: &St, kind: &str| {
-        use obrrt_core::Generator;
-        use rand::SeedableRng;
-        let mut rng = rand::rngs::SmallRng::seed_from_u64(1);
+    let offered = |s: &St, kind: &str, end: &str| {
+        let mut rng = <rand::rngs::SmallRng as rand::SeedableRng>::seed_from_u64(1);
         obrrt_objectives::Registry
             .generate(s, &mut rng)
             .into_iter()
-            .filter(|o| o.kind() == kind && o.base_criteria(s))
-            .collect::<Vec<_>>()
+            .find(|o| o.kind() == kind && o.key().contains("(8, 1) (8, 1)") && o.key().ends_with(end) && o.base_criteria(s))
+            .unwrap_or_else(|| panic!("no {kind} {end}"))
     };
-    let grow = offered(&s, "Tech::GrowHeldBobomb");
-    assert!(!grow.is_empty());
-    let mut locked = None;
-    for o in &grow {
-        for (n, eta, end, inputs) in play_seeds(&mut game, &save, &s, o.as_ref(), 130)? {
-            println!("grow {} +{n} eta {eta:.1} r{} {:?} {:#x}", o.key(), end.held_radius, end.pos, end.action);
-            if eta == 0. && locked.as_ref().is_none_or(|(m, _, _)| n < *m) {
-                locked = Some((n, end, inputs));
+    let mut game = generator.create_game()?;
+    let mut at = 0;
+    for start in [68577, 73887] {
+        for &pad in &pads[at..start] {
+            game.step_game(pad)?;
+        }
+        at = start;
+        let entry = game.save_state();
+        let s = obrrt_core::read_state(&game, start as u32, true);
+        let bait = offered(&s, "Tech::GrowHeldBobomb", "Bait");
+        let (n, eta, _, inputs) = play_seeds(&mut game, &entry, &s, bait.as_ref(), 75)?.swap_remove(0);
+        assert_eq!((eta, n), (0., 54), "f{start}");
+        game.load_state(&entry)?;
+        for pad in inputs {
+            game.step_game(pad)?;
+        }
+        let s = obrrt_core::read_state(&game, (start + n) as u32, true);
+        assert_eq!(s.held_radius, 117.);
+        let save = game.save_state();
+        let carry = offered(&s, "Tech::HeldCarryStar", "true)");
+        assert!(carry.ga_budget().unwrap().horizon >= 190);
+        let (k, _, _, inputs) = play_seeds(&mut game, &save, &s, carry.as_ref(), 190)?.swap_remove(0);
+        game.load_state(&save)?;
+        let (mut thrown, mut top) = (None, f32::MIN);
+        for (i, pad) in inputs.into_iter().enumerate() {
+            game.step_game(pad)?;
+            let t = obrrt_core::read_state(&game, 0, false);
+            assert!(t.holding && t.held_radius == 117., "f{start} c+{}", i + 1);
+            if pad.button & B_BUTTON != 0 {
+                thrown = thrown.or(Some(i + 1));
+            }
+            if i > 125 {
+                top = top.max(t.pos[1]);
             }
         }
+        println!("f{start}: held +{n}, thrown c+{thrown:?}, y {top} by c+{k}");
+        assert!(thrown.is_some_and(|f| f <= 121) && top > 930., "{thrown:?} {top}");
+        game.load_state(&entry)?;
     }
-    let (n, _, inputs) = locked.expect("no seed line regrabs the enlarged Bob-omb");
-    game.load_state(&save)?;
-    for pad in inputs {
-        game.step_game(pad)?;
-    }
-    s = obrrt_core::read_state(&game, (start + n) as u32, true);
-    save = game.save_state();
-    assert!(s.held_radius >= 100.);
-    let mut moved = 0f32;
-    for o in offered(&s, "Tech::HeldCarryStar") {
-        for (k, eta, end, _) in play_seeds(&mut game, &save, &s, o.as_ref(), 180)? {
-            println!("carry {} +{k} eta {eta:.1} {:?} {:#x}", o.key(), end.pos, end.action);
-            moved = moved.max(s.hdist(end.pos));
-        }
-    }
-    assert!(moved > 1000., "carry moved {moved}");
     Ok(())
 }

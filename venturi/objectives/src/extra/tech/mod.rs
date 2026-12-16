@@ -65,6 +65,8 @@ pub mod pausebuf;
 pub mod pause_dir;
 mod fastexit;
 mod death_exit;
+mod chasegrow;
+mod pushcarry;
 pub mod waterwarp;
 pub mod freesetup;
 pub mod safeland;

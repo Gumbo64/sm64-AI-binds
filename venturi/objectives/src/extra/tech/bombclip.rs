@@ -376,13 +376,13 @@ pub fn push_trace(s: &St) -> bool {
 }
 
 /// SM64 yaw of the direction from `a` to `b`.
-fn yaw_to(a: [f32; 3], b: [f32; 3]) -> i32 {
+pub(super) fn yaw_to(a: [f32; 3], b: [f32; 3]) -> i32 {
     ((b[0] - a[0]).atan2(b[2] - a[2]) * 32768.0 / std::f32::consts::PI) as i32
 }
 
 /// The raw stick that points intendedYaw along `yaw` at `tilt`
 /// (camera-relative, with adjust_analog_stick's 6 added back; as blj.rs).
-fn stick_tilt(s: &St, yaw: i32, tilt: f32) -> (i8, i8) {
+pub(super) fn stick_tilt(s: &St, yaw: i32, tilt: f32) -> (i8, i8) {
     let rel = (yaw - s.cam_yaw as i32) as f32 * std::f32::consts::TAU / 65536.0;
     let t = tilt - 6.0;
     let raw = |v: f32| if v.abs() < 0.5 { 0 } else { (v + 6.0 * v.signum()).round().clamp(-127.0, 127.0) as i8 };
@@ -401,7 +401,7 @@ fn turn(g: GamePad) -> i32 {
     g.stick_x as i32 * 0x2000 / 127
 }
 
-fn yaw_err(s: &St, yaw: i32) -> u16 {
+pub(super) fn yaw_err(s: &St, yaw: i32) -> u16 {
     ((s.yaw as i32 - yaw) as i16).unsigned_abs()
 }
 

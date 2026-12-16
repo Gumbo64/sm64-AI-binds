@@ -15,6 +15,7 @@ use obrrt_core::layout::{ACT_FLAG_AIR, INTERACT_STAR_OR_KEY};
 use obrrt_core::{DenseKeep, Eta, GaBudget, GamePad, Mem, Obj, ObjId, Objective, PadOverlay, St};
 
 use super::bombclip::{self, Wall, fetchable, is_bobomb};
+use super::{chasegrow, pushcarry};
 use crate::moves::{camera_stick, slide::ACT_HOLD_BUTT_SLIDE, stick_dir};
 use crate::star::{spawning, star_of};
 
@@ -23,6 +24,11 @@ const APPROACH: f32 = 1800.;
 const HORIZON: usize = 45;
 /// Fetch, air throw, flight and regrab (bombclip's SETUP_FRAMES plus the walk).
 const GROW_HORIZON: usize = 110;
+/// Run to the Bob-omb's range, its chase into the box, and the punch.
+const BAIT_HORIZON: usize = 75;
+/// It lights about here from SSL's entry.
+const BAIT_LIT: usize = 24;
+const BAIT_STAND: usize = 30;
 /// bombclip's fetch rule steers to Bob-ombs this near, on Mario's level.
 const FETCH: f32 = 1200.;
 const FETCH_DY: f32 = 150.;
@@ -30,14 +36,48 @@ const FETCH_DY: f32 = 150.;
 /// 100 away, so a plain one never pushes).
 const ENLARGED: f32 = 100.;
 /// The shove a frame: 117 + 37 - 5 - 100.
-const PUSH: f32 = 49.;
+pub(super) const PUSH: f32 = 49.;
 
+/// Carrying a Bob-omb from SSL's entry up the pyramid's face.
+const CLIMB_HORIZON: usize = 190;
+
+/// From SSL's entry: the saddle between the two dunes, the valley floor, the
+/// side and top of the pyramid's south ramp, the east edge of the trough in
+/// its platform (pushcarry's throw), then the alcove up the face.
+const PYRAMID_PATH: &[[f32; 3]] = &[
+    [950., 130., 5450.],
+    [560., 290., 5200.],
+    [290., 100., 4580.],
+    [-1300., 0., 2560.],
+    [-1890., 0., 2080.],
+    [-1970., 90., 1700.],
+    [-1885., 256., 450.],
+    [-1960., 1103., -590.],
+];
+/// Turns of that line by frame from the hold, (until, x, y, buttons): over the
+/// first dune, down it, over the second and up the ramp, then the throw's hop,
+/// the drift out of the trough and the climb (engine/src/tests/death_exit.rs
+/// replays them from v135's entries).
+const PYRAMID_LINES: [&[(u8, i8, i8, u16)]; 2] = [
+    &[
+        (29, -39, 0, 0), (37, 30, 0, A), (45, 90, 0, A), (56, -30, 0, A), (75, -40, 0, A), (88, -43, 0, 0),
+        (100, -112, 0, 0), (101, -112, 60, 0), (115, -40, 60, 0), (120, 30, 60, 0), (124, 64, 0, 0),
+        (130, 56, 0, 0), (138, 75, 0, 0), (141, 100, 0, 0), (190, -127, 0, 0),
+    ],
+    &[
+        (29, -39, 0, 0), (37, 30, 0, A), (45, 90, 0, A), (56, -30, 0, A), (75, -40, 0, A), (88, -44, 0, 0),
+        (100, -110, 0, 0), (101, -110, 60, 0), (115, -40, 60, 0), (120, 90, 60, 0), (124, 64, 0, 0),
+        (130, 56, 0, 0), (138, 75, 0, 0), (141, 100, 0, 0), (190, -127, 0, 0),
+    ],
+];
 /// Where the static collision has no floor within a step of walkable ground,
 /// by zone and star index: SSL's pillar (inside the skirt's south face) for
-/// the dropped star, the pyramid alcove's back wall for star 2.
-const NULL_ENTRIES: &[((u16, u8), u8, [f32; 3])] = &[
-    ((8, 1), 0, [-5880., 100., -2400.]),
-    ((8, 1), 1, [-2040., 1150., -650.]),
+/// the dropped star, the pyramid alcove's back wall for star 2. Then the way
+/// there for a carry, when it isn't straight.
+type NullEntry = ((u16, u8), u8, [f32; 3], &'static [[f32; 3]]);
+const NULL_ENTRIES: &[NullEntry] = &[
+    ((8, 1), 0, [-5880., 100., -2400.], &[]),
+    ((8, 1), 1, [-2040., 1150., -650.], PYRAMID_PATH),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -46,6 +86,8 @@ enum Mode {
     /// Held slot, and whether bombclip's carry rule plays the line.
     Carry(u16, bool),
     Grow,
+    /// The lit Bob-omb sets itself off and is caught enlarged (chasegrow).
+    Bait,
 }
 
 struct DeathExit {
@@ -56,6 +98,8 @@ struct DeathExit {
     target: [f32; 3],
     /// The NULL floor to arm on, once the star itself is out.
     entry: Option<[f32; 3]>,
+    /// The carry's way to `entry` (or the bird).
+    path: Vec<[f32; 3]>,
     /// Plane through the goal facing the start, for bombclip's rules.
     wall: Wall,
 }
@@ -108,6 +152,14 @@ fn growable(s: &St) -> bool {
         .any(|o| fetchable(o) && s.hdist(o.pos) < FETCH && (o.pos[1] - s.pos[1]).abs() < FETCH_DY)
 }
 
+/// A Bob-omb to bait into a box beside it: hands empty, both in reach.
+fn baitable(s: &St) -> bool {
+    s.zone() == (8, 1)
+        && s.delayed_warp_op == 0
+        && !s.holding
+        && chasegrow::pair(s).is_some_and(|(o, _)| s.hdist(o.pos) < FETCH && (o.pos[1] - s.pos[1]).abs() < FETCH_DY)
+}
+
 pub(super) fn generate_level(s: &St, out: &mut Vec<Arc<dyn Objective>>) {
     if !playable(s) {
         return;
@@ -115,10 +167,9 @@ pub(super) fn generate_level(s: &St, out: &mut Vec<Arc<dyn Objective>>) {
     for o in s.objects() {
         let Some(star) = target(s, o) else { continue };
         let live = o.interact_type == INTERACT_STAR_OR_KEY;
-        let entry = NULL_ENTRIES
-            .iter()
-            .find(|e| live && e.0 == s.zone() && e.1 == star.1)
-            .map(|e| e.2);
+        let null = NULL_ENTRIES.iter().find(|e| live && e.0 == s.zone() && e.1 == star.1);
+        let entry = null.map(|e| e.2);
+        let path = null.map_or(&[][..], |e| e.3);
         let goal = entry.unwrap_or(o.pos);
         let (dx, dz) = (s.pos[0] - goal[0], s.pos[2] - goal[2]);
         let d = dx.hypot(dz).max(1.);
@@ -131,6 +182,7 @@ pub(super) fn generate_level(s: &St, out: &mut Vec<Arc<dyn Objective>>) {
                 id: o.id,
                 target: o.pos,
                 entry,
+                path: if path.is_empty() { vec![goal] } else { path.to_vec() },
                 wall,
             }))
         };
@@ -148,16 +200,30 @@ pub(super) fn generate_level(s: &St, out: &mut Vec<Arc<dyn Objective>>) {
         if growable(s) {
             emit(Mode::Grow);
         }
+        if baitable(s) {
+            emit(Mode::Bait);
+        }
     }
 }
 
 impl DeathExit {
+    fn horizon(&self) -> usize {
+        match self.mode {
+            Mode::Grow => GROW_HORIZON,
+            Mode::Bait => BAIT_HORIZON,
+            Mode::Carry(_, true) if self.path.len() > 1 => CLIMB_HORIZON,
+            _ => HORIZON,
+        }
+    }
     /// The entry until the warp is live, then the star.
     fn goal(&self, s: &St) -> [f32; 3] {
         self.entry.filter(|_| !s.death_warp_armed()).unwrap_or(self.target)
     }
     /// Frames from `s` through the entry to the star at the push's pace.
     fn travel(&self, s: &St) -> f64 {
+        if matches!(self.mode, Mode::Carry(..)) && self.entry.is_some() {
+            return (pushcarry::left(&self.path, s) / PUSH) as f64;
+        }
         let goal = self.goal(s);
         let [x, y, z] = [0, 1, 2].map(|i| goal[i] - self.target[i]);
         ((s.dist(goal) + (x * x + y * y + z * z).sqrt()) / PUSH) as f64
@@ -169,7 +235,7 @@ impl Objective for DeathExit {
         match self.mode {
             Mode::Arm => "Tech::ArmDeathWarp",
             Mode::Carry(..) => "Tech::HeldCarryStar",
-            Mode::Grow => "Tech::GrowHeldBobomb",
+            Mode::Grow | Mode::Bait => "Tech::GrowHeldBobomb",
         }
     }
     fn key(&self) -> String {
@@ -190,6 +256,7 @@ impl Objective for DeathExit {
         match self.mode {
             _ if s.death_warp_armed() || enlarged(s) => 48.,
             Mode::Grow => 24.,
+            Mode::Bait => 48.,
             _ => 4.,
         }
     }
@@ -205,6 +272,7 @@ impl Objective for DeathExit {
                     s.delayed_warp_op == 0 && enlarged(s) && s.held_slot == Some(slot)
                 }
                 Mode::Grow => growable(s),
+                Mode::Bait => baitable(s),
             }
     }
     /// The Bob-omb rules and the bird milestone read the list on every frame.
@@ -215,7 +283,7 @@ impl Objective for DeathExit {
         Some(GaBudget {
             population: 12,
             generations: 3,
-            horizon: if self.mode == Mode::Grow { GROW_HORIZON } else { HORIZON },
+            horizon: self.horizon(),
         })
     }
     fn success_value(&self) -> f64 {
@@ -227,6 +295,7 @@ impl Objective for DeathExit {
     fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
         match self.mode {
             Mode::Grow => bombclip::steer_target(&self.wall, s),
+            Mode::Bait => chasegrow::pair(s).map(|(o, _)| o.pos),
             _ => Some(self.goal(s)),
         }
     }
@@ -246,11 +315,14 @@ impl Objective for DeathExit {
             return Eta::Lost;
         }
         let distance = s.dist(self.target) as f64;
-        if self.mode == Mode::Grow {
+        if matches!(self.mode, Mode::Grow | Mode::Bait) {
             return if enlarged(s) {
                 Eta::Done
             } else if s.delayed_warp_op != 0 {
                 Eta::Lost
+            } else if self.mode == Mode::Bait {
+                // The grow line's carry, so the two compare.
+                chasegrow::eta(s, |p| 11. + ((p[0] - self.wall.p[0]).hypot(p[2] - self.wall.p[2]) / PUSH) as f64)
             } else {
                 bombclip::eta(&self.wall, self.zone, s, mem)
             };
@@ -286,7 +358,7 @@ impl Objective for DeathExit {
                     setup += 5.;
                 }
             }
-            Mode::Grow => {}
+            Mode::Grow | Mode::Bait => {}
             Mode::Carry(slot, _) => {
                 if s.holding && s.held_slot == Some(slot) {
                     mem.flags = 0;
@@ -313,9 +385,35 @@ impl Objective for DeathExit {
     fn gen0_seeds(&self, s: &St) -> Vec<Vec<GamePad>> {
         // bombclip's rules read the stick's x as a turn off their own line.
         if matches!(self.mode, Mode::Grow | Mode::Carry(_, true)) {
-            return [0, -60, 60, -90, 90]
-                .map(|x| vec![GamePad::new(0, x, 0); self.ga_budget().unwrap().horizon])
-                .to_vec();
+            let mut lines = [0, -60, 60, -90, 90].map(|x| vec![GamePad::new(0, x, 0); self.horizon()]).to_vec();
+            if matches!(self.mode, Mode::Carry(..)) && self.path.len() > 1 {
+                lines.truncate(3);
+                lines.extend(PYRAMID_LINES.map(|line| {
+                    let at = |i| line.iter().find(|l| i < l.0 as usize).unwrap();
+                    (0..CLIMB_HORIZON).map(at).map(|&(_, x, y, b)| GamePad::new(b, x, y)).collect()
+                }));
+            }
+            return lines;
+        }
+        if self.mode == Mode::Bait {
+            // The rule's dials before and after the light, then as the chase
+            // nears the box (live sweeps from v135's entry picked them; where
+            // he stands sets where the pickup's shoves leave him), and a
+            // neutral line.
+            return [
+                ((32, 60), (-12, -45), (-36, -45)),
+                ((16, 40), (0, -60), (0, -60)),
+                ((20, 60), (30, -120), (30, -120)),
+                ((30, 60), (15, -90), (15, -90)),
+                ((0, 0), (0, 0), (0, 0)),
+            ]
+            .map(|(run, hop, stand)| {
+                (0..BAIT_HORIZON)
+                    .map(|i| if i < BAIT_LIT { run } else if i < BAIT_STAND { hop } else { stand })
+                    .map(|(x, y)| GamePad::new(0, x, y))
+                    .collect()
+            })
+            .to_vec();
         }
         let goal = self.goal(s);
         let [x, _, z] = goal;
@@ -363,6 +461,7 @@ impl Objective for DeathExit {
         let target = self.target;
         let entry = self.entry;
         let wall = self.wall;
+        let path = self.path.clone();
         Some(PadOverlay::keyed(move |traj, played, g| {
             let Some(s) = traj.last() else {
                 return (g, false);
@@ -379,9 +478,12 @@ impl Objective for DeathExit {
                 // The regrab ends the rule: no carry or release from here.
                 return if enlarged(s) { (g, false) } else { bombclip::rule(&wall, traj, played, g) };
             }
+            if mode == Mode::Bait {
+                return if enlarged(s) { (g, false) } else { chasegrow::rule(s, played, g) };
+            }
             // Near the goal its rule would stand and throw; the genome plays that.
-            if matches!(mode, Mode::Carry(_, true)) && enlarged(s) && wall.depth(s.pos) < -250. {
-                return bombclip::rule(&wall, traj, played, g);
+            if matches!(mode, Mode::Carry(_, true)) && enlarged(s) && (path.len() > 1 || wall.depth(s.pos) < -250.) {
+                return pushcarry::rule(&path, s, played, g);
             }
             let target = entry.unwrap_or(target);
             if mode == Mode::Arm {
@@ -617,6 +719,29 @@ mod tests {
             assert!(eta(&at_entry) < unarmed);
             assert_eq!(o.steer_target(&at_entry), Some(at_star.pos));
         }
+    }
+    #[test]
+    fn the_pyramid_carry_gets_the_whole_climb() {
+        let mut s = fixture(0.);
+        s.pos = [1360., 0., 6530.];
+        Arc::make_mut(s.objects.as_mut().unwrap())[0].beh_params = 1 << 24;
+        s.holding = true;
+        s.held_slot = Some(2);
+        s.held_radius = 117.;
+        let mut out = Vec::new();
+        generate_level(&s, &mut out);
+        let [line, hops] = &out[..] else { panic!("{}", out.len()) };
+        let lens = |o: &Arc<dyn Objective>| o.gen0_seeds(&s).iter().map(Vec::len).max().unwrap();
+        assert_eq!((line.ga_budget().unwrap().horizon, lens(line)), (CLIMB_HORIZON, CLIMB_HORIZON));
+        assert_eq!((hops.ga_budget().unwrap().horizon, lens(hops)), (HORIZON, HORIZON));
+        assert!(line.gen0_seeds(&s).len() <= line.ga_budget().unwrap().population);
+        for l in PYRAMID_LINES {
+            assert!(l.is_sorted_by_key(|l| l.0) && l.last().unwrap().0 as usize == CLIMB_HORIZON);
+        }
+        let mut up = s.clone();
+        up.pos = [-1970., 600., 160.];
+        let eta = |t: &St| line.eta(t, &s, &mut Mem::default()).frames();
+        assert!(eta(&up) < eta(&s));
     }
     #[test]
     fn the_bird_carry_ends_when_its_star_comes_out() {
