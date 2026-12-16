@@ -7722,31 +7722,40 @@ mod tests {
         let live_ver = obrrt_core::version::current();
 
         let mut g_ref = game_gen.create_game().unwrap();
-        for &p in &ref_pads[..127_390] {
-            g_ref.step_game(p).unwrap();
+        // Earlier stars can move the curve in master_live. Locate the same
+        // BitS walking state as the synthetic fixture before taking guide inputs.
+        let mut start = None;
+        for (i, &pad) in ref_pads.iter().enumerate() {
+            g_ref.step_game(pad).unwrap();
+            if ref_pads.len() - i > 3000 {
+                continue;
+            }
+            let st = read_phase_state(&g_ref, (i + 1) as u32, false, live_ver);
+            if st.level == st0.level && st.action == ACT_WALKING && dist(st.pos, st0.pos) < 1.0 {
+                start = Some(i + 1);
+                break;
+            }
         }
+        let start = start.expect("missing BitS backward walking curve in master_live");
+        let curve = g_ref.save_state();
         let mut ref_sts = Vec::with_capacity(46);
-        let mut ref_slice = Vec::with_capacity(46);
-        ref_slice.push(GamePad::default());
-        for k in 0..45usize {
-            ref_sts.push(read_phase_state(&g_ref, (127_390 + k) as u32, false, live_ver));
-            let p = ref_pads[127_390 + k];
+        let mut ref_slice = vec![GamePad::default()];
+        for (k, &p) in ref_pads[start..start + 45].iter().enumerate() {
+            ref_sts.push(read_phase_state(&g_ref, (start + k) as u32, false, live_ver));
             ref_slice.push(p);
             g_ref.step_game(p).unwrap();
         }
-        ref_sts.push(read_phase_state(&g_ref, 127_435, false, live_ver));
+        ref_sts.push(read_phase_state(&g_ref, (start + 45) as u32, false, live_ver));
         let live_route = Route::from_guide_for_version(
             "master_live_bits".into(),
             ref_slice,
             &ref_sts,
             &tree,
-            127_390..127_435,
+            start as u32..(start + 45) as u32,
             live_ver,
         );
 
-        // 1. Replay `seed_bits_blj_m4f_k5_127386.m64` (`0.64u` off `master_live@127390`)
-        //    through the backward BLJ curve `f=127386..127391` (`k=0..6`): must stay in
-        //    `ACT_WALKING` with `fv < -250` (ZERO `ACT_TURNING_AROUND` or speed collapse).
+        // The seed starts 0.64 units from the guide. Track the first six steps.
         let mut g_s = game_gen.create_game().unwrap();
         for &p in &seed_pads {
             g_s.step_game(p).unwrap();
@@ -7768,16 +7777,11 @@ mod tests {
             g_s.step_game(pad).unwrap();
         }
 
-        // 2. Replay from `master_live@127390` across all 10 backward-walking curve frames
-        //    (`127390..127399`) AND verify both `guide_transplant_step_pad` and
-        //    `inverse_step_pad` preserve `ACT_WALKING` + `fv < -245` across the entire curve
-        //    and through the `RC#5` coin jump at `127400..127435`!
-        let mut g_m = game_gen.create_game().unwrap();
-        for &p in &ref_pads[..127_390] {
-            g_m.step_game(p).unwrap();
-        }
+        // Transplant the guide inputs across all ten backward walking frames.
+        let mut g_m = g_ref;
+        g_m.load_state(&curve).unwrap();
         for k in 0..10usize {
-            let st = read_phase_state(&g_m, (127_390 + k) as u32, false, live_ver);
+            let st = read_phase_state(&g_m, (start + k) as u32, false, live_ver);
             assert_eq!(
                 st.action, ACT_WALKING,
                 "master k={k}: must stay in ACT_WALKING across backward BLJ curve (fv={:.2})",

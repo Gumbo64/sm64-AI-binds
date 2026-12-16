@@ -2618,6 +2618,7 @@ fn live_wasm_thi_overhang_v66_halftilt_from_early_seeds() -> anyhow::Result<()> 
         return Ok(());
     }
     let game_gen = obrrt_core::version::generator(rom.to_str().unwrap())?;
+    crate::run::atlas_args(Vec::new());
     let mut worker = obrrt_search::ga::Worker::new(&game_gen)?;
     let params = crate::config::Config::unified(sm64_ai::noise::Variant::named("pink").unwrap()).ga.params;
 
@@ -2649,10 +2650,11 @@ fn live_wasm_thi_overhang_v66_halftilt_from_early_seeds() -> anyhow::Result<()> 
             std::collections::BTreeMap::new();
         frontier.insert((0, 0), (0.0, 0, sv0, s0));
 
+        let deadline = start_frame + 80;
         for step in 0..24 {
             let pick = frontier
                 .iter()
-                .filter(|(k, (_, tries, _, _))| *tries < if **k == (0, 0) { 4 } else { 3 })
+                .filter(|(k, (_, tries, _, st))| st.frame < deadline && *tries < if **k == (0, 0) { 4 } else { 3 })
                 .min_by(|a, b| a.1.0.total_cmp(&b.1.0))
                 .map(|(k, _)| *k);
             let Some(key) = pick else { break };
@@ -2673,6 +2675,9 @@ fn live_wasm_thi_overhang_v66_halftilt_from_early_seeds() -> anyhow::Result<()> 
             let mut fr = src_st.frame;
             for seg in &att.segments {
                 for &p in &seg.inputs {
+                    if fr >= deadline {
+                        break;
+                    }
                     game.step_game(p)?;
                     fr += 1;
                     let s = read_state(&game, fr, false);
@@ -2697,7 +2702,9 @@ fn live_wasm_thi_overhang_v66_halftilt_from_early_seeds() -> anyhow::Result<()> 
                             && dz.abs() <= 4.0
                         {
                             let rung = (((-s.forward_vel).max(1.0)).ln() / 1.5_f32.ln()).floor() as i32;
-                            let xb = (s.pos[0] / 16.0).floor() as i32;
+                            // The lip repeats every seven X units. A 16-unit bucket
+                            // merged distinct landings before the second jump.
+                            let xb = (s.pos[0] / 7.0).floor() as i32;
                             let fk = (rung, xb);
                             if frontier.get(&fk).is_none_or(|e| s.forward_vel < e.0 - 0.25) {
                                 frontier.insert(fk, (s.forward_vel, 0, game.save_state(), s));
