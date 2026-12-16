@@ -18,6 +18,13 @@ import venturi_cli
 from venturi_cli import jc
 import rephase_master
 from venturi_lib import commands, m64, review, rng, stick, visits
+from venturi_lib.roms import WASM
+
+
+def needs_jp_game(test):
+    """Skip the rest of a test that replays the real game where it can't (GitHub has no ROM)."""
+    if not os.path.exists(WASM["jp"]):
+        test.skipTest("needs the JP game")
 
 
 def mario(*, level=13, area=1, action=jc.ACT_IDLE, stars=89, save_menu=False, rng=0, **fields):
@@ -103,6 +110,7 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(result["first_camera_yaw_diff"], {"offset": 1, "candidate": 101, "reference": 100})
 
     def test_inspect_reads_camera_and_clock_and_annotates_next_bit(self):
+        needs_jp_game(self)
         with tempfile.TemporaryDirectory() as tmp:
             movie = Path(tmp, "empty.m64")
             movie.write_bytes(venturi_cli.build_header(None, 1, "jp") + bytes(4))
@@ -121,6 +129,7 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(venturi_cli.parse_frames(SimpleNamespace(frames=None, range="-3:-1", every=1), 10), [8, 9, 10])
         with self.assertRaises(venturi_cli.CliError):
             venturi_cli.parse_frames(SimpleNamespace(frames="-12", range=None, every=1), 10)
+        needs_jp_game(self)
         with tempfile.TemporaryDirectory() as tmp:
             movie = Path(tmp, "short.m64")
             movie.write_bytes(venturi_cli.build_header(None, 3, "jp") + bytes(12))

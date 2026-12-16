@@ -1,0 +1,147 @@
+# Layer 1 of the core-engine gate (venturi/docs/CORE_VS_MARKETPLACE.md), on GitHub's free
+# runners: no ROM, no GPU, no secrets and no model calls. Tests that need a ROM skip
+# themselves here. Layer 2, the reviewer pass, runs locally: venturi_cli.py review-core.
+name: core-engine-ci
+
+on:
+  push:
+    paths:
+      - "venturi/**"
+      - "AGENTS.md"
+      - ".github/workflows/core-engine-ci.yml"
+  pull_request:
+    paths:
+      - "venturi/**"
+      - "AGENTS.md"
+      - ".github/workflows/core-engine-ci.yml"
+
+permissions:
+  contents: read
+
+# A newer push to the same branch replaces the run in progress.
+concurrency:
+  group: core-engine-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  # No debug info: much smaller builds and caches.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
+jobs:
+  core-purity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            venturi/target
+          key: core-purity-${{ runner.os }}-${{ hashFiles('venturi/Cargo.lock') }}
+          restore-keys: core-purity-${{ runner.os }}-
+      - name: Core files gain no game knowledge
+        working-directory: venturi
+        run: cargo test -p venturi --test core_purity
+
+  rust-unit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            venturi/target
+          key: rust-unit-${{ runner.os }}-${{ hashFiles('venturi/Cargo.lock') }}
+          restore-keys: rust-unit-${{ runner.os }}-
+      - name: Unit and property tests
+        working-directory: venturi
+        run: cargo test --workspace --lib
+
+  python-cli-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install the simulator bindings
+        run: python3 -m pip install --quiet sm64-binds pytest
+      - name: CLI tests
+        working-directory: venturi/tools
+        run: python3 -m unittest -v test_venturi_cli_utils test_seed_census test_splice_bench
+      # Written as pytest functions, which unittest would silently not collect.
+      - name: Gate map tests
+        working-directory: venturi/tools
+        run: python3 -m pytest -q test_gate_map.py
+
+  core-diff-check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Say whether the core engine changed
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          core=(venturi/engine/src/{archive,search,ga,speed,validate,directive_bandit,funnel,sampling,m64}.rs)
+          changed=$(git diff --name-only --no-renames "$BASE...$HEAD" -- "${core[@]}")
+          if [ -z "$changed" ]; then
+            echo "**Marketplace change.** No core engine file is touched, so no Layer 2 review is needed." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          {
+            echo "## Core Engine Review Checklist"
+            echo
+            echo "This pull request changes the core engine:"
+            echo
+            sed 's/.*/- `&`/' <<< "$changed"
+            echo
+            echo "- [ ] **False monotonicity.** Can a valid route (a drop, throw, clip or setup) look like lost progress?"
+            echo "- [ ] **False holonomy.** Does closeness stand in for reachability, ignoring velocity, heading, state or phase?"
+            echo "- [ ] **One path, full credit.** Is a sync/async path duplicated, or Thompson credit or cost lost?"
+            echo "- [ ] **Trait boundary.** Should a new branch live on a Lens or Objective trait, or in the atlas?"
+            echo
+            echo "Run the Layer 2 review locally, from \`venturi/\`:"
+            echo
+            echo '```bash'
+            echo "python3 tools/venturi_cli.py review-core origin/$GITHUB_BASE_REF"
+            echo '```'
+            echo
+            echo "The rules are in \`venturi/docs/CORE_VS_MARKETPLACE.md\`."
+          } >> "$GITHUB_STEP_SUMMARY"

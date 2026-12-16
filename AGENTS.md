@@ -19,6 +19,13 @@ Python: `python3 tools/venturi_cli.py ...` auto-re-execs into the project venv. 
 7. **NEVER commit ROMs (`*.z64`, `*.v64`, `*.n64`), `*.m64`, `*.key`, `.claude/`, or touch legacy `objective-rrt/` or `objective-scattershot/` lockfiles.** Never use `pkill -f` / `pgrep -f` (always kill by PID from `search.pid`).
 8. **NEVER blindly delete verified wins or reusable `run/` archives.** We have **30 TiB** on Google Drive (`gdrive:sm64_rclone/`) and the indexed **Full-Game Replay DAG** (`runs/gpu_gates/dag_{jp,us}.sqlite` + per-visit `.pack` chunks). Ingest verified wins with `venturi_cli.py gpu db-ingest -- ingest ...` + `gpu dag -- bootstrap --rom <rom>` and offload big archives via `venturi_cli.py archive push <dir> --delete-local` or `archive offload-old` (only deletes locally after remote size verification).
 9. **Don't waste compute or model quota on redundant subagent/process sprawl.** Prefer **one focused agent launching one focused search at `--threads 16`** over spawning many competing processes or burning subagent model calls on idle orchestration (use cheaper student/external CLI helpers if parallel non-search work is truly needed, never `self` spam).
+10. **Core Engine vs. Marketplace Guardrail (rules: `venturi/docs/CORE_VS_MARKETPLACE.md`).**
+   - **Marketplace** (`engine/atlases/`, `engine/funnels/`, `objectives/`, `scattershot/`): move fast. Telemetry culls what doesn't work.
+   - **Core engine** (`engine/src/{archive,search,ga,speed,validate,directive_bandit,funnel,sampling,m64}.rs`): no SM64 knowledge. Put it on a Lens or `Objective` trait, or in the atlas.
+   - Never assume that progress is monotone (drops, throws and clips are valid) or that near means reachable.
+   - **Layer 1:** `engine/tests/core_purity.rs` counts the leaks still in core. Its ceilings only go down. CI runs it with the other unit tests.
+   - **Layer 2:** after a core change, run `python3 tools/venturi_cli.py review-core` and answer its findings before merging.
+   - Run `cargo test` locally with `-- --test-threads=4`, under `nice -n 15`.
 
 ## The 5-Step Unattended Loop
 
@@ -73,6 +80,8 @@ Python: `python3 tools/venturi_cli.py ...` auto-re-execs into the project venv. 
 
 ## Essential Commands Cheat Sheet
 
+The old ungrouped names (`seed-census`, `export`, `autosplice`, `vi-score`, ...) still work.
+
 | Task | Command (from `sm64-AI-binds/venturi`) |
 |---|---|
 | Health check, rebuild stale bins, GPU & Drive check | `python3 tools/venturi_cli.py doctor --fix` |
@@ -83,16 +92,22 @@ Python: `python3 tools/venturi_cli.py ...` auto-re-execs into the project venv. 
 | Inspect Mario + live objects | `python3 tools/venturi_cli.py inspect <file.m64> --frames F1,F2 --objects --radius 5000` |
 | Find exact divergence frame | `python3 tools/venturi_cli.py diff <a.m64> <b.m64> --rom <jp\|us>` |
 | Audit atlas loops, `[DEAD]`/`[FLICKER]` lens telemetry | `python3 tools/venturi_cli.py audit-atlas <atlas.json> <ref.m64> --rom <jp\|us>` |
-| Test RNG / GT invariance | `python3 tools/venturi_cli.py invariance <file.m64> --at <frame> --trials 20 --mode both` |
-| Seed-wide pass/divergence census (+ DAG edges) | `python3 tools/venturi_cli.py seed-census <file.m64> --rom <jp\|us> --visit V081 --seeds all --gt-mods 0,-1 --out c.json --ingest-dag` |
-| 0f mid-level RNG manip & Class-C absorber (`mine`/`solve`/`absorb`) | `python3 tools/venturi_cli.py midlevel-0f <mine\|solve\|absorb> ...` (`tools/midlevel_0f.py`, `--help`) |
-| Export best cell from run dir | `python3 tools/venturi_cli.py export runs/<x>/run --stars <N> --out <out.m64>` |
+| Test RNG / GT invariance | `python3 tools/venturi_cli.py gate invariance <file.m64> --at <frame> --trials 20 --mode both` |
+| Seed-wide pass/divergence census (+ DAG edges) | `python3 tools/venturi_cli.py gate census <file.m64> --rom <jp\|us> --visit V081 --seeds all --gt-mods 0,-1 --out c.json --ingest-dag` |
+| 0f mid-level RNG manip & Class-C absorber (`mine`/`solve`/`absorb`) | `python3 tools/venturi_cli.py gate midlevel-0f <mine\|solve\|absorb> ...` (`tools/midlevel_0f.py`, `--help`) |
+| Export best cell from run dir | `python3 tools/venturi_cli.py m64 export runs/<x>/run --stars <N> --out <out.m64>` |
 | `cf=0x0` bulk-freewheel lockstep porter (`9,566 fps`) | `/workspaces/sm64-combined/sm64-binds/python/.venv/bin/python tools/jp_port/port_cf0_lockstep.py --help` |
-| Bidirectional camera-mode converter (`cf=0x0` ↔ `cf=0x4`) | `python3 tools/venturi_cli.py convert-cam -- --help` (`tools/convert_camera_mode.py`) |
+| Bidirectional camera-mode converter (`cf=0x0` ↔ `cf=0x4`) | `python3 tools/venturi_cli.py m64 convert-cam -- --help` (`tools/convert_camera_mode.py`) |
 | RTX GPU status / start `:18099` sidecar | `python3 tools/venturi_cli.py gpu status` / `gpu start` |
 | GPU gate tools (`mitm`, `midlevel`, `reorg`, `stitch`) | `python3 tools/venturi_cli.py gpu <mitm\|midlevel\|reorg\|stitch\|db-solve> -- --help` |
 | Full-Game Replay DAG (`bootstrap`, `query`, `reconstruct`, `stats`) | `python3 tools/venturi_cli.py gpu dag -- <stats\|bootstrap\|query\|reconstruct> --rom <jp\|us>` |
 | Cloud Drive (`gdrive:sm64_rclone/{hashmaps,replays}`) | `python3 tools/venturi_cli.py archive <status\|sync-db\|push\|pull\|offload-old>` |
+| Movie files (cut, fix header, export, phases, viewer link, camera mode) | `python3 tools/venturi_cli.py m64 <slice\|fix-header\|export\|phases\|viewer-url\|convert-cam> ...` |
+| Join segments | `python3 tools/venturi_cli.py splice <handoff\|rephase\|auto\|bench> ...` |
+| RNG / GT gates | `python3 tools/venturi_cli.py gate <invariance\|rng-budget\|census\|map\|plan-route\|midlevel-0f> ...` |
+| Real-N64 VI time | `python3 tools/venturi_cli.py vi <score\|bench\|self-test\|proxy\|lag-post> ...` |
+| Review a core engine change (Layer 2) | `python3 tools/venturi_cli.py review-core [base] [--staged\|--working] [--dry-run]` |
+| Run the core checks before every push | `python3 tools/venturi_cli.py install-hooks` |
 | One-command viewer + README publish (Frame-0 verify, `+1f` twins, VI cache, `runs_manifest.json`, pair deltas, README 2D table, npm test/build, commit) | `python3 tools/venturi_cli.py publish [--us-frames P --us-vi P --jp-frames P --jp-vi P] [--dry-run] [--no-build] [--no-push]` |
 
 ## Deep Guides & Skills (Read the Relevant One Before Deep Work)
