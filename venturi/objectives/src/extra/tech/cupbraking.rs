@@ -830,7 +830,8 @@ pub fn generate(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
             b.pos,
             PROACTIVE_SLOPE_HDIST,
             PROACTIVE_SLOPE_VDIST,
-            PROACTIVE_SLOPE_LIMIT,
+            // An active uphill deceleration already uses one braking slot.
+            PROACTIVE_SLOPE_LIMIT - usize::from(uphill_back),
         );
         for t in slopes {
             let slope_cell = [
@@ -1041,6 +1042,17 @@ mod tests {
         let obj = &out[0];
         assert!(obj.base_criteria(&s0));
         assert!(obj.steer_target(&s0).is_some(), "proactive BrakingHsg should steer onto target slope");
+
+        // An uphill slide gets the active maneuver and one nearby slope.
+        let mut uphill = s0.clone();
+        uphill.floor_normal = [0., cos25, sin25];
+        uphill.yaw = 0;
+        uphill.forward_vel = -24.;
+        let mut choices = Vec::new();
+        generate(&uphill, &mut choices);
+        assert_eq!(choices.len(), PROACTIVE_SLOPE_LIMIT);
+        assert!(choices[0].key().starts_with("cupbraking:uphill_decel:"));
+        assert!(choices[1].steer_target(&uphill).is_some());
 
         // Open flat area far from any qualifying slope -> 0 objectives (no spam!).
         let far_flat = st(994, 1, [0.0, 0.0, -2000.0], ACT_WALKING);

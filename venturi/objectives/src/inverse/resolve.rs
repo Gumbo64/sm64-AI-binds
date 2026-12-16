@@ -458,8 +458,11 @@ fn resolve(
             let hdist = st.hdist(center);
             match binding.kind {
                 BoundKind::Wallkick => {
-                    // vy=62 → peak ≈ 480u; horizontal ≈ speed × 16 frames.
-                    if dy > 500. || hdist > st.forward_vel.abs() * 16. + 200. {
+                    // A kick followed by a dive can touch the bottom of a
+                    // pickup beyond the plain kick's center-distance horizon.
+                    if (dy > 500. || hdist > st.forward_vel.abs() * 16. + 200.)
+                        && solver::dive_policies(st, shape, binding.kind).is_empty()
+                    {
                         return None;
                     }
                 }
@@ -502,6 +505,21 @@ mod telemetry_tests {
             kind, target, weight: 1., next_target: None, actor_slot: None,
             min_speed: None, target_yaw: None, required_action: None,
         }
+    }
+
+    #[test]
+    fn wallkick_dive_can_reach_a_high_volume_by_its_lower_edge() {
+        let mut st = St {
+            action: 0x0000_08a7,
+            prev_action: 0x0100_088c,
+            forward_vel: 30.,
+            ..Default::default()
+        };
+        let target = TargetVolume::Cylinder { x: 900., z: 0., r: 100., y_min: 480., y_max: 720. };
+        let wall = binding(BoundKind::Wallkick, target);
+        assert!(bind(&st, &[], &wall, None).is_some());
+        st.action_timer = 2;
+        assert!(bind(&st, &[], &wall, None).is_none());
     }
 
     #[test]
