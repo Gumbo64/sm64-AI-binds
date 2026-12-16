@@ -1,4 +1,9 @@
-//! `cargo run --release --example gen_star120 -- [tools/analysis/levels.json] [schemas/star120.json]`
+//! From venturi/, use `cargo run -p venturi --example gen_star120 -- --us [output.json]`
+//! to regenerate the curated US atlas. Its overrides live in
+//! engine/tools/analysis/star120_us_overrides.json. Run the example tests after
+//! editing either the shared JP data or the US overrides.
+//!
+//! The original level probe uses `[levels.json] [schema.json]` instead.
 //!
 //! Builds a 120-star schema from the level entry-script data
 //! (`tools/parse_levels.py` -> levels.json): one Stage per level area, and in
@@ -15,12 +20,15 @@
 //! are left out, apart from the menu/dialog kinds, which go once at the root.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use venturi::objective::Tree;
 use obrrt_core::{Obj, ObjId, St, bhv_addr};
 use serde_json::{Value, json};
+
+const ENGINE: &str = env!("CARGO_MANIFEST_DIR");
 
 /// Kinds that answer in nearly every area but still belong in every course's
 /// Stage (leaving a course, the red-coin and counter missions).
@@ -101,10 +109,13 @@ fn obj(bhv: u32, slot: u16, pos: [f32; 3], beh_params: u32, interact_type: u32, 
 /// Kind names registered in each family file's `build`, by family.
 fn kinds() -> Result<Vec<(String, String)>> {
     let mut out = Vec::new();
-    for entry in std::fs::read_dir("src/objectives")? {
+    for entry in std::fs::read_dir(Path::new(ENGINE).join("../scattershot/src/objectives"))? {
         let path = entry?.path();
+        if path.extension().is_none_or(|ext| ext != "rs") {
+            continue;
+        }
         let family = path.file_stem().unwrap().to_string_lossy().to_string();
-        let src = std::fs::read_to_string(&path)?;
+        let src = std::fs::read_to_string(&path)?.replace("\r\n", "\n");
         let Some(start) = src.find("pub fn build(") else { continue };
         let body = &src[start..];
         let body = &body[..body.find("\n}\n").unwrap_or(body.len())];
@@ -278,13 +289,83 @@ fn rng_toggle_rule(level: u16, area: u8) -> Option<Value> {
     Some(json!({"has_100c": false, "max_coins": 99, "weights": {"Rng::Toggle": w}}))
 }
 
+/// Merge JSON objects recursively, deleting fields marked null. Children
+/// are an ordered list of named nodes. Only listed children survive, so
+/// additions to the JP tree cannot silently insert lenses into the US route.
+/// Other arrays (including directive rules and seed lists) replace as a unit.
+fn apply_us_overrides(base: &mut Value, patch: &Value) -> Result<()> {
+    let Some(fields) = patch.as_object() else {
+        *base = patch.clone();
+        return Ok(());
+    };
+    if base.is_null() {
+        *base = json!({});
+    }
+    let obj = base.as_object_mut().context("expected an atlas object")?;
+    // Only US overrides may supply RNG targets, even for shared lenses.
+    if let Some(params) = obj.get_mut("params").and_then(Value::as_object_mut) {
+        params.remove("target_seeds");
+        params.remove("target_seeds_file");
+    }
+    for (key, value) in fields {
+        if value.is_null() {
+            obj.remove(key);
+        } else if key == "children" {
+            let old = obj.remove(key).unwrap_or_else(|| json!([]));
+            let old = old.as_array().context("expected a children array")?;
+            let mut children = Vec::new();
+            for child in value.as_array().context("expected a US children array")? {
+                let name = child["name"].as_str().context("unnamed US child")?;
+                let mut node = old.iter().find(|n| n["name"] == name).cloned().unwrap_or_default();
+                apply_us_overrides(&mut node, child).with_context(|| format!("building {name}"))?;
+                anyhow::ensure!(node["kind"].is_string(), "no kind or shared node for {name}");
+                children.push(node);
+            }
+            obj.insert(key.clone(), Value::Array(children));
+        } else {
+            apply_us_overrides(obj.entry(key).or_insert(Value::Null), value)?;
+        }
+    }
+    Ok(())
+}
+
+fn us_atlas() -> Result<Value> {
+    let mut atlas = serde_json::from_str(include_str!("../atlases/star120_jp.json"))?;
+    let overrides = serde_json::from_str(include_str!("../tools/analysis/star120_us_overrides.json"))?;
+    apply_us_overrides(&mut atlas, &overrides)?;
+    anyhow::ensure!(atlas["version"] == "us", "expected US overrides");
+    let report = venturi::validate::validate_atlas_str("star120_us.json", &atlas.to_string());
+    anyhow::ensure!(report.ok, "US atlas validation failed: {:?}", report.findings);
+    Ok(atlas)
+}
+
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
-    let input = args.get(1).map_or("tools/analysis/levels.json", |s| s.as_str());
-    let output = args.get(2).map_or("schemas/star120.json", |s| s.as_str());
-    let data: Value = serde_json::from_str(&std::fs::read_to_string(input).with_context(|| format!("reading {input}"))?)?;
-    // Interaction types by behaviour (tools/parse_interact.py), so probe objects look as the game makes them.
-    let interact: BTreeMap<String, u32> = serde_json::from_str(&std::fs::read_to_string("tools/analysis/interact.json").context("tools/analysis/interact.json: run tools/parse_interact.py")?)?;
+    let engine = Path::new(ENGINE);
+    if args.get(1).is_some_and(|arg| arg == "--us") {
+        anyhow::ensure!(args.len() <= 3, "usage: gen_star120 --us [output.json]");
+        let output = args.get(2).map(PathBuf::from)
+            .unwrap_or_else(|| engine.join("atlases/star120_us.json"));
+        let atlas = us_atlas()?;
+        // Preserve hand formatting when regeneration leaves all values unchanged.
+        let existing = std::fs::read_to_string(&output).ok()
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok());
+        if existing.as_ref() == Some(&atlas) {
+            println!("{} is up to date", output.display());
+        } else {
+            std::fs::write(&output, serde_json::to_string_pretty(&atlas)? + "\n")?;
+            println!("wrote {}", output.display());
+        }
+        return Ok(());
+    }
+    let input = args.get(1).map(PathBuf::from)
+        .unwrap_or_else(|| engine.join("tools/analysis/levels.json"));
+    let output = args.get(2).map(PathBuf::from)
+        .unwrap_or_else(|| engine.join("schemas/star120.json"));
+    let data: Value = serde_json::from_str(&std::fs::read_to_string(&input)
+        .with_context(|| format!("reading {}", input.display()))?)?;
+    let interact: BTreeMap<String, u32> = serde_json::from_str(&std::fs::read_to_string(
+        engine.join("tools/analysis/interact.json"))?)?;
 
     // Every candidate kind, loaded once with its default params.
     let mut trees = Vec::new();
@@ -444,9 +525,9 @@ fn main() -> Result<()> {
     let schema = json!({"kind": "Root", "name": "Route120", "doc": "120 stars: one Stage per level area from the level entry scripts (examples/gen_star120.rs), each with the objective kinds its objects call for.", "params": {"grid_log2": 10}, "children": root_children});
     let text = serde_json::to_string_pretty(&schema)?;
     let tree = Tree::load(&text)?; // it must load
-    std::fs::write(output, text + "\n")?;
+    std::fs::write(&output, text + "\n")?;
 
-    println!("wrote {output}: {} objectives in {} stages", tree.insts.len(), areas.len());
+    println!("wrote {}: {} objectives in {} stages", output.display(), tree.insts.len(), areas.len());
     println!("dropped as answering in nearly every area: {ubiquitous:?}");
     println!("kinds used (in how many stages): {used:?}");
     let unused: Vec<&String> = trees.iter().map(|t| &t.1).filter(|k| !used.contains_key(*k)).collect();
@@ -461,6 +542,13 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn regenerated_us_atlas_matches_all_stages_and_lens_order() -> Result<()> {
+        let checked_in: Value = serde_json::from_str(include_str!("../atlases/star120_us.json"))?;
+        assert!(us_atlas()? == checked_in, "regenerate with gen_star120 --us");
+        Ok(())
+    }
 
     #[test]
     fn course_and_painting_bindings_match_jp_atlas() {

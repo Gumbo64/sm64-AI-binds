@@ -1,0 +1,1873 @@
+{
+  "name": "Star120US",
+  "version": "us",
+  "doc": "Full 120-star US (NTSC-U / 7310M) atlas with US pre-painting RngLens target seeds and loop-hardened stages.",
+  "config": {"root_busy": true},
+  "atlas": {
+    "name": "Star120USAtlas",
+    "children": [
+      {"name": "Dialog"},
+      {"name": "SaveMenu"},
+      {"name": "ActSelect"},
+      {
+        "name": "CastleGrounds",
+        "children": [{"name": "CastleFrontDoor"}, {"name": "VCutMBasementSblj_CastleGrounds", "params": {"compact": true}}]
+      },
+      {
+        "name": "Course_VCutM",
+        "children": [{"name": "VCutMCap"}, {"name": "VCutMStar"}, {"name": "VCutMSwitchNear", "children": [{"name": "VCutMSwitch"}]}]
+      },
+      {
+        "name": "Lobby_0to33",
+        "children": [
+          {"name": "PreWFPaintingRng", "params": {"target_seeds": [53507]}, "doc": null},
+          {"name": "PreBoBPaintingRng", "params": {"min_stars": 19, "target_seeds": [34980]}, "doc": null},
+          {"name": "LobbyBLJStairs"},
+          {"name": "LobbySBLJ"},
+          {"name": "LobbyWFDoor"},
+          {"name": "LobbyCCMDoor", "params": {"radius": 1050}},
+          {"name": "LobbyPSSDoor"},
+          {"name": "LobbyStarDoor8"}
+        ]
+      },
+      {
+        "name": "Courtyard_0to33",
+        "children": [
+          {"name": "CourtyardBigBoo", "params": {"gate_max_stars": 26}},
+          {
+            "name": "PreBBHS1CageRng",
+            "kind": "RngLens",
+            "params": {
+              "level": 26,
+              "area": 1,
+              "center": [-1450, 50, -2330],
+              "radius": 400,
+              "min_stars": 26,
+              "max_stars": 26,
+              "controllable_only": true,
+              "rng_buckets": 16,
+              "target_seeds": [57177]
+            }
+          },
+          {
+            "name": "PreBBH100cCageRng",
+            "kind": "RngLens",
+            "params": {
+              "level": 26,
+              "area": 1,
+              "center": [-1450, 50, -2330],
+              "radius": 400,
+              "min_stars": 30,
+              "max_stars": 30,
+              "controllable_only": true,
+              "rng_buckets": 16,
+              "target_seeds": [47757]
+            }
+          },
+          {"name": "BBHCourtyardRngLane", "params": {"near_radius": 800.0}}
+        ]
+      },
+      {
+        "name": "Course_CCM",
+        "children": [
+          {"name": "CCMTuxie"},
+          {"name": "CCMStar"},
+          {"name": "CCMSnowmanWake"},
+          {"name": "CCMSnowmanLead"},
+          {"name": "CCMSnowmanFinish", "params": {"max_dist": 300}}
+        ]
+      },
+      {
+        "name": "Course_CCM_Slide",
+        "children": [{"name": "CCMSlideStar"}, {"name": "CCMPenguinTalk"}, {"name": "CCMPenguinRace"}, {"name": "CCMPenguinClaim"}]
+      },
+      {"name": "Course_PSS", "children": [{"name": "PSSStar"}]},
+      {
+        "name": "Course_BitDW",
+        "params": {
+          "bound_directives": [
+            {
+              "kind": "Inverse::Wallclip",
+              "weight": 2,
+              "target": {"kind": "Slab", "center": [-2244, -837, 920], "normal": [0, 0, -1], "half_extents": [180, 170, 1]}
+            }
+          ]
+        },
+        "children": [
+          {"name": "BitDWMovingPlats"},
+          {"name": "BitDWRedStar"},
+          {"name": "BitDWSwitchNear", "children": [{"name": "BitDWPurpleSwitch"}]},
+          {
+            "name": "BitDWPipe",
+            "kind": "Lens",
+            "params": {
+              "center": [6816, 2867, 198],
+              "radius": 700,
+              "grid_log2": 0,
+              "speed_step": 16,
+              "yaw_sectors": 0,
+              "actions": [],
+              "max_speed_bucket": 3,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::Arc",
+                  "weight": 2,
+                  "target": {"kind": "Box", "min": [6636, 2687, 18], "max": [6996, 3047, 378]}
+                }
+              ]
+            }
+          },
+          {
+            "name": "BitDWSeesawNear",
+            "kind": "Near",
+            "params": {
+              "bhv": ["bhvSeesawPlatform"],
+              "radius": 1200,
+              "bound_directives": [{"kind": "Inverse::DynGeo", "weight": 2, "target": {"kind": "SeesawPitch", "slot": 89, "pitch": 2048}}]
+            },
+            "children": [
+              {
+                "name": "BitDWSeesawRide",
+                "kind": "PlatformRide",
+                "params": {"bhv": ["bhvSeesawPlatform"], "step": 400, "grid_log2": 0}
+              }
+            ]
+          },
+          {
+            "name": "BitDWSlidingNear",
+            "kind": "PosDist",
+            "params": {
+              "point": [-5553, 819, -2151],
+              "radius": 150,
+              "step": 400,
+              "max_dist": 1200,
+              "gate_near_bhv": "bhvSlidingPlatform2",
+              "gate_near_radius": 1200,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::DynGeo",
+                  "weight": 2,
+                  "target": {
+                    "kind": "Contact",
+                    "slot": 87,
+                    "behavior": "bhvSlidingPlatform2",
+                    "mode": "Board",
+                    "pos": [-5553, 819, -2151]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {"name": "Bowser1", "children": []},
+      {
+        "name": "Course_TotWC",
+        "children": [{"name": "TotWCCap"}, {"name": "TotWCStar"}, {"name": "TotWCSwitchNear", "children": [{"name": "TotWCSwitch"}]}]
+      },
+      {
+        "name": "Course_WF",
+        "params": {
+          "bound_directives": [
+            {"kind": "Inverse::Arc", "weight": 2, "target": {"kind": "ActiveStar"}},
+            {"kind": "Inverse::Wallkick", "weight": 2, "target": {"kind": "ActiveStar"}},
+            {
+              "kind": "Inverse::Wallclip",
+              "weight": 2,
+              "target": {
+                "kind": "Slab",
+                "center": [3172.6042, 997.4324, 3893.3958],
+                "normal": [-0.7071, 0, -0.7071],
+                "half_extents": [180, 170, 1]
+              }
+            }
+          ]
+        },
+        "children": [
+          {"name": "WFBlueSwitch"},
+          {
+            "name": "WFWhompKing",
+            "params": {
+              "bound_directives": [
+                {
+                  "kind": "Inverse::GoTo",
+                  "weight": 2,
+                  "target": {"kind": "Box", "min": [155, 3561, -113], "max": [395, 3801, 127]}
+                }
+              ]
+            }
+          },
+          {"name": "WFStar"},
+          {"name": "WFPreBlueSwitchRng"},
+          {"name": "WFMidRampRng"},
+          {"name": "WFWhompFast"},
+          {"name": "WFPoleNear", "children": [{"name": "WFPole"}]},
+          {
+            "name": "US_WF100c_MidRel945_Rng",
+            "kind": "RngLens",
+            "doc": "Mid-level RNG decomposition for US WF:100c at rel=945 (f=19357, L24A1, 68c): 222/2049 (10.84%) pass vs 1.54% at entry; 100% RNG-invariant from rel=960.",
+            "params": {
+              "level": 24,
+              "area": 1,
+              "center": [3278.5, 3193.4, -1283.5],
+              "radius": 350.0,
+              "min_stars": 15,
+              "max_stars": 15,
+              "min_coins": 63,
+              "max_coins": 73,
+              "controllable_only": true,
+              "rng_buckets": 12,
+              "gt_mod": 0,
+              "target_seeds_file": "basins/us_wf100c_rel945.json"
+            }
+          },
+          {
+            "name": "WFRotatingPlatNear",
+            "kind": "PosDist",
+            "params": {
+              "point": [2688, 3584, -895],
+              "radius": 150,
+              "step": 400,
+              "max_dist": 1100,
+              "gate_near_bhv": "bhvRotatingPlatform",
+              "gate_near_radius": 1100,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::DynGeo",
+                  "weight": 2,
+                  "target": {
+                    "kind": "Contact",
+                    "slot": 73,
+                    "behavior": "bhvRotatingPlatform",
+                    "mode": "Board",
+                    "pos": [2688, 3584, -895]
+                  }
+                }
+              ]
+            }
+          },
+          {"name": "WFTowerLaunch"}
+        ]
+      },
+      {
+        "name": "Course_BoB",
+        "params": {
+          "directive_weights": {"Tech::HeldCarryStar": 18.0, "Tech::ArmDeathWarp": 6.0},
+          "bound_directives": [
+            {
+              "kind": "Inverse::Wallclip",
+              "weight": 2,
+              "target": {"kind": "Slab", "center": [2261, 848, 4352], "normal": [0, 0, -1], "half_extents": [180, 170, 1]}
+            }
+          ]
+        },
+        "children": [
+          {"name": "BoBCap"},
+          {
+            "name": "BoBKingBobomb",
+            "params": {
+              "bound_directives": [
+                {
+                  "kind": "Inverse::EnemyLure",
+                  "weight": 2,
+                  "target": {"kind": "Contact", "slot": 113, "behavior": "bhvKingBobomb", "mode": "Throw", "pos": [1310, 4293, -5250]}
+                }
+              ]
+            }
+          },
+          {"name": "BoBKoopaRace"},
+          {"name": "BoBKoopaClaim"},
+          {
+            "name": "BoBStar",
+            "params": {"bound_directives": [{"kind": "Inverse::Arc", "weight": 2, "target": {"kind": "ActiveStar"}}]}
+          },
+          {"name": "BoBMidFieldRng"},
+          {"name": "BoBKingGrabRelease", "params": {"compact": true, "sectors": 0}},
+          {"name": "BoBKingRimLens", "params": {"speed_step": 16, "yaw_sectors": 0, "max_speed_bucket": 3}},
+          {"name": "BoBSecrets"},
+          {
+            "name": "BoBSecretNear",
+            "params": {"radius": 1900.0},
+            "children": [{"name": "BoBSecretTouch", "params": {"step": 800}}]
+          },
+          {"name": "BoBKoopaTalk"},
+          {
+            "name": "US_BoB100c_MidRel2100_Rng",
+            "kind": "RngLens",
+            "doc": "Mid-level RNG decomposition for US BoB:100c at rel=2100 (f=25757, L9A1, 99c): 81/2049 (3.95%) pass vs 1.54% at entry; 100% RNG-invariant from rel=2115.",
+            "params": {
+              "level": 9,
+              "area": 1,
+              "center": [2975.3, 4293.0, -4429.9],
+              "radius": 350.0,
+              "min_stars": 21,
+              "max_stars": 21,
+              "min_coins": 94,
+              "max_coins": 104,
+              "controllable_only": true,
+              "rng_buckets": 12,
+              "gt_mod": 0,
+              "target_seeds_file": "basins/us_bob100c_rel2100.json"
+            }
+          },
+          {
+            "name": "BoBBombClipGate",
+            "kind": "Lens",
+            "params": {
+              "center": [2016, 1408, 520],
+              "radius": 500,
+              "grid_log2": 0,
+              "speed_step": 16,
+              "yaw_sectors": 0,
+              "actions": [],
+              "max_speed_bucket": 3,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::PusherClip",
+                  "weight": 2,
+                  "target": {
+                    "kind": "Slab",
+                    "center": [2015.6024, 1408, 519.7729],
+                    "normal": [-0.8433, 0, -0.5374],
+                    "half_extents": [180, 170, 1]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "Course_BBH",
+        "params": {
+          "bound_directives": [
+            {"kind": "Inverse::GoTo", "weight": 2.0, "target": {"kind": "NearestDoor"}},
+            {
+              "kind": "Inverse::Wallclip",
+              "weight": 2,
+              "target": {"kind": "Slab", "center": [-101, 150, 102], "normal": [1, 0, 0], "half_extents": [180, 200, 1]}
+            }
+          ],
+          "directive_weights": {"Tech::HeldCarryStar": 18.0, "Tech::ArmDeathWarp": 6.0}
+        },
+        "children": [
+          {"name": "BBHCap"},
+          {"name": "BBHBoos"},
+          {"name": "BBHBigBoo"},
+          {
+            "name": "BBHGhostHuntBigBooFlight",
+            "params": {
+              "bound_directives": [
+                {
+                  "kind": "Inverse::EnemyLure",
+                  "weight": 2,
+                  "target": {
+                    "kind": "EnemyPose",
+                    "behavior": "bhvGhostHuntBigBoo",
+                    "pos": [1469, 216, 799],
+                    "yaw": 32768,
+                    "frames": 6
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "BBHStar",
+            "params": {"bound_directives": [{"kind": "Inverse::GoTo", "weight": 3.0, "target": {"kind": "ActiveStar"}}]}
+          },
+          {"name": "BBHFoyerRng"},
+          {"name": "BBH2FBlueSwitchRng"},
+          {"name": "BBHBlueSwitch"},
+          {"name": "BBHGhostHuntBoos"},
+          {"name": "BBHMerryGoRoundBoos"},
+          {"name": "BBHBooksNear", "children": [{"name": "BBHBook0"}]},
+          {"name": "BBHMrI"},
+          {
+            "name": "BBHMovingPlats",
+            "params": {
+              "center": [-205.0, -2560.0, 205.0],
+              "radius": 1500.0,
+              "phase_step": 64,
+              "gate_near_bhv": "bhvMerryGoRound",
+              "gate_near_radius": 1500.0,
+              "silent_if_star": ["BBH:2"]
+            },
+            "doc": "Basement merry-go-round. Eight sectors of its 512-frame revolution while approaching the second star."
+          },
+          {
+            "name": "US_BBH100c_MidRel1875_Rng",
+            "kind": "RngLens",
+            "doc": "Mid-level RNG decomposition for US BBH:100c at rel=1875 (f=36998, L4A1, 80c): 1262/2049 (61.59%) pass vs 1.54% at entry; 100% RNG-invariant from rel=1890.",
+            "params": {
+              "level": 4,
+              "area": 1,
+              "center": [-733.0, -2297.7, 664.6],
+              "radius": 350.0,
+              "min_stars": 30,
+              "max_stars": 30,
+              "min_coins": 75,
+              "max_coins": 85,
+              "controllable_only": true,
+              "rng_buckets": 12,
+              "gt_mod": 0,
+              "target_seeds_file": "basins/us_bbh100c_rel1875.json"
+            }
+          },
+          {"name": "BBHStairSnapAnd2F"}
+        ]
+      },
+      {
+        "name": "VCutM_SBLJ",
+        "children": [
+          {"name": "VCutMSBLJCap"},
+          {"name": "VCutMSBLJLens"},
+          {"name": "VCutMBasementSblj_VCutM_SBLJ", "params": {"compact": true}}
+        ]
+      },
+      {
+        "name": "Basement_33to74",
+        "children": [
+          {
+            "name": "PreHMCPaintingRng",
+            "params": {"max_stars": 44, "gt_mod": 0, "target_seeds": [27748]},
+            "doc": "US HMC:100c (V041): Class C mid-level 0f absorber (stick_-8_+0 at f57236) removes gt-1 completely (gt_mod=0); target 0x6c64 at L6A3 44*."
+          },
+          {"name": "BasementMips"},
+          {"name": "BasementToad1"},
+          {"name": "BasementStar"},
+          {"name": "BasementStarDoor30"},
+          {
+            "name": "PreSSLPaintingRng",
+            "params": {"min_stars": 62, "max_stars": 62, "controllable_only": true, "target_seeds": [14510]},
+            "doc": null
+          },
+          {"name": "BasementMipsGrabLens", "params": {"speed_step": 16, "yaw_sectors": 0, "max_speed_bucket": 3}},
+          {"name": "BasementMoatPillars"},
+          {
+            "name": "PreLLLPaintingRng",
+            "params": {"center": [-1367, -1177, -3974], "radius": 450, "rng_buckets": 1, "target_seeds": [43629]},
+            "doc": "US 7310M LLL visits 1-5 exact period gt_mod=8 (LLL:100c gt_mod=2); GPU Reorg DP proves moving SSL before HMC/LLL absorbs gt-1 across all 6 LLL visits."
+          }
+        ]
+      },
+      {
+        "name": "Lobby_33to74",
+        "children": [
+          {
+            "name": "PreJRBPaintingRng",
+            "params": {"center": [4279, 475, -230], "radius": 320, "target_seeds": [21366, 63817]},
+            "doc": "US 7310M JRB:100c exact period gt_mod=2 (even parity); placing V063(S2)+V066(S6) before JRB:100c absorbs gt-1 mod 64 & mod 128."
+          },
+          {"name": "Phase2UpstairsKeyDoor"},
+          {"name": "Phase2BasementDoor"}
+        ]
+      },
+      {
+        "name": "Course_DDD",
+        "children": [
+          {"name": "DDDStarA1", "params": {"compact_spawn": true}},
+          {"name": "DDDChestNear", "children": [{"name": "DDDChests", "params": {"step": 4096, "facing_coarse": 0}}]},
+          {"name": "DDDMantaNear", "children": [{"name": "DDDMantaRings"}]}
+        ]
+      },
+      {
+        "name": "Course_DDD_Sub",
+        "children": [
+          {"name": "DDDBlueSwitch"},
+          {"name": "DDDPurpleSwitch"},
+          {"name": "DDDStarA2"},
+          {"name": "DDDJetRingNear", "children": [{"name": "DDDJetRings"}]}
+        ]
+      },
+      {
+        "name": "Course_BitFS",
+        "children": [
+          {"name": "BitFSMovingPlats"},
+          {"name": "BitFSRedStar"},
+          {
+            "name": "BitFSPipe",
+            "params": {
+              "radius": 700,
+              "speed_step": 16,
+              "yaw_sectors": 0,
+              "max_speed_bucket": 3,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::Arc",
+                  "weight": 2,
+                  "target": {"kind": "Box", "min": [6555, 3501, -81], "max": [6915, 3861, 279]}
+                }
+              ]
+            }
+          },
+          {"name": "BitFSPoleNear", "children": [{"name": "BitFSPoles"}]},
+          {"name": "BitFSMidPolesPlats"},
+          {
+            "name": "BitFSSeesawNear",
+            "kind": "Near",
+            "params": {
+              "bhv": ["bhvSeesawPlatform"],
+              "radius": 1200,
+              "bound_directives": [{"kind": "Inverse::DynGeo", "weight": 2, "target": {"kind": "SeesawPitch", "slot": 73, "pitch": 2048}}]
+            },
+            "children": [
+              {
+                "name": "BitFSSeesawRide",
+                "kind": "PlatformRide",
+                "params": {"bhv": ["bhvSeesawPlatform"], "step": 400, "grid_log2": 0}
+              }
+            ]
+          },
+          {
+            "name": "BitFSTrackNear",
+            "kind": "Near",
+            "params": {
+              "bhv": ["bhvPlatformOnTrack"],
+              "radius": 1200,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::DynGeo",
+                  "weight": 2,
+                  "target": {
+                    "kind": "Contact",
+                    "slot": 85,
+                    "behavior": "bhvPlatformOnTrack",
+                    "mode": "Board",
+                    "pos": [-5744, -3072, 0]
+                  }
+                }
+              ]
+            },
+            "children": [
+              {
+                "name": "BitFSTrackRide",
+                "kind": "PlatformRide",
+                "params": {"bhv": ["bhvPlatformOnTrack"], "step": 400, "grid_log2": 0}
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "Bowser2",
+        "children": [
+          {
+            "name": "Bowser2Fight",
+            "params": {"boss_grid_log2": 0, "step": 0, "sectors": 0, "spin_step": 0, "grid_log2": 0, "allow_spatial_grid": null}
+          }
+        ]
+      },
+      {
+        "name": "Course_CotMC",
+        "children": [{"name": "CotMCCap"}, {"name": "CotMCStar"}, {"name": "CotMCSwitchNear", "children": [{"name": "CotMCSwitch"}]}]
+      },
+      {
+        "name": "Course_HMC",
+        "params": {
+          "rare_directives": ["Tech::FastExit", "Inverse::PuDeathPlaneHop"],
+          "directive_weights": {"Tech::HeldCarryStar": 18.0, "Tech::ArmDeathWarp": 6.0, "Inverse::PuDeathPlaneHop": 18.0},
+          "bound_directives": [{"kind": "Inverse::Arc", "weight": 2, "target": {"kind": "ActiveStar"}}]
+        },
+        "children": [
+          {"name": "HMCBljSpeed", "kind": "BljSpeedTier", "params": {"grid_log2": 0, "yaw_sectors": 0}},
+          {"name": "HMCBlueSwitch"},
+          {"name": "HMCStar", "params": {"max_dist": 800}},
+          {"name": "HMCPreBlueSwitchRng"},
+          {"name": "HMCToxicDorrieRng"},
+          {
+            "name": "HMCElevatorNear",
+            "params": {
+              "bound_directives": [
+                {
+                  "kind": "Inverse::DynGeo",
+                  "weight": 2,
+                  "target": {
+                    "kind": "Contact",
+                    "slot": 109,
+                    "behavior": "bhvHmcElevatorPlatform",
+                    "mode": "Board",
+                    "pos": [-3533, -1841, -7040]
+                  }
+                }
+              ],
+              "gate_max_coins": 0
+            },
+            "children": [{"name": "HMCElevator"}]
+          },
+          {"name": "HMCElevatorLaunch"},
+          {"name": "HMCMrI"},
+          {"name": "HMCRollingRocks"},
+          {"name": "HMCElevatorShaft"},
+          {
+            "name": "HMCBoulderTunnelYaw",
+            "params": {
+              "speed_step": 16,
+              "yaw_sectors": 0,
+              "max_speed_bucket": 3,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::SpeedBuild",
+                  "weight": 2,
+                  "target": {"kind": "Box", "min": [-4400, -3350, -5300], "max": [-4000, -3050, -4600]},
+                  "min_speed": 48
+                }
+              ]
+            }
+          },
+          {
+            "name": "US_HMC100c_MidRel2205_Rng",
+            "kind": "RngLens",
+            "doc": "Mid-level RNG decomposition for US HMC:100c at rel=2205 (f=57244, L7A1, 97c): 12/2048 (0.59%) pass vs 1.54% at entry; 100% RNG-invariant from rel=2220.",
+            "params": {
+              "level": 7,
+              "area": 1,
+              "center": [6146.7, 2546.8, 4929.2],
+              "radius": 350.0,
+              "min_stars": 44,
+              "max_stars": 44,
+              "min_coins": 92,
+              "max_coins": 102,
+              "controllable_only": true,
+              "rng_buckets": 12,
+              "gt_mod": 0,
+              "target_seeds_file": "basins/us_hmc100c_rel2205.json"
+            }
+          }
+        ]
+      },
+      {
+        "name": "Course_LLL",
+        "children": [
+          {"name": "LLLBigBully"},
+          {
+            "name": "LLLBullies",
+            "params": {
+              "bound_directives": [
+                {
+                  "kind": "Inverse::EnemyLure",
+                  "weight": 2,
+                  "target": {"kind": "EnemyPose", "behavior": "bhvSmallBully", "pos": [4199, 307, -5476], "yaw": 32768, "frames": 6}
+                },
+                {
+                  "kind": "Inverse::EnemyLure",
+                  "weight": 2,
+                  "target": {"kind": "EnemyPose", "behavior": "bhvBigBully", "pos": [0, 307, -4500], "yaw": 32768, "frames": 8}
+                }
+              ]
+            }
+          },
+          {"name": "LLLShell"},
+          {"name": "LLLStar"},
+          {"name": "LLLEntryPhaseRng"},
+          {"name": "LLLMrI"},
+          {"name": "LLLMrICount"}
+        ]
+      },
+      {
+        "name": "Course_LLL_Volcano",
+        "params": {"bound_directives": [{"kind": "Inverse::Arc", "weight": 2, "target": {"kind": "ActiveStar"}}]},
+        "children": [
+          {"name": "LLLVolcanoStar"},
+          {"name": "LLLVolcanoEntryRng"},
+          {"name": "LLLVolcanoPoleNear", "children": [{"name": "LLLVolcanoPoles"}]},
+          {"name": "LLLVolcanoPlats"}
+        ]
+      },
+      {
+        "name": "Course_SSL",
+        "params": {"directive_weights": {"Tech::GrowHeldBobomb": 20.0, "Tech::HeldCarryStar": 24.0, "Tech::ArmDeathWarp": 8.0}},
+        "children": [
+          {"name": "SSLCap", "params": {"expiring_below": 1350}},
+          {
+            "name": "SSLKlepto",
+            "params": {
+              "bound_directives": [
+                {
+                  "kind": "Inverse::GoTo",
+                  "weight": 2,
+                  "target": {"kind": "Box", "min": [1300, 1150, -2600], "max": [1650, 1450, -2250]}
+                }
+              ]
+            }
+          },
+          {"name": "SSLPillars", "params": {"gate_near_bhv": "bhvPyramidPillarTouchDetector", "gate_near_radius": 500}},
+          {"name": "SSLKleptoPyramidTiming"},
+          {
+            "name": "SSLStar",
+            "params": {"bound_directives": [{"kind": "Inverse::Arc", "weight": 2, "target": {"kind": "ActiveStar"}}]}
+          },
+          {"name": "SSLPreTopHoleRng"},
+          {"name": "SSLPillarNear", "params": {"radius": 500.0}, "children": [{"name": "SSLPillarTouch"}]},
+          {
+            "name": "SSLOasisEnemies",
+            "params": {"gate_near_bhv": "bhvPokey", "gate_near_radius": 400, "silent_if_star": ["SSL:7"]}
+          },
+          {"name": "SSLPokeyBlueCoinImmune", "params": {"part_radius": 420.0}},
+          {"name": "SSLWingCapColumn"},
+          {
+            "name": "US_SSL100c_MidRel1065_Rng",
+            "kind": "RngLens",
+            "doc": "Mid-level RNG decomposition for US SSL:100c at rel=1065 (f=72333, L8A1, 57c): 1928/2049 (94.09%) pass vs 1.54% at entry; 100% RNG-invariant from rel=1080.",
+            "params": {
+              "level": 8,
+              "area": 1,
+              "center": [-1344.2, 1264.5, 4222.1],
+              "radius": 350.0,
+              "min_stars": 62,
+              "max_stars": 62,
+              "min_coins": 52,
+              "max_coins": 62,
+              "controllable_only": true,
+              "rng_buckets": 12,
+              "gt_mod": 0,
+              "target_seeds_file": "basins/us_ssl100c_rel1065.json"
+            }
+          }
+        ]
+      },
+      {
+        "name": "Course_SSL_Pyramid",
+        "children": [
+          {"name": "SSLPyramidElevator"},
+          {"name": "SSLPyramidStar"},
+          {"name": "SSLPyramidBlueSwitchRng"},
+          {"name": "SSLBlueSwitch"},
+          {"name": "SSLSecrets"},
+          {"name": "SSLPyramidSecrets"},
+          {
+            "name": "SSLPyramidElevNear",
+            "kind": "Near",
+            "params": {
+              "bhv": ["bhvPyramidElevator"],
+              "radius": 1100,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::DynGeo",
+                  "weight": 2,
+                  "target": {"kind": "Contact", "slot": 19, "behavior": "bhvPyramidElevator", "mode": "Board", "pos": [0, 4856, 256]}
+                }
+              ]
+            },
+            "children": [
+              {
+                "name": "SSLPyramidElevRide",
+                "kind": "PlatformRide",
+                "params": {"bhv": ["bhvPyramidElevator"], "step": 400, "grid_log2": 0}
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "Course_SSL_Eyerok",
+        "params": {"bound_directives": [{"kind": "Inverse::Arc", "weight": 2, "target": {"kind": "ActiveStar"}}]},
+        "children": [
+          {"name": "SSLEyerokWake"},
+          {
+            "name": "SSLEyerokBoss",
+            "params": {
+              "bound_directives": [
+                {
+                  "kind": "Inverse::GoTo",
+                  "weight": 2,
+                  "target": {"kind": "Box", "min": [380, -1654, -3513], "max": [620, -1414, -3273]}
+                }
+              ]
+            }
+          },
+          {"name": "SSLEyerokStar"},
+          {"name": "SSLEyerokArenaPhase"}
+        ]
+      },
+      {
+        "name": "Course_JRB",
+        "children": [
+          {"name": "JRBBlueSwitch"},
+          {"name": "JRBCap"},
+          {"name": "JRBStar"},
+          {"name": "JRBPreBlueSwitchRng"},
+          {"name": "JRBShipDeckRng"},
+          {
+            "name": "JRBCaveChestNear",
+            "children": [{"name": "JRBCaveChests", "params": {"step": 4096, "facing_coarse": 0}}]
+          },
+          {"name": "JRBCannonBuddy"},
+          {
+            "name": "US_JRB100c_MidRel525_Rng",
+            "kind": "RngLens",
+            "doc": "Mid-level RNG decomposition for US JRB:100c at rel=525 (f=78248, L12A1, 24c): 42/2049 (2.05%) pass vs 1.54% at entry; 100% RNG-invariant from rel=540.",
+            "params": {
+              "level": 12,
+              "area": 1,
+              "center": [3063.5, -2966.0, -5680.2],
+              "radius": 350.0,
+              "min_stars": 67,
+              "max_stars": 67,
+              "min_coins": 19,
+              "max_coins": 29,
+              "controllable_only": true,
+              "rng_buckets": 12,
+              "gt_mod": 0,
+              "target_seeds_file": "basins/us_jrb100c_rel525.json"
+            }
+          }
+        ]
+      },
+      {
+        "name": "Course_JRB_Ship",
+        "children": [{"name": "JRBShipStar"}, {"name": "JRBShipChests", "params": {"step": 4096, "facing_coarse": 0}}]
+      },
+      {"name": "Course_SA", "children": [{"name": "SAStar"}]},
+      {
+        "name": "Upstairs_74to118",
+        "params": {
+          "directive_rules": [
+            {
+              "min_stars": 89,
+              "max_stars": 89,
+              "missing_stars": ["SL:7"],
+              "doc": "v134: Pre-SL hub RNG exploration at 89* before SL:100c — boost Rng::Toggle/DustBurn and cull dead BowserStage/SecretEntrance tries (42/0 in v133).",
+              "weights": {
+                "Rng::Toggle": 8.0,
+                "Rng::DustBurn": 8.0,
+                "BowserStage::Enter": 0.0,
+                "SecretEntrance::Enter": 0.0,
+                "Tech::Door50Blj": 0.0
+              }
+            }
+          ]
+        },
+        "children": [
+          {"name": "UpstairsToads", "params": {"max_dist": 600}},
+          {"name": "UpstairsToadStar"},
+          {"name": "WDWPaintingHeight", "params": {"min": [-960.0, 1500.0, -480.0]}},
+          {"name": "TTCClockHand"},
+          {"name": "UpstairsStarDoor50"},
+          {"name": "PreRRPaintingRng", "params": {"target_seeds": [63008]}, "doc": null},
+          {"name": "PreTTCPaintingRng", "params": {"target_seeds_file": "basins/ttc100c_gpu_op8_top512.json"}},
+          {
+            "name": "PreTTCSingleStarRng",
+            "kind": "RngLens",
+            "params": {
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "weight": 3.0, "target": {"kind": "Painting", "course": 14}},
+                {"kind": "Inverse::RngSteer", "weight": 4, "target": {"kind": "RuntimeRng"}}
+              ],
+              "level": 6,
+              "area": 2,
+              "center": [-359.0, 2611.0, 7282.0],
+              "radius": 450.0,
+              "min_stars": 114,
+              "max_stars": 117,
+              "controllable_only": true,
+              "grid_log2": 0,
+              "rng_buckets": 16,
+              "gt_mod": 0
+            },
+            "doc": "v126c: Route-independent pre-TTC clock-painting hub RNG diversity for V094..V097 (114..117*, TTC_SPEED_RANDOM). Keeps 16 RNG lanes in L6A2 within 450u of the clock face so Rng::Toggle states survive until TtcClock::EnterAt enters L14A1 (unlocking fast 42.0 pendulum draws in TTCPendulumOpening). Zero target_seeds, <=16v, silent outside 114..117*."
+          },
+          {"name": "UpstairsStairsBLJ"},
+          {
+            "name": "PreTTMPaintingRng",
+            "kind": "RngLens",
+            "params": {
+              "level": 6,
+              "area": 2,
+              "center": [-675, 1203, 3763],
+              "radius": 450,
+              "min_stars": 76,
+              "max_stars": 76,
+              "controllable_only": true,
+              "rng_buckets": 16,
+              "target_seeds": [63376]
+            }
+          },
+          {
+            "name": "PreTHIPaintingRng",
+            "params": {"center": [-5255, 1306, -3241], "radius": 450, "min_stars": 84, "max_stars": 84, "target_seeds": [35362]},
+            "doc": "US 7310M THI:100c exact period gt_mod=4 (also passes dgt=+1)."
+          },
+          {
+            "name": "PreSLPaintingRng",
+            "params": {
+              "bound_directives": [{"kind": "Inverse::GoTo", "weight": 4.0, "target": {"kind": "Painting", "course": 10}}],
+              "center": [3308, 1470, -221],
+              "radius": 450,
+              "min_stars": 89,
+              "max_stars": 89
+            },
+            "doc": "Route-independent RNG diversity before the SL painting: 16 seed buckets (no verbatim target seeds), no gt multiplier, bound to SL painting entry. SL:100c Moneybag dupe is RNG-basin dependent; snow zone L10A1 yields 20 unique Class B 0f exit deltas (stick_micro_1_3u + cam taps)."
+          },
+          {
+            "name": "PreWDWPaintingRng",
+            "kind": "RngLens",
+            "params": {
+              "level": 6,
+              "area": 2,
+              "center": [-650, 1203, -92],
+              "radius": 450,
+              "min_stars": 100,
+              "max_stars": 100,
+              "controllable_only": true,
+              "rng_buckets": 16,
+              "target_seeds": [57206]
+            }
+          }
+        ]
+      },
+      {
+        "name": "Course_TTM",
+        "params": {"directive_weights": {"Tech::HeldCarryStar": 18.0, "Tech::ArmDeathWarp": 6.0}},
+        "children": [
+          {"name": "TTMUkiki"},
+          {
+            "name": "TTMCloneHold",
+            "doc": "TTM has five native Bob-ombs. Omit bhv to key only real holds and count copies of the held behavior.",
+            "params": {"bhv": null}
+          },
+          {"name": "TTMStar", "params": {"max_dist": 900}},
+          {"name": "TTMShroomSlideRng"},
+          {"name": "TTMUkikiCatch"},
+          {"name": "TTMDeathWarpArmed"},
+          {"name": "TTMBobombSlot60"},
+          {"name": "TTMRedVsLootCoinOrder"},
+          {
+            "name": "US_TTM100c_MidRel2220_Rng",
+            "kind": "RngLens",
+            "doc": "Mid-level RNG decomposition for US TTM:100c at rel=2220 (f=89742, L36A1, 97c): 11/2049 (0.54%) pass vs 1.54% at entry; 100% RNG-invariant from rel=2235.",
+            "params": {
+              "level": 36,
+              "area": 1,
+              "center": [-1524.1, -2047.0, -2685.1],
+              "radius": 350.0,
+              "min_stars": 76,
+              "max_stars": 76,
+              "min_coins": 92,
+              "max_coins": 102,
+              "controllable_only": true,
+              "rng_buckets": 12,
+              "gt_mod": 0,
+              "target_seeds_file": "basins/us_ttm100c_rel2220.json"
+            }
+          }
+        ]
+      },
+      {"name": "Course_TTM_Slide", "children": []},
+      {"name": "Course_TTM_A3", "children": []},
+      {"name": "Course_TTM_A4", "children": []},
+      {
+        "name": "Course_THI_Huge",
+        "params": {
+          "bound_directives": [
+            {"kind": "Inverse::Cannon", "weight": 4.0, "target": {"kind": "ActiveStar"}},
+            {"kind": "Inverse::GoTo", "weight": 3.0, "target": {"kind": "ActiveStar"}},
+            {"kind": "Inverse::Arc", "weight": 2, "target": {"kind": "ActiveStar"}}
+          ]
+        },
+        "children": [
+          {
+            "name": "THIPiranhas",
+            "params": {"area": 1, "gate_near_bhv": "bhvFirePiranhaPlant", "gate_near_radius": 1400},
+            "doc": "Huge Island is L13A1. Count the plants only near the S1 fight before collection."
+          },
+          {"name": "THIPiranhaHit"},
+          {"name": "THIKoopaRace"},
+          {"name": "THIKoopaClaim"},
+          {"name": "THIHugeStar"},
+          {"name": "THIHugePipeRng"},
+          {"name": "THIPreWigglerHoleRng"},
+          {"name": "THIKoopaTalk"},
+          {
+            "name": "THIBljSites",
+            "params": {
+              "bound_directives": [
+                {
+                  "kind": "Inverse::SpeedBuild",
+                  "weight": 2,
+                  "target": {"kind": "Box", "min": [-2650, -560, 4520], "max": [-2220, -400, 4880]},
+                  "min_speed": 180
+                }
+              ]
+            }
+          },
+          {"name": "THIHyperWalk", "params": {"min_speed": 300.0}},
+          {"name": "THIKoopaLooseCoin"},
+          {
+            "name": "US_THI100c_MidRel1635_Rng",
+            "kind": "RngLens",
+            "doc": "Mid-level RNG decomposition for US THI:100c at rel=1635 (f=96264, L13A1, 85c): 1014/2049 (49.49%) pass vs 1.54% at entry; 100% RNG-invariant from rel=1650.",
+            "params": {
+              "level": 13,
+              "area": 1,
+              "center": [7090.3, -1535.0, -3227.3],
+              "radius": 350.0,
+              "min_stars": 84,
+              "max_stars": 84,
+              "min_coins": 80,
+              "max_coins": 90,
+              "controllable_only": true,
+              "rng_buckets": 12,
+              "gt_mod": 0,
+              "target_seeds_file": "basins/us_thi100c_rel1635.json"
+            }
+          }
+        ]
+      },
+      {
+        "name": "Course_THI_Tiny",
+        "params": {"bound_directives": null},
+        "children": [
+          {"name": "THIDrain"},
+          {
+            "name": "THITinyStar",
+            "params": {"bound_directives": [{"kind": "Inverse::GoTo", "weight": 3.0, "target": {"kind": "ActiveStar"}}]}
+          },
+          {"name": "THITinyPipeRng"},
+          {"name": "THITinySecrets"},
+          {"name": "THITinySecretNear", "children": [{"name": "THITinySecretTouch"}]}
+        ]
+      },
+      {
+        "name": "Course_THI_Cave",
+        "params": {
+          "bound_directives": [
+            {"kind": "Inverse::GoTo", "weight": 3.0, "target": {"kind": "ActiveStar"}},
+            {"kind": "Inverse::Arc", "weight": 2, "target": {"kind": "ActiveStar"}}
+          ]
+        },
+        "children": [
+          {
+            "name": "THIWiggler",
+            "params": {
+              "bound_directives": [
+                {
+                  "kind": "Inverse::GoTo",
+                  "weight": 2,
+                  "target": {"kind": "Box", "min": [145, 2100, -1850], "max": [385, 2300, -1630]}
+                }
+              ],
+              "max_dist": 1100
+            }
+          },
+          {"name": "THICaveStar"}
+        ]
+      },
+      {
+        "name": "Course_SL",
+        "params": {
+          "grid_log2": 9,
+          "y_grid_log2": 9,
+          "rare_directives": ["Coins::Reach100", "RedCoin::Chain2"],
+          "directive_rules": [
+            {
+              "doc": "Prioritize the Chill Bully approach on the final SL visit after the head star.",
+              "has_stars": ["SL:7", "SL:5", "SL:6", "SL:1"],
+              "missing_stars": ["SL:2"],
+              "max_coins": 12,
+              "weights": {"BigBully::PushOff": 32.0}
+            },
+            {
+              "doc": "v114: Speed::InverseFollow culled in SL (REPORT_v113_us_jp_sl100c_slshell_max79.md: 22 tried / 0 met, broken_directives).",
+              "weights": {"Speed::InverseFollow": 0.0}
+            },
+            {
+              "min_coins": 20,
+              "doc": "v112: BigBully::PushOff zeroed at >= 20 coins (first-match per kind) so SL:100c coin legs never drift into SL:2 (US v111 hijack at 79c).",
+              "weights": {"BigBully::PushOff": 0.0}
+            },
+            {
+              "has_stars": ["SL:7"],
+              "missing_stars": ["SL:5"],
+              "doc": "v112: post-100c red-coin leg (SL:5 missing): RedCoin::Next / Chain2 explicitly outrank Mario::PosDist; star directives fall through to the SL:7 rule below.",
+              "weights": {"RedCoin::Next": 32.0, "RedCoin::Chain2": 24.0, "Mario::PosDist": 0.0}
+            },
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {"Star::Collect": 40.0, "Mission::ReachStar": 0.0, "Mission::ReachRedCoinStar": 0.0}
+            },
+            {
+              "has_100c": false,
+              "min_coins": 97,
+              "max_coins": 97,
+              "doc": "v127: at exactly 97c (7/8 reds), block loose-coin directives from grabbing a yellow coin (97->98) before RC#8 (98->100 triggers +110f double cutscene!).",
+              "weights": {
+                "Enemy::Defeat": 0.0,
+                "Pole::Climb": 0.0,
+                "Coins::Spawn100NearStar": 0.0,
+                "Coins::ClusterTour": 0.0,
+                "Coins::Reach100": 0.0,
+                "Coin::Collect": 0.0,
+                "RedCoin::Next": 36.0,
+                "RedCoin::Chain2": 24.0,
+                "Shell::Drive": 24.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 80,
+              "max_coins": 99,
+              "doc": "v127 (unshadowed above min_coins:20): endgame coin leg (80..99c before SL:100c): prioritize red coins, shell driving and shell meadow sweep.",
+              "weights": {
+                "Enemy::Defeat": 0.0,
+                "Pole::Climb": 0.0,
+                "RedCoin::Next": 28.0,
+                "RedCoin::Chain2": 24.0,
+                "Shell::Drive": 24.0,
+                "Coins::ShellMeadowSweep": 26.0,
+                "Coins::Reach100": 20.0,
+                "Coin::Collect": 18.0,
+                "CoinFormation::Sweep": 18.0,
+                "Inverse::GoTo": 16.0,
+                "Inverse::SpeedBuild": 16.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 20,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Coins::ClusterTour": 32.0,
+                "Coins::Reach100": 28.0,
+                "Coins::Milestone": 0.0,
+                "TwoStar::CoinRun": 0.0,
+                "Moneybag::DupeOscillate": 0.0,
+                "Coin::Collect": 24.0,
+                "CoinFormation::Sweep": 22.0,
+                "Object::Break": 0.0,
+                "TwoStar::WingRing": 32.0,
+                "BlueCoinSwitch::Press": 24.0,
+                "BlueCoinSwitch::Run": 28.0,
+                "HiddenBlueCoin::Collect": 28.0,
+                "Coins::Spawn100NearStar": 36.0,
+                "Coins::ShellMeadowSweep": 34.0,
+                "Shell::Drive": 30.0,
+                "RedCoin::Chain2": 22.0,
+                "RedCoin::Next": 18.0,
+                "Inverse::GoTo": 18.0,
+                "Inverse::SpeedBuild": 18.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 13,
+              "max_coins": 19,
+              "doc": "Debloat post-pop meadow sweep (13..19c): stop Moneybag::DupeOscillate once awake/popped and unstarve sweep/drive/inverse.",
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Coins::ClusterTour": 32.0,
+                "Coins::Reach100": 28.0,
+                "Coins::Milestone": 0.0,
+                "TwoStar::CoinRun": 0.0,
+                "Moneybag::DupeOscillate": 0.0,
+                "Coin::Collect": 20.0,
+                "CoinFormation::Sweep": 22.0,
+                "Object::Break": 0.0,
+                "TwoStar::WingRing": 32.0,
+                "BlueCoinSwitch::Press": 24.0,
+                "BlueCoinSwitch::Run": 28.0,
+                "HiddenBlueCoin::Collect": 28.0,
+                "Coins::Spawn100NearStar": 36.0,
+                "Coins::ShellMeadowSweep": 32.0,
+                "Shell::Drive": 28.0,
+                "RedCoin::Chain2": 16.0,
+                "RedCoin::Next": 14.0,
+                "Inverse::GoTo": 16.0,
+                "Inverse::SpeedBuild": 16.0
+              }
+            },
+            {
+              "has_100c": false,
+              "max_coins": 12,
+              "doc": "Pre-pop/early Moneybag dupe leg (<= 12c): Moneybag::DupeOscillate stays eligible alongside sweep/drive/inverse.",
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Coins::ClusterTour": 32.0,
+                "Coins::Reach100": 28.0,
+                "Coins::Milestone": 0.0,
+                "TwoStar::CoinRun": 0.0,
+                "Moneybag::DupeOscillate": 28.0,
+                "Coin::Collect": 20.0,
+                "CoinFormation::Sweep": 20.0,
+                "Object::Break": 0.0,
+                "TwoStar::WingRing": 32.0,
+                "BlueCoinSwitch::Press": 24.0,
+                "BlueCoinSwitch::Run": 28.0,
+                "HiddenBlueCoin::Collect": 28.0,
+                "Coins::Spawn100NearStar": 36.0,
+                "Coins::ShellMeadowSweep": 30.0,
+                "Shell::Drive": 26.0,
+                "RedCoin::Chain2": 14.0,
+                "Inverse::GoTo": 16.0,
+                "Inverse::SpeedBuild": 16.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 28.0,
+                "Mission::ReachStar": 24.0,
+                "Mission::ReachRedCoinStar": 24.0,
+                "RedCoin::Next": 20.0,
+                "RedCoin::Chain2": 12.0
+              }
+            },
+            {
+              "has_stars": ["SL:7"],
+              "doc": "v109: post-100c finish leg (SL:100c -> SL:5 red-coin star). v108 burned 5,030 Enemy::Defeat + 2,937 Pole::Climb picks on a leg with no enemy/pole outcome; keep the star, red-coin and shell-sweep directives high instead.",
+              "weights": {
+                "Enemy::Defeat": 0.0,
+                "Pole::Climb": 0.0,
+                "Star::Collect": 40.0,
+                "Mission::ReachStar": 32.0,
+                "Mission::ReachRedCoinStar": 32.0,
+                "RedCoin::Next": 28.0,
+                "RedCoin::Chain2": 20.0,
+                "Shell::Drive": 20.0,
+                "Coins::ShellMeadowSweep": 20.0
+              }
+            },
+            {"has_100c": false, "max_coins": 99, "weights": {"Rng::Toggle": 6.0}}
+          ]
+        },
+        "children": [
+          {
+            "name": "SLChillBully",
+            "doc": "Keep the close contact and knockback phases within 400 units. In v135 US the Bully follows SL:100c. Suppress this lens after SL:2 or above 12 coins.",
+            "params": {"max_dist": 400, "gate_max_coins": 12}
+          },
+          {"name": "SLMoneybagDupe", "params": {"gate_max_coins": 12, "max_awake_bags": 20}},
+          {
+            "name": "SLPrePopRng",
+            "kind": "RngLens",
+            "doc": "v134: Route-independent 16-bucket RNG diversity right at the 30-Moneybag pop site (c<=12, 89*) so distinct snow/hub RNG coin clouds do NOT overwrite each other before popping (100% silent once c>12 or stars!=89).",
+            "params": {
+              "level": 10,
+              "area": 1,
+              "center": [-2322.0, 1170.0, -4076.0],
+              "radius": 500.0,
+              "min_stars": 89,
+              "max_stars": 89,
+              "min_coins": 0,
+              "max_coins": 12,
+              "controllable_only": true,
+              "grid_log2": 0,
+              "rng_buckets": 16,
+              "gt_mod": 1
+            }
+          },
+          {
+            "name": "SLStar",
+            "doc": "Track the nearby star by spawn phase without subdividing the Chill Bully star flight.",
+            "params": {
+              "step": 350,
+              "max_dist": 700,
+              "compact_spawn": true,
+              "bound_directives": [{"kind": "Inverse::GoTo", "weight": 4, "target": {"kind": "ActiveStar"}}]
+            }
+          },
+          {
+            "name": "SLMeadowHarvest",
+            "doc": "West shell harvest uses four supply tiers at 10..69c and two return headings relative to the live red at 70..93c. East of x=-2000 SLMeadowRed6Exit owns the return.",
+            "params": {
+              "reach": 0.0,
+              "min_coins": 10,
+              "gate_max_coins": 93,
+              "west_return": true,
+              "shell_only": true,
+              "pop_tiers": false,
+              "potential_tiers": false,
+              "compact_potential": true
+            }
+          },
+          {
+            "name": "SLMeadowRed6Exit",
+            "kind": "SLMeadowRed6Exit",
+            "doc": "v148 / Fable #18: Shell return east of x=-2000 with five reds. 70..84 and 85..92 coins crossed with alignment; 93c uses parity instead (coins & 1) so odd-parity 93c single-cutscene paths are never overwritten by even-parity 92c states (6 values). Credit: community SL 100c brute-forcer sm64_us_gfxtest_260125.",
+            "params": {
+              "parity_above": 93,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::SpeedBuild",
+                  "weight": 2,
+                  "target": {"kind": "Box", "min": [3223, 1160, -5124], "max": [3463, 1400, -4884]},
+                  "min_speed": 62
+                },
+                {"kind": "Inverse::GoTo", "weight": 5, "target": {"kind": "NearestRedCoin"}}
+              ]
+            }
+          },
+          {
+            "name": "SLMeadowLastCoin",
+            "doc": "v148 / Fable #18: coin_tiers=6 parity-aware ([91..92,94/93-ODD/95..96/97/98/99]) x red_buckets=2 (<7/>=7) = 12v. Stage retains the exact red count and mask. 93c (ODD) is in its own tier so the single-cutscene dt=+4 merge (93->Red#6=95->97->99->Spindrift=100) can NEVER be overwritten by a faster 94c (EVEN) path that leads to the +115f double-cutscene trap (94->96->98->100 dt=0). Credit: community SL 100c brute-forcer sm64_us_gfxtest_260125.",
+            "params": {
+              "min_coins": 91,
+              "coin_tiers": 6,
+              "red_buckets": 2,
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "weight": 5, "target": {"kind": "NearestRedCoin"}},
+                {
+                  "kind": "Inverse::EnemyLure",
+                  "weight": 2,
+                  "target": {"kind": "Contact", "slot": 29, "behavior": "bhvSpindrift", "mode": "Launch", "pos": [4399, 1067, -5105]}
+                }
+              ]
+            }
+          },
+          {
+            "name": "SLPost100cStarApproach",
+            "doc": "US finish approach only. One field, five 180u tiers per tangible spawned star (SL:7 then SL:5). Silent at 900u and beyond, during dances and without the target.",
+            "params": {
+              "star_bhvs": ["bhvSpawnedStarNoLevelExit", "bhvStarSpawnCoordinates"],
+              "max_dist": 900.0,
+              "step": 180.0,
+              "tiers": 5
+            }
+          },
+          {
+            "name": "SLShellNear",
+            "children": [
+              {
+                "name": "SLShell",
+                "doc": "Keep the live yellow contact bit through the southern turn and the side approaches. Exclude the central cloud and empty rides.",
+                "params": {
+                  "step": 1200,
+                  "silent_empty_ride": true,
+                  "min_coins": 20,
+                  "min_z": -5400.0,
+                  "max_z": -3000.0,
+                  "exclude_box": [-3800.0, -5400.0, -800.0, -3400.0],
+                  "min_x": null,
+                  "max_x": null
+                }
+              }
+            ]
+          },
+          {"name": "SLSnowmanBridge"}
+        ]
+      },
+      {
+        "name": "Course_SL_Igloo",
+        "params": {
+          "directive_rules": [
+            {
+              "doc": "Steer the backward walk after the capless BLJ toward the Spindrift before the igloo star.",
+              "has_stars": ["SL:7", "SL:5"],
+              "missing_stars": ["SL:6"],
+              "max_coins": 12,
+              "weights": {"Tech::HyperWalk": 16.0, "Enemy::Defeat": 10.0}
+            },
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {"Star::Collect": 40.0, "Mission::ReachStar": 0.0, "Mission::ReachRedCoinStar": 0.0}
+            },
+            {
+              "has_100c": false,
+              "min_coins": 20,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Coins::ClusterTour": 32.0,
+                "Coins::Reach100": 32.0,
+                "Coins::Milestone": 20.0,
+                "TwoStar::CoinRun": 32.0,
+                "TwoStar::WingRing": 32.0,
+                "BlueCoinSwitch::Press": 24.0,
+                "BlueCoinSwitch::Run": 28.0,
+                "HiddenBlueCoin::Collect": 28.0,
+                "Coins::Spawn100NearStar": 36.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 28.0,
+                "Mission::ReachStar": 24.0,
+                "Mission::ReachRedCoinStar": 24.0,
+                "RedCoin::Next": 20.0,
+                "RedCoin::Chain2": 12.0
+              }
+            }
+          ]
+        },
+        "children": [
+          {
+            "name": "SLIglooCage",
+            "kind": "Side",
+            "doc": "Distinguish the two sides of T139 during a capless clip near the star.",
+            "params": {"point": [0.0, 300.0, 1229.0], "normal": [0.0, 0.0, -1.0], "radius": 500.0, "silent_if_star": ["SL:6"]}
+          },
+          {"name": "SLIglooStar"}
+        ]
+      },
+      {
+        "name": "Course_WDW",
+        "children": [
+          {"name": "WDWBoxes"},
+          {
+            "name": "WDWStar",
+            "params": {"bound_directives": [{"kind": "Inverse::Arc", "weight": 2, "target": {"kind": "ActiveStar"}}]}
+          },
+          {"name": "WDWPreTownRng"},
+          {"name": "WDWSecrets"},
+          {"name": "WDWSecretsTouch", "params": {"max_left": 4}},
+          {"name": "WDWCannonClosed"},
+          {
+            "name": "WDWExpressNear",
+            "kind": "PosDist",
+            "params": {
+              "point": [1024, 3277, -2112],
+              "radius": 150,
+              "step": 400,
+              "max_dist": 1100,
+              "gate_near_bhv": "bhvWdwExpressElevatorPlatform",
+              "gate_near_radius": 1100,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::DynGeo",
+                  "weight": 2,
+                  "target": {
+                    "kind": "Contact",
+                    "slot": 67,
+                    "behavior": "bhvWdwExpressElevatorPlatform",
+                    "mode": "Board",
+                    "pos": [1024, 3277, -2112]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "Course_WDW_Town",
+        "children": [
+          {"name": "WDWTownBoxes"},
+          {"name": "WDWTownStar"},
+          {"name": "WDWTownBlueSwitchRng"},
+          {
+            "name": "US_WDW100c_MidRel1200_Rng",
+            "kind": "RngLens",
+            "doc": "Mid-level RNG decomposition for US WDW:100c at rel=1200 (f=110807, L11A2, 75c): 1/2049 (0.05%) pass vs 1.54% at entry; 100% RNG-invariant from rel=1215.",
+            "params": {
+              "level": 11,
+              "area": 2,
+              "center": [-462.6, -1726.5, 2178.2],
+              "radius": 350.0,
+              "min_stars": 100,
+              "max_stars": 100,
+              "min_coins": 70,
+              "max_coins": 80,
+              "controllable_only": true,
+              "rng_buckets": 12,
+              "gt_mod": 0,
+              "target_seeds_file": "basins/us_wdw100c_rel1200.json"
+            }
+          }
+        ]
+      },
+      {
+        "name": "Course_RR",
+        "params": {
+          "bound_directives": [
+            {"kind": "Inverse::Cannon", "weight": 4.0, "target": {"kind": "ActiveStar"}},
+            {"kind": "Inverse::Wallkick", "weight": 2, "target": {"kind": "ActiveStar"}}
+          ]
+        },
+        "children": [
+          {
+            "name": "RRCarpetStart",
+            "params": {
+              "bound_directives": [
+                {
+                  "kind": "Inverse::DynGeo",
+                  "weight": 2,
+                  "target": {
+                    "kind": "Contact",
+                    "slot": 121,
+                    "behavior": "bhvPlatformOnTrack",
+                    "mode": "Board",
+                    "pos": [4500, -1820, 2050]
+                  }
+                },
+                {
+                  "kind": "Inverse::SpeedBuild",
+                  "weight": 2,
+                  "target": {"kind": "Box", "min": [4090, -1953, 1984], "max": [4330, -1713, 2224]},
+                  "min_speed": 60
+                }
+              ]
+            }
+          },
+          {"name": "RRTransferLaunch"},
+          {"name": "RRHouseLaunch"},
+          {"name": "RRCarpetHub"},
+          {
+            "name": "RRCruiser",
+            "params": {"bound_directives": [{"kind": "Inverse::GoTo", "weight": 2, "target": {"kind": "ActiveStar"}}]}
+          },
+          {"name": "RRBlueSwitch"},
+          {
+            "name": "RRStar",
+            "params": {
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "weight": 3.0, "target": {"kind": "ActiveStar"}},
+                {"kind": "Inverse::Arc", "weight": 2, "target": {"kind": "ActiveStar"}}
+              ]
+            }
+          },
+          {"name": "RRPreBlueShaftRng"},
+          {"name": "RRMazeCruiserSplitRng"},
+          {"name": "RRSwingPendulum"},
+          {
+            "name": "RRCarpetNear",
+            "params": {
+              "radius": 1250.0,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::DynGeo",
+                  "weight": 2,
+                  "target": {
+                    "kind": "Contact",
+                    "slot": 118,
+                    "behavior": "bhvPlatformOnTrack",
+                    "mode": "Board",
+                    "pos": [540, 865, -160]
+                  }
+                },
+                {
+                  "kind": "Inverse::DynGeo",
+                  "weight": 2,
+                  "target": {
+                    "kind": "Contact",
+                    "slot": 103,
+                    "behavior": "bhvSwingPlatform",
+                    "mode": "Board",
+                    "pos": [-2213, -2582, 6257]
+                  }
+                }
+              ]
+            },
+            "children": [{"name": "RRCarpetRide"}]
+          },
+          {"name": "RRPoleNear", "params": {"radius": 600.0}, "children": [{"name": "RRPoles"}]},
+          {"name": "RRCannonBuddy"},
+          {"name": "RRCarpetBlj", "params": {"min": [-8192, 1500, -8192], "max": [8192, 8192, 8192]}}
+        ]
+      },
+      {
+        "name": "Course_TTC",
+        "params": {
+          "bound_directives": [
+            {"kind": "Inverse::RngSteer", "weight": 4, "target": {"kind": "TtcFastDraw", "slot": 11}},
+            {"kind": "Inverse::DynGeo", "weight": 3, "target": {"kind": "PedroLaunch", "slot": 11}},
+            {"kind": "Inverse::Wallkick", "weight": 2, "target": {"kind": "ActiveStar"}},
+            {"kind": "Inverse::Arc", "weight": 2, "target": {"kind": "ActiveStar"}}
+          ],
+          "directive_weights": {"BlueCoinSwitch::Press": 0.0, "BlueCoinSwitch::Pound": 0.0, "BlueCoinSwitch::Run": 0.0},
+          "directive_rules": [
+            {
+              "min_stars": 114,
+              "max_stars": 117,
+              "has_stars": ["TTC:6", "TTC:7"],
+              "max_coins": 0,
+              "max_y": -4300,
+              "weights": {"Inverse::Arc": 0.0, "Inverse::Wallkick": 0.0, "Inverse::RngSteer": 48.0, "Inverse::DynGeo": 56.0}
+            },
+            {
+              "min_stars": 114,
+              "has_stars": ["TTC:6", "TTC:7"],
+              "doc": "fable v135: post-100c single-star TTC visits (V094..V097, 114..117*). Every known line (7310M + the four 2026 ILs) is pedro-spot BLJ ladder -> wall-kick hyperspeed ascent; Platform::Board/Ride + Pole::Climb measured tried>=20/met=0 in 4 separate V097 runs, and the red star (TTC:6) is already owned. First-match rule => must stay in front.",
+              "weights": {
+                "RedCoin::Next": 0.0,
+                "RedCoin::Chain2": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Coins::ClusterTour": 0.0,
+                "Coins::Reach100": 0.0,
+                "Platform::Board": 1.0,
+                "Platform::Ride": 1.0,
+                "Pole::Climb": 1.0,
+                "Tech::Blj": 24.0,
+                "Tech::BljAny": 24.0,
+                "WallKick::Climb": 16.0,
+                "Inverse::RngSteer": 24.0,
+                "Inverse::DynGeo": 28.0,
+                "Star::Collect": 0.0,
+                "Inverse::SpeedBuild": 10,
+                "Inverse::Arc": 6,
+                "Inverse::Wallkick": 8
+              },
+              "max_stars": 117
+            },
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {"Star::Collect": 40.0, "Mission::ReachStar": 0.0, "Mission::ReachRedCoinStar": 0.0}
+            },
+            {
+              "has_100c": false,
+              "min_coins": 20,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Coins::ClusterTour": 32.0,
+                "Coins::Reach100": 32.0,
+                "Coins::Milestone": 20.0,
+                "TwoStar::CoinRun": 32.0,
+                "TwoStar::WingRing": 32.0,
+                "BlueCoinSwitch::Press": 0.0,
+                "BlueCoinSwitch::Run": 0.0,
+                "HiddenBlueCoin::Collect": 28.0,
+                "Coins::Spawn100NearStar": 36.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 8.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 24.0,
+                "RedCoin::Next": 20.0,
+                "RedCoin::Chain2": 12.0,
+                "Platform::Board": 16.0,
+                "Platform::Ride": 16.0,
+                "Pole::Climb": 16.0,
+                "WallKick::Climb": 10.0
+              }
+            },
+            {"weights": {"Rng::Toggle": 10.0}}
+          ]
+        },
+        "children": [
+          {"name": "TTCBLJLens", "params": {"radius": 200, "speed_step": 32.0, "max_speed_bucket": 5}},
+          {
+            "name": "TTCPedroBljLow",
+            "kind": "Lens",
+            "doc": "fable v135/v136 + v142: low-speed tier of the TTC pedro-spot BLJ ladder (505,-4407,-721). 4u/tier clamped to +-7 => <=15v, handing off cleanly to TTCBLJLens (32u/tier clamped to +-5 covering -32..-150) and TTCLowerRng fast tiers (>55 fv, step 75). Eliminates the -30..-150 gap loops when TTCLowerRng slow RNG is silenced on V094..V097 (114..117*).",
+            "params": {
+              "center": [505, -4407, -721],
+              "radius": 120,
+              "grid_log2": 0,
+              "speed_step": 4.0,
+              "yaw_sectors": 0,
+              "max_speed_bucket": 7,
+              "actions": []
+            }
+          },
+          {"name": "TTCBlueSwitch"},
+          {"name": "TTCCloneHold"},
+          {
+            "name": "TTCPendulumOpening",
+            "kind": "TTCPendulumAccel",
+            "doc": "Key slot 11 from the first draw (64) through the fast return redraw (64 + 36 + 0 or 5). Leave the remaining ladder to the BLJ speed lenses. Course_TTC binds TtcFastDraw so steering can start before the redraw without keying the spawn swing.",
+            "params": {
+              "level": 14,
+              "area": 1,
+              "max_dist": 850.0,
+              "max_coins": 0,
+              "slot": 11,
+              "opening_only": true,
+              "launch_step": 2,
+              "launch_base": 117,
+              "launch_max_tier": 3,
+              "launch_min_timer": 64,
+              "launch_max_timer": 105
+            }
+          },
+          {"name": "TTCSquish"},
+          {
+            "name": "TTCStar",
+            "params": {"bound_directives": [{"kind": "Inverse::GoTo", "weight": 3.0, "target": {"kind": "ActiveStar"}}]}
+          },
+          {"name": "TTCAscent"},
+          {
+            "name": "TTCLowerRng",
+            "doc": "v142: Four slow RNG buckets through 113 stars (V093 TTC:100c+S6 only) and six fast BLJ speed tiers (>55 fv, step 75). At 114..117 stars (V094..V097 single-star visits: S4/S1/S2/S5) slow RNG is silent (previously 10v through 116* caused 115,272c = 61% archive bloat on TTC:S2) while fast BLJ speed tiers remain and TTCPendulumOpening keys the observed draw/return timing.",
+            "params": {"rng_buckets": 4, "max_fv": 55.0, "fv_step": 75.0, "rng_max_stars": 113}
+          },
+          {
+            "name": "TTCMidChokeRng",
+            "doc": "Mid-climb & bhvBlueCoinSwitch (-1203, -19, -170) — v142: rng_max_stars 113 (was 116) so post-100c single-star visits V094..V097 (114..117*, S4/S1/S2/S5) do not absorb freed lower-TTC budget into 8 RNG buckets during hyperspeed ascent, while V093 (112..113*, TTC:100c+S6) keeps 8 buckets.",
+            "params": {"rng_max_stars": 113}
+          },
+          {
+            "name": "TTCUpperCogRng",
+            "doc": "Upper Thwomp / Moving Bars / Spinner cog choke. v142: rng_max_stars 113 keeps 8 buckets on V093 (TTC:100c+S6, 112..113*) and silences upper RNG bloat on V094..V097 single-star visits (114..117*).",
+            "params": {"rng_max_stars": 113}
+          },
+          {"name": "TTCThwompNear", "children": [{"name": "TTCThwompHand"}]},
+          {"name": "TTCPoleNear", "children": [{"name": "TTCPoles"}]},
+          {
+            "name": "TTCCogNear",
+            "kind": "PosDist",
+            "params": {
+              "point": [954, -1627, -1448],
+              "radius": 150,
+              "step": 400,
+              "max_dist": 900,
+              "gate_near_bhv": "bhvTTCCog",
+              "gate_near_radius": 900,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::DynGeo",
+                  "weight": 2,
+                  "target": {"kind": "Contact", "slot": 31, "behavior": "bhvTTCCog", "mode": "Board", "pos": [954, -1627, -1448]}
+                }
+              ],
+              "min": [200, -2300, -2200],
+              "max": [1700, -950, -700]
+            }
+          },
+          {
+            "name": "TTCRotatingSolidNear",
+            "kind": "PosDist",
+            "params": {
+              "point": [-1314, -2892, 1353],
+              "radius": 150,
+              "step": 400,
+              "max_dist": 1100,
+              "gate_near_bhv": "bhvTTCRotatingSolid",
+              "gate_near_radius": 1100,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::DynGeo",
+                  "weight": 2,
+                  "target": {
+                    "kind": "Contact",
+                    "slot": 5,
+                    "behavior": "bhvTTCRotatingSolid",
+                    "mode": "Board",
+                    "pos": [-1314, -2892, 1353]
+                  }
+                }
+              ]
+            }
+          },
+          {"name": "TTCElevatorLaunch"}
+        ]
+      },
+      {
+        "name": "Upstairs_118to120",
+        "params": {
+          "progress": {
+            "steps": [
+              {"min_x": -332, "max_x": -127, "min_y": 4813, "max_y": 4888, "min_z": -3453, "max_z": -3248, "bonus": 80},
+              {"min_x": -332, "max_x": -127, "min_y": 4813, "max_y": 5017, "min_z": -3453, "max_z": -3248, "bonus": 70},
+              {"min_y": 4600.0, "max_z": -2200.0, "bonus": 60},
+              {"min_y": 3050.0, "max_z": 3650.0, "bonus": 45},
+              {"min_y": 3050.0, "bonus": 35},
+              {"min_y": 2150.0, "min_z": 4950.0, "bonus": 20}
+            ]
+          }
+        },
+        "children": [
+          {
+            "name": "Phase4EndlessStairsBLJ",
+            "params": {
+              "max_speed_bucket": 3,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::SpeedBuild",
+                  "weight": 2,
+                  "target": {"kind": "Box", "min": [-420, 3280, 850], "max": [-180, 4050, 2400]},
+                  "min_speed": 100
+                }
+              ],
+              "min": [-420, 3280, 850],
+              "max": [-180, 4050, 2400],
+              "center": null,
+              "radius": null
+            }
+          }
+        ]
+      },
+      {
+        "name": "Course_WMotR",
+        "children": [
+          {
+            "name": "WMotRCap",
+            "params": {"timer_step": 500, "expiring_below": 1100, "gate_min_coins": 16, "silent_if_star": ["WMOTR:1"]},
+            "doc": "Track the wing timer on the final approach after all eight reds. The star spawn freezes the timer near 950."
+          },
+          {"name": "WMotRStar"}
+        ]
+      },
+      {
+        "name": "Course_BitS",
+        "children": [
+          {"name": "BitSMovingPlats"},
+          {"name": "BitSPurpleSwitch"},
+          {"name": "BitSRedStar"},
+          {
+            "name": "BitSPipe",
+            "params": {
+              "speed_step": 16,
+              "yaw_sectors": 0,
+              "max_speed_bucket": 3,
+              "bound_directives": [
+                {
+                  "kind": "Inverse::Arc",
+                  "weight": 2,
+                  "target": {"kind": "Box", "min": [171, 6472, -6210], "max": [531, 6832, -5850]}
+                }
+              ]
+            }
+          },
+          {"name": "BitSFerrisPlats"},
+          {"name": "BitSPoleNear", "children": [{"name": "BitSPoles"}]},
+          {
+            "name": "BitSSeesawNear",
+            "kind": "Near",
+            "params": {
+              "bhv": ["bhvSeesawPlatform"],
+              "radius": 1200,
+              "bound_directives": [{"kind": "Inverse::DynGeo", "weight": 2, "target": {"kind": "SeesawPitch", "slot": 85, "pitch": 2048}}]
+            },
+            "children": [
+              {
+                "name": "BitSSeesawRide",
+                "kind": "PlatformRide",
+                "params": {"bhv": ["bhvSeesawPlatform"], "step": 400, "grid_log2": 0}
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "Bowser3",
+        "params": {"bound_directives": [{"kind": "Inverse::Arc", "weight": 2, "target": {"kind": "ActiveStar"}}]},
+        "children": [
+          {
+            "name": "Bowser3Fight",
+            "params": {"boss_grid_log2": 0, "step": 0, "sectors": 0, "spin_step": 0, "grid_log2": 0, "allow_spatial_grid": null}
+          },
+          {
+            "name": "Bowser3GrandStar",
+            "params": {"bound_directives": [{"kind": "Inverse::GoTo", "weight": 2, "target": {"kind": "ActiveStar"}}]}
+          },
+          {"name": "Bowser3ArenaYaw", "params": {"speed_step": 16, "yaw_sectors": 0, "max_speed_bucket": 3}}
+        ]
+      },
+      {"name": "Ending", "children": []},
+      {
+        "name": "DeathWarp",
+        "kind": "DeathWarp",
+        "doc": "Live NULL-floor or death-plane warp before/after pickup in BBH, HMC, SSL, BoB and TTM (1/2). Enlarged SSL carry with a live exit star out (3), and within 1800 units of it (4).",
+        "params": {"zones": [[4, 1], [7, 1], [8, 1], [9, 1], [36, 1]]}
+      }
+    ]
+  }
+}
