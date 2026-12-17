@@ -1402,7 +1402,8 @@
           "key_coin_pareto": true,
           "stage_bonus": 20,
           "directive_weights": {
-            "BBH::Climb2FDuringFlight": 16.0
+            "BBH::Climb2FDuringFlight": 16.0,
+            "Tech::BooOverlap": 14.0
           },
           "directive_rules": [
             {
