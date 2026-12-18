@@ -1,6 +1,6 @@
 # Venturi
 
-**A declarative Go-Explore TAS search and optimization engine for Super Mario 64 120★ *(formerly Objective Scattershot / OSS2)*. Every result is a Frame-0 verified `.m64` replay with zero RAM edits.**
+**A TAS toolkit for Mario 64 optimising/splicing/speedrunning/solving**
 
 ## 🏆 US 120★ WR · `-94f` / `-161 VIs` vs [TASVideos 7310M](https://tasvideos.org/7310M) · 2026-12-16
 
@@ -56,13 +56,9 @@ The table records the earlier v115 tests. Both BoB:S6 and WMotR are now in the f
 
 <!-- AUTOSPLICE_TABLE:END -->
 
-### Verification & Changes
-
-Both US v136 movies reach 120★ and the Grand Star from power-on with zero RAM edits. The Frames WR first reaches the Grand Star at **f128,713** (`-94f`, `-154 VIs` versus 7310M). The VI WR reaches it at **f128,714** (`-93f`, `-161 VIs`). Both keep `cf & 4 == 4` on every gameplay frame from f170 through the Grand Star.
-
 #### Where the 94 frames came from
 
-The US and JP runs reuse or port inputs from [TASVideos 7310M](https://tasvideos.org/7310M) alongside the individual-level replays credited below and Venturi's own optimizations. The table compares the Frames WR with 7310M. Positive values cost time.
+Improvements from [TASVideos 7310M](https://tasvideos.org/7310M):
 
 | Route or visit | Δ frames | Δ VIs | Change and credit |
 |---|---:|---:|---|
