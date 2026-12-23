@@ -1,6 +1,6 @@
 # Venturi
 
-**A declarative Go-Explore TAS search and optimization engine for Super Mario 64 120★ *(formerly Objective Scattershot / OSS2)*. Every result is a Frame-0 verified `.m64` replay with zero RAM edits.**
+**A TAS toolkit for Mario 64 optimising/splicing/speedrunning/solving**
 
 ## 🏆 US 120★ Emulator WR · `-94f` / `-161 VIs` vs [TASVideos 7310M](https://tasvideos.org/7310M) · 2026-12-16
 
@@ -66,7 +66,7 @@ The US Fixed-Cam replay keeps the six menu switches from `7310M`. The [camera au
 
 #### Where the emulator WR saved 94 frames
 
-The US and JP runs reuse or port inputs from [TASVideos 7310M](https://tasvideos.org/7310M) alongside the individual-level replays credited below and Venturi's own optimizations. The table compares the Frames WR with 7310M. Positive values cost time.
+Improvements from [TASVideos 7310M](https://tasvideos.org/7310M):
 
 | Route or visit | Δ frames | Δ VIs | Change and credit |
 |---|---:|---:|---|
