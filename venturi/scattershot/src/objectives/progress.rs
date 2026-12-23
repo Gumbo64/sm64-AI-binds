@@ -463,6 +463,12 @@ pub struct Stage {
     /// Optional 4-quadrant yaw when moving/airborne (for turnaround corridors).
     #[serde(default)]
     pub key_yaw_quad: bool,
+    /// Key world horizontal velocity quadrant (0=stationary, 1..4=NE/SE/SW/NW)
+    /// paired with `forward_vel` sign (`>=0` vs `<0`), giving 8 non-aliasing
+    /// moving states so opposite bounce legs and opposite bounce parities never
+    /// overwrite each other in the same spatial voxel.
+    #[serde(default)]
+    pub key_vel_dir_and_fvel_sign: bool,
     /// Keep distinct approaches to a moving sub-lava Bully in BitFS.
     #[serde(default)]
     pub key_bitfs_orbit: bool,
@@ -666,6 +672,7 @@ impl Objective for Stage {
             "supply_sig",
             "delayed_warp",
             "bully_orbit",
+            "vel_dir_fvel_sign",
         ]
     }
 
@@ -797,6 +804,22 @@ impl Objective for Stage {
         }
         if self.key_yaw_quad {
             cx.put(2, ((st.yaw as u16 as u32 * 4) >> 16) as i32);
+        }
+        if self.key_vel_dir_and_fvel_sign {
+            let fv_sign = if st.forward_vel > 1.0 {
+                1
+            } else if st.forward_vel < -1.0 {
+                2
+            } else {
+                0
+            };
+            let vel_quad = if st.vel[0] * st.vel[0] + st.vel[2] * st.vel[2] > 1.0 {
+                let ang = st.vel[0].atan2(st.vel[2]);
+                ((ang / std::f32::consts::FRAC_PI_2).floor() as i32).rem_euclid(4) + 1
+            } else {
+                0
+            };
+            cx.put(13, vel_quad * 3 + fv_sign);
         }
         if self.key_health {
             cx.put(3, (st.health >> 8) as i32);
@@ -1569,6 +1592,39 @@ mod tests {
         let s_deleted = crate::testutil::with_objects(base, vec![]);
         assert_eq!(tree.stage_bonus(&s_deleted), Some(150));
         assert_eq!(tree.directive_weight(&s_deleted, "WallKick::Climb"), Some(32.0));
+    }
+
+    #[test]
+    fn stage_key_vel_dir_and_fvel_sign_separates_all_four_states() {
+        let cfg = r#"{
+            "kind": "Root", "name": "R", "params": {},
+            "children": [
+                {
+                    "kind": "Stage", "name": "Slide",
+                    "params": {
+                        "level": 27, "area": 1, "grid_log2": 8,
+                        "key_vel_dir_and_fvel_sign": true
+                    }
+                }
+            ]
+        }"#;
+        let tree = crate::objective::Tree::load(cfg).unwrap();
+        let mk = |vx: f32, vz: f32, fv: f32| {
+            let mut s = crate::testutil::st([950.0, -2370.0, -5600.0], fv, 27, 1, 0);
+            s.vel = [vx, 0.0, vz];
+            tree.key(&s)
+        };
+        let nw_neg = mk(-250.0, 140.0, -292.0);
+        let nw_pos = mk(-250.0, 140.0, 292.0);
+        let nw_zero = mk(-250.0, 140.0, 0.0);
+        let se_pos = mk(250.0, -140.0, 292.0);
+        let se_neg = mk(250.0, -140.0, -292.0);
+        let all = [nw_neg, nw_pos, nw_zero, se_pos, se_neg];
+        for i in 0..all.len() {
+            for j in (i + 1)..all.len() {
+                assert_ne!(all[i], all[j], "states {i} and {j} must not alias");
+            }
+        }
     }
 }
 

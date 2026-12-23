@@ -174,6 +174,38 @@ class StToolsTests(unittest.TestCase):
             self.assertEqual(res["st"]["state"]["rom"], "jp")
             self.assertEqual(res["trimmed_m64"]["start_type"], 1)
 
+            # Convert M64+SAVE -> Mupen64-rr gzipped .st and verify exact Mupen64-rr layout & invariants.
+            rr_bytes = st_tools.convert_m64p_to_mupen64rr(out_st.read_bytes())
+            rr_path = Path(tmp) / "out_rr.st"
+            rr_path.write_bytes(rr_bytes)
+            rr_raw = gzip.decompress(rr_bytes)
+            self.assertGreaterEqual(len(rr_raw), 0xA02BB4 + 8)
+            self.assertEqual(rr_raw[:32], b"85D61F5525AF708C9F1E84DCE6DC10E9")
+            # rdram_device_manuf bit 31 cleared
+            self.assertEqual(struct.unpack_from("<I", rr_raw, 0x20 + 36)[0] & 0x80000000, 0)
+            # is_movie == 0 at end
+            self.assertEqual(struct.unpack_from("<I", rr_raw, len(rr_raw) - 4)[0], 0)
+            rr_info = st_tools.load_st_file(rr_path)
+            self.assertEqual(rr_info["format"], "mupen64rr")
+            self.assertEqual(rr_info["container"], "gzip")
+            self.assertEqual(rr_info["rdram_offset"], "0x1b0")
+            self.assertEqual(rr_info["state"]["rom"], "jp")
+
+            # Verify patch_rdram_mario updates action/yaw/pos/vel/fv cleanly on Mupen64-rr .st
+            patched = st_tools.patch_rdram_mario(
+                rr_bytes, "jp",
+                action=0x0400044A, yaw=5100,
+                pos=(-5890.0, -3925.24, -1800.0),
+                vel=(-178.5, 0.0, -335.5), forward_vel=-380.0,
+            )
+            patched_path = Path(tmp) / "patched_rr.st"
+            patched_path.write_bytes(patched)
+            pinfo = st_tools.load_st_file(patched_path)
+            self.assertEqual(pinfo["state"]["mario"]["action"], "0x0400044a")
+            self.assertEqual(pinfo["state"]["mario"]["yaw"], 5100)
+            self.assertAlmostEqual(pinfo["state"]["mario"]["pos"][0], -5890.0, places=2)
+            self.assertAlmostEqual(pinfo["state"]["mario"]["forward_vel"], -380.0, places=2)
+
 
 if __name__ == "__main__":
     unittest.main()

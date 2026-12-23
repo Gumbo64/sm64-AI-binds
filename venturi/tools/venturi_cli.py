@@ -428,11 +428,96 @@ def _verified_boot_polls(path):
     return 1
 
 
+def _resolve_7310m_reference(args, rom):
+    import console_check
+
+    ref_arg = getattr(args, "reference_7310m", None)
+    want_match = bool(getattr(args, "match_7310m", False) or ref_arg)
+    if not want_match:
+        return None
+    if rom != "us":
+        raise CliError(f"--match-7310m / --reference-7310m requires a US movie (got rom={rom.upper()}).")
+    if ref_arg:
+        ref_path = Path(ref_arg)
+        if not ref_path.is_file():
+            raise CliError(f"7310M reference not found: {ref_arg}")
+        return ref_path
+    ref_path = console_check.find_default_7310m()
+    if ref_path is None:
+        raise CliError("Could not locate local 7310M reference .m64.\nFIX: pass --reference-7310m PATH.")
+    return ref_path
+
+
+def cmd_console_check(args):
+    """Run deterministic N64 console-compatibility checks on an .m64 replay."""
+    import console_check
+
+    hdr, pads = read_m64(args.m64)
+    file_size = os.path.getsize(args.m64)
+    boot_polls = _verified_boot_polls(args.m64)
+    strict = bool(getattr(args, "strict", False))
+    strict_oem = bool(getattr(args, "strict_oem_stick", False))
+    static_res = console_check.audit_header_and_inputs(
+        hdr, pads, file_size=file_size, forced_rom=args.rom, boot_polls=boot_polls,
+        strict=strict, strict_oem_stick=strict_oem,
+    )
+    rom = static_res["rom"]
+    ref_path = _resolve_7310m_reference(args, rom)
+
+    replay_res = None
+    if not getattr(args, "no_replay", False):
+        emu = Emu(rom)
+        n = len(pads) - boot_polls
+        if getattr(args, "until_frame", None) is not None:
+            n = min(args.until_frame, n)
+        mon = console_check.ReplayConsoleMonitor(initial_cf=emu.st.camera_selection_flags)
+        for f in range(n):
+            pad = pads[f + boot_polls]
+            emu.step(pad)
+            mon.observe(emu.frame, pad, emu.st, LEVEL_NAMES)
+        replay_res = mon.summarize(strict=strict)
+
+    fixed_cam_res = None
+    if ref_path is not None:
+        if boot_polls:
+            raise CliError("--match-7310m requires a canonical 0-lead movie (not a +1f -mupen64plus.m64 twin).")
+        try:
+            fixed_cam_res = console_check.run_7310m_parity(
+                Path(args.m64), ref_path, exact_windows=bool(getattr(args, "exact_windows", False))
+            )
+        except ValueError as exc:
+            raise CliError(str(exc))
+
+    report = console_check.combine_reports(static_res, replay_res, fixed_cam_res=fixed_cam_res)
+    report["file"] = args.m64
+    lines = [f"FILE   {args.m64}  ({len(pads)} inputs, rom={rom.upper()})"] + console_check.format_report(report)
+    emit(args, report, lines)
+    return 0 if report["pass"] else 1
+
+
 def cmd_verify(args):
     hdr, pads = read_m64(args.m64)
     rom, info, problems = detect_rom(hdr, len(pads), args.rom)
     boot_polls = _verified_boot_polls(args.m64)
+    want_console = bool(
+        getattr(args, "console_check", False)
+        or getattr(args, "match_7310m", False)
+        or getattr(args, "reference_7310m", None)
+    )
+    console_mod = None
+    console_mon = None
+    console_static = None
+    ref_path = None
+    if want_console:
+        import console_check as console_mod
+        ref_path = _resolve_7310m_reference(args, rom)
+        console_static = console_mod.audit_header_and_inputs(
+            hdr, pads, file_size=os.path.getsize(args.m64), forced_rom=args.rom, boot_polls=boot_polls,
+            strict=bool(args.strict_header), strict_oem_stick=bool(getattr(args, "strict_oem_stick", False)),
+        )
     emu = Emu(rom)
+    if want_console:
+        console_mon = console_mod.ReplayConsoleMonitor(initial_cf=emu.st.camera_selection_flags)
     n = len(pads) - boot_polls
     if args.until_frame is not None:
         n = min(args.until_frame, n)
@@ -444,7 +529,10 @@ def cmd_verify(args):
     prev_level = emu.st.level
     level_changes = 0
     for f in range(n):
-        emu.step(pads[f + boot_polls])
+        pad = pads[f + boot_polls]
+        emu.step(pad)
+        if console_mon is not None:
+            console_mon.observe(emu.frame, pad, emu.st, LEVEL_NAMES)
         stars = emu.st.stars
         if stars != prev_stars:
             masks = emu.course_masks()
@@ -508,6 +596,28 @@ def cmd_verify(args):
     if args.strict_header and problems:
         result["checks"]["strict_header"] = {"pass": False, "problems": problems}
         ok = False
+    console_report = None
+    if want_console:
+        replay_cc = console_mon.summarize(strict=bool(args.strict_header))
+        fixed_cam_res = None
+        if ref_path is not None:
+            if boot_polls:
+                raise CliError("--match-7310m requires a canonical 0-lead movie (not a +1f -mupen64plus.m64 twin).")
+            try:
+                fixed_cam_res = console_mod.run_7310m_parity(
+                    Path(args.m64), ref_path, exact_windows=bool(getattr(args, "exact_windows", False))
+                )
+            except ValueError as exc:
+                raise CliError(str(exc))
+        console_report = console_mod.combine_reports(console_static, replay_cc, fixed_cam_res=fixed_cam_res)
+        result["console_check"] = console_report
+        result["checks"]["console_check"] = {
+            "pass": console_report["pass"],
+            "checks": console_report["checks"],
+            "failures": console_report["failures"],
+            "warnings": console_report["warnings"],
+        }
+        ok &= console_report["pass"]
     result["pass"] = bool(ok)
 
     lines = [
@@ -534,6 +644,9 @@ def cmd_verify(args):
         for e in star_events:
             lines.append(f"   f={e['frame']:>7} L{e['level']:<2} {e['stars']:>8} {e['masks']}")
     for name, chk in result["checks"].items():
+        if name == "console_check":
+            lines.append(f"CHECK  console_check: {'PASS' if chk['pass'] else 'FAIL'}")
+            continue
         fh = chk.get("first_hit")
         if name == "expect_save_flags":
             extra = (f" want={chk['want']} ({','.join(chk['want_names'])}) got={chk['got']}"
@@ -542,6 +655,8 @@ def cmd_verify(args):
             extra = (f" first_hit@frame {fh['frame']} (L{fh['level']} {fh['action']} pos={fh['pos']}, "
                      f"trailing={chk['trailing_frames_after_first_hit']}f)") if fh else ""
         lines.append(f"CHECK  {name}: {'PASS' if chk['pass'] else 'FAIL'}{extra}")
+    if console_report is not None:
+        lines.extend(console_mod.format_report(console_report))
     lines.append(f"RESULT {'PASS' if ok else 'FAIL'}")
     emit(args, result, lines)
     return 0 if ok else 1
@@ -5183,6 +5298,38 @@ def main(argv=None):
     sp.add_argument("--until-frame", "--to", action=ConsistentValue, type=int, help="stop replaying at this frame")
     sp.add_argument("--events", action="store_true", help="list every star event with frame + mask change")
     sp.add_argument("--strict-header", action="store_true", help="also fail on header warnings")
+    sp.add_argument("--console-check", action="store_true",
+                    help="run deterministic N64 console-compatibility checks (header/protocol/stick/PU Fixed-Cam/VR4300 FPU)")
+    sp.add_argument("--strict-oem-stick", action="store_true",
+                    help="with --console-check, fail if any stick exceeds physical OEM octagonal gate (|x|,|y|<=85, |x|+|y|<=140)")
+    sp.add_argument("--match-7310m", action="store_true",
+                    help="with --console-check, also enforce strict US 120-star Fixed-Cam parity against TASVideos 7310M")
+    sp.add_argument("--reference-7310m", metavar="PATH",
+                    help="explicit TASVideos 7310M .m64 path for Fixed-Cam parity (implies --console-check)")
+    sp.add_argument("--exact-windows", action="store_true",
+                    help="with --match-7310m, also require identical absolute Fixed-Cam switch frames")
+
+    sp = add("console-check", cmd_console_check,
+             "Audit an .m64 for deterministic N64 console compatibility (header, protocol, stick, PU Fixed-Cam, VR4300 FPU, optional 7310M parity).",
+             "examples:\n"
+             "  venturi_cli.py console-check us_console.m64 --match-7310m\n"
+             "  venturi_cli.py m64 console-check jp_master.m64 --rom jp --json\n"
+             "  venturi_cli.py console-check movie.m64 --no-replay --strict   # fast header+input protocol scan only\n"
+             "checks: M64 v3 power-on header & boot polls; impossible D-Pad (U+D, L+R), L+R+Start reset, reserved bits;\n"
+             "analog stick Joybus vs OEM octagonal gate; PU Fixed-Cam (cf&4==0, cf&1==0, R_TRIG); VR4300 FPU NaN/2^31 bounds;\n"
+             "optional 7310M Fixed-Cam parity via fixed_cam_audit.py.")
+    sp.add_argument("m64")
+    sp.add_argument("--rom", choices=["jp", "us"], help="force ROM (default: from header CRC/country)")
+    sp.add_argument("--until-frame", "--to", action=ConsistentValue, type=int, help="stop replaying at this frame")
+    sp.add_argument("--no-replay", action="store_true", help="skip Frame-0 replay (header & raw-input protocol checks only)")
+    sp.add_argument("--strict", action="store_true", help="treat non-OEM warnings (e.g. fps=0, missing R in PU, >=1e7 floats) as failures")
+    sp.add_argument("--strict-oem-stick", action="store_true",
+                    help="fail if any input exceeds physical OEM octagonal gate (|x|,|y|<=85, |x|+|y|<=140)")
+    sp.add_argument("--match-7310m", action="store_true",
+                    help="also enforce strict US 120-star Fixed-Cam parity against TASVideos 7310M")
+    sp.add_argument("--reference-7310m", metavar="PATH", help="explicit TASVideos 7310M .m64 path (implies --match-7310m)")
+    sp.add_argument("--exact-windows", action="store_true",
+                    help="with --match-7310m, also require identical absolute Fixed-Cam switch frames")
 
     sp = add("slice", cmd_slice, "Truncate an .m64 to its first N frames with a canonical header (for --seed prefixes).",
              "examples:\n  venturi_cli.py m64 slice runs/pass2_compile/master_pass2_120star_jp_2fv7.m64 --frames 24200 --out /tmp/seed.m64")

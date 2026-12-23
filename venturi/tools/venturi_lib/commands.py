@@ -34,6 +34,7 @@ GROUPS = {
         "slice": Leaf("slice"), "fix-header": Leaf("fix-header"), "export": Leaf("export"),
         "phases": Leaf("phases"), "viewer-url": Leaf("viewer-url"),
         "convert-cam": Leaf("convert-cam", "script"),
+        "console-check": Leaf("console-check"),
     },
     "splice": {
         "handoff": Leaf("handoff"), "rephase": Leaf("rephase"),

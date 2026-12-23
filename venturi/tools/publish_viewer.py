@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""publish_viewer.py -- one-command auto-publish of the 120★ (US, JP) × (Input Frames, Real-N64 VIs) matrix.
+"""publish_viewer.py -- one-command auto-publish of the 120★ benchmarks and US Fixed-Cam replay.
 
 Wired as `venturi_cli.py publish` (run it through the CLI so it re-execs into the project venv):
 
-    python3 tools/venturi_cli.py publish [--us-frames P] [--us-vi P] [--jp-frames P] [--jp-vi P]
+    python3 tools/venturi_cli.py publish [--us-frames P] [--us-vi P] [--us-console P] [--jp-frames P] [--jp-vi P]
                                          [--dry-run] [--no-build] [--no-commit] [--no-push]
 
 Steps (every step is cached by SHA-256, so re-running with unchanged inputs is cheap):
   1. Frame-0 verify every distinct .m64 (`verify --expect-stars 120 --expect-grand-star`, zero RAM edits).
+     Audit US console camera parity against 7310M before writing any files.
   2. Copy canonical Mupen64-rr .m64s + `+1f` Mupen64Plus twins into sm64-viewer/frontend/public/replays/obrrt2/.
   3. Deterministic VI cache: reuse `<stem>_vi.json` / `vi_det_*.json` per-visit sidecars (matched by SHA-256),
      run one libmupen64plus trace per run for the sparse per-frame lag map, write `public/delta/vi_<id>.json`.
@@ -24,6 +25,7 @@ import argparse
 import datetime as dt
 import hashlib
 import json
+import multiprocessing
 import os
 import shutil
 import struct
@@ -60,9 +62,11 @@ DEFAULTS = {
     "jp_frames": VENTURI / "runs" / "ds_swarm" / "master_live_120star_jp.m64",
     "jp_vi": VENTURI / "runs" / "ds_swarm" / "master_live_120star_jp.m64",
 }
+HOSTED_REFERENCE = OBRRT2 / "us120-7310m-128808.m64"
 REFERENCE = {
     "id": "us_7310m",
-    "path": COMBINED / "sm64-binds" / "tas" / "tasvideos-7310M-120star.m64",
+    "path": (HOSTED_REFERENCE if HOSTED_REFERENCE.is_file()
+             else COMBINED / "sm64-binds" / "tas" / "tasvideos-7310M-120star.m64"),
     "rom": "us",
     "short": "US 7310M (Ref)",
     "name": "TASVideos 7310M",
@@ -71,7 +75,9 @@ REFERENCE = {
 }
 VI_SIDECAR_DIRS = [SHARED_NOTES]
 FPS_VI = 60.0
-ROLE_ORDER = ["jp_vi", "jp_frames", "us_vi", "us_frames"]
+ROLE_ORDER = ["jp_vi", "jp_frames", "us_vi", "us_frames", "us_console"]
+EMULATOR_LABEL = "Emulator (Mario-Cam cf=0x4)"
+CONSOLE_LABEL = "Console-Safe Fixed-Cam (matches 7310M cf&4)"
 LEGACY_ALIASES = {  # pre-manifest ?delta=1 run ids -> matrix cell
     "us_wr": ("us", "frames"),
     "jp_master": ("jp", "vi"),
@@ -182,22 +188,23 @@ def resolve_runs(args) -> tuple[dict, dict, dict]:
     roles = {}
     for role in ROLE_ORDER:
         given = getattr(args, role, None)
-        p = Path(given) if given else (published_role_path(role) or DEFAULTS[role])
+        p = Path(given) if given else (published_role_path(role) or DEFAULTS.get(role))
+        if p is None:  # No implicit console claim on a pre-console manifest.
+            continue
         p = p.expanduser().resolve()
         if not p.is_file():
             raise PublishError(f"--{role.replace('_', '-')}: {p} does not exist")
         roles[role] = p
     by_key: dict[tuple, dict] = {}
-    for role in ROLE_ORDER:  # vi roles first, so a shared file gets the <rom>_vi id
+    for role, p in roles.items():  # vi roles first, so a shared file gets the <rom>_vi id
         rom, track = role.split("_")
-        p = roles[role]
         key = (rom, sha256_file(p))
         if key not in by_key:
             by_key[key] = {"id": role, "rom": rom, "path": p, "sha256": key[1], "roles": []}
         by_key[key]["roles"].append(track)
     runs = {r["id"]: r for r in by_key.values()}
     matrix = {rom: {} for rom in ("us", "jp")}
-    for role in ROLE_ORDER:
+    for role in roles:
         rom, track = role.split("_")
         matrix[rom][track] = next(r["id"] for r in runs.values() if r["rom"] == rom and track in r["roles"])
     ref_path = Path(REFERENCE["path"])
@@ -206,7 +213,7 @@ def resolve_runs(args) -> tuple[dict, dict, dict]:
     runs[REFERENCE["id"]] = {"id": REFERENCE["id"], "rom": REFERENCE["rom"], "path": ref_path,
                              "sha256": sha256_file(ref_path), "roles": ["ref"]}
     aliases = {}
-    for role in ROLE_ORDER:
+    for role in roles:
         rom, track = role.split("_")
         if role not in runs:
             aliases[role] = matrix[rom][track]
@@ -214,6 +221,29 @@ def resolve_runs(args) -> tuple[dict, dict, dict]:
         aliases[legacy] = matrix[rom][track]
     aliases["ref"] = REFERENCE["id"]
     return runs, matrix, aliases
+
+
+def verify_console(runs: dict, matrix: dict) -> None:
+    """The final camera flag alone cannot distinguish the US tracks."""
+    rid = matrix["us"].get("console")
+    if not rid:
+        return
+    from fixed_cam_audit import audit
+    from venturi_lib.m64 import CliError
+
+    run = runs[rid]
+    try:
+        result = audit(runs[REFERENCE["id"]]["path"], run["path"])
+    except (CliError, OSError, ValueError) as e:
+        raise PublishError(f"US camera audit failed: {e}") from e
+    if not result["pass"] or result["candidate"]["sha256"] != run["sha256"]:
+        raise PublishError(f"US camera parity failed: {result['checks']}, visits={result['mismatched_visits']}, "
+                           f"stars={result['mismatched_stars']}")
+    run["fixed_cam"] = {k: result[k] for k in ("fixed_frames", "fixed_visits", "fixed_stars",
+                                               "identical_absolute_windows")}
+    run["fixed_cam"]["windows"] = result["candidate"]["fixed_windows"]
+    log(f"      PASS {rid} vs 7310M: {result['fixed_frames']} Fixed-Cam frames, "
+        f"{len(result['fixed_visits'])} visits, {len(result['fixed_stars'])} stars")
 
 
 def verify_run(run: dict) -> dict:
@@ -270,6 +300,8 @@ def host_run(run: dict, hosted: dict, dry: bool) -> None:
             vis = run.get("vi", {}).get("total_vis")
             tail = f"-vi{vis}" if vis else ""
             stem = "us-120star-wr" if run["rom"] == "us" else "jp120-live"
+            if "console" in run["roles"]:
+                stem = "us-120star-console-safe"
             name = f"{stem}-{day}-{run['verify']['inputs']}{tail}.m64"
         if not dry:
             OBRRT2.mkdir(parents=True, exist_ok=True)
@@ -319,7 +351,8 @@ def find_vi_sidecar(run: dict) -> Path | None:
             continue
         if not isinstance(doc, dict) or "visits" not in doc or doc.get("total_frames") != n:
             continue
-        if not doc.get("deterministic", False) or doc.get("rom") != run["rom"]:
+        if (doc.get("rom") != run["rom"] or doc.get("deterministic") is not True
+                or doc.get("lead_polls") != 1 or not doc.get("fresh_eeprom") or not doc.get("gt_alignment_ok")):
             continue
         mv = Path(doc.get("movie", ""))
         twin_m64 = c.with_name(c.name[: -len("_vi.json")] + ".m64") if c.name.endswith("_vi.json") else None
@@ -337,7 +370,7 @@ def _vi_worker(path: str, rom: str, sidecar: str | None) -> dict:
         pass
     sys.path.insert(0, str(TOOLS))
     import vi_scorer as vs  # noqa: E402
-    trace = vs.mupen_trace(path, rom, lead=1)
+    trace = vs.mupen_trace(path, rom, lead=1, randomize_interrupt=False)
     doc = json.loads(Path(sidecar).read_text(encoding="utf-8")) if sidecar else None
     pf = vs.per_frame_vi_deltas(path, rom, lead=1, trace=trace)
     deltas = [fr["vi_delta"] for fr in pf["frames"]]
@@ -359,12 +392,15 @@ def _vi_worker(path: str, rom: str, sidecar: str | None) -> dict:
 
 def compact_vi(run: dict, res: dict) -> dict:
     doc = res["doc"]
+    if (doc.get("deterministic") is not True or doc.get("lead_polls") != 1
+            or not doc.get("fresh_eeprom") or not doc.get("gt_alignment_ok")):
+        raise PublishError(f"VI score failed deterministic replay checks for {run['id']}")
     return {
         "id": run["id"],
         "sha256": run["sha256"],
         "rom": run["rom"],
-        "deterministic": bool(doc.get("deterministic", True)),
-        "lead_polls": doc.get("lead_polls", 1),
+        "deterministic": doc["deterministic"],
+        "lead_polls": doc["lead_polls"],
         "total_frames": doc["total_frames"],
         "total_vis": doc["total_vis"],
         "total_lag_vis": doc["total_lag_vis"],
@@ -381,6 +417,49 @@ def compact_vi(run: dict, res: dict) -> dict:
     }
 
 
+def regroup_vi(doc: dict, boundaries: list) -> list:
+    """Apply today's visit cuts to the cached per-input costs, preserving every VI."""
+    n, lag = doc["total_frames"], doc["lag"]
+    if lag["enc"] != "gap" or lag["default"] != 2 or len(lag["f"]) != len(lag["d"]):
+        raise PublishError("unsupported sparse VI trace")
+    costs = [2] * n
+    frame = 0
+    for i, (gap, cost) in enumerate(zip(lag["f"], lag["d"])):
+        frame += gap
+        if frame >= n or gap < 0 or (i and not gap):
+            raise PublishError("invalid VI frame index")
+        costs[frame] = cost
+    if sum(costs) != doc["total_vis"] or sum(costs) - 2 * n != doc["total_lag_vis"]:
+        raise PublishError("cached per-frame VI costs disagree with the movie totals")
+    rows = []
+    start = 0
+    for v in boundaries:
+        end = v["end_f"]
+        if v["start_f"] != start or not start < end <= n:
+            raise PublishError("non-contiguous visit boundaries")
+        dur, vis = end - start, sum(costs[start:end])
+        rows.append(dict(visit=v["visit_id"], idx=v["idx"], course=v["course"], is_100c=v["is_100c"],
+                         stars_in=v["stars_in"], stars_out=v["stars_out"], start_frame=start,
+                         end_frame=end, dur_frames=dur, dur_vis=vis, lag_vis=vis - 2 * dur))
+        start = end
+    if start != n:
+        raise PublishError("VI visit boundaries do not cover the movie")
+    return rows
+
+
+def align_vi_cache(run: dict, doc: dict) -> bool:
+    """Old sidecars split at castle landing. Current scoring splits when control returns."""
+    from gpu_matrix import segment_db
+
+    if doc.get("boundary_mode") == segment_db.BOUNDARY_MODE:
+        return False
+    bounds, _ = segment_db.extract_visit_boundaries(run["rom"], str(run["path"]))
+    doc["visits"] = regroup_vi(doc, bounds)
+    doc["boundary_mode"] = segment_db.BOUNDARY_MODE
+    log(f"      {run['id']}: aligned {len(bounds)} VI visits to {segment_db.BOUNDARY_MODE}")
+    return True
+
+
 def ensure_vi(runs: dict, dry: bool) -> None:
     todo = []
     for run in runs.values():
@@ -389,7 +468,10 @@ def ensure_vi(runs: dict, dry: bool) -> None:
         if out.exists():
             try:
                 doc = json.loads(out.read_text(encoding="utf-8"))
-                if doc.get("sha256") == run["sha256"] and doc.get("lag"):
+                if (doc.get("sha256") == run["sha256"] and doc.get("lag")
+                        and doc.get("deterministic") is True and doc.get("lead_polls") == 1):
+                    if not dry and align_vi_cache(run, doc):
+                        write_json(out, doc, compact=True)
                     run["vi"] = doc
                     log(f"      VI cache hit  {run['id']}: {fmt_int(doc['total_vis'])} VIs (lag {fmt_int(doc['total_lag_vis'])})")
                     continue
@@ -400,11 +482,14 @@ def ensure_vi(runs: dict, dry: bool) -> None:
         todo.append((run, side))
     if not todo or dry:
         return
-    with ProcessPoolExecutor(min(len(todo), 3)) as ex:
+    # Camera verification has already initialized WASM's thread pool. Forking
+    # here can leave a child blocked on a lock held by a vanished thread.
+    with ProcessPoolExecutor(min(len(todo), 3), mp_context=multiprocessing.get_context("spawn")) as ex:
         futs = [(run, ex.submit(_vi_worker, str(run["path"]), run["rom"], str(side) if side else None)) for run, side in todo]
         for run, fut in futs:
             res = fut.result()
             doc = compact_vi(run, res)
+            align_vi_cache(run, doc)
             write_json(run["vi_json_path"], doc, compact=True)
             run["vi"] = doc
             kb = run["vi_json_path"].stat().st_size / 1024
@@ -427,13 +512,15 @@ def run_labels(run: dict, matrix: dict) -> None:
         return
     rom = run["rom"].upper()
     roles = run["roles"]
-    if run["rom"] == "us":
+    if "console" in roles:
+        kind = "Console-Safe Fixed-Cam"
+    elif run["rom"] == "us":
         kind = "WR" if set(roles) >= {"frames", "vi"} else ("Frames WR" if "frames" in roles else "VI WR")
     else:
         kind = "Master" if set(roles) >= {"frames", "vi"} else ("Frames Master" if "frames" in roles else "VI Master")
     run["short"] = f"{rom} {kind}"
     run["label"] = f"{rom} 120★ {kind} ({fmt_int(v['frames'])}f{vis_txt})"
-    run["track"] = "+".join(sorted(roles, key=["frames", "vi"].index))
+    run["track"] = "+".join(sorted(roles, key=["frames", "vi", "console"].index))
 
 
 def pair_list(runs: dict) -> list:
@@ -461,6 +548,8 @@ def build_manifest(runs: dict, matrix: dict, aliases: dict, pairs: list, index_e
         r = runs[rid]
         v = r["verify"]
         vi = r.get("vi") or {}
+        # Keep temporary --us-console paths out of the published manifest.
+        source = REPLAYS / r["file"] if "console" in r["roles"] else r["path"]
         out_runs.append({
             "id": rid,
             "short": r["short"],
@@ -479,9 +568,10 @@ def build_manifest(runs: dict, matrix: dict, aliases: dict, pairs: list, index_e
             "grand_star_frame": v["grand_star_frame"],
             "vis": vi.get("total_vis"),
             "lag_vis": vi.get("total_lag_vis"),
-            "cf_safe": bool((v.get("cf") or 0) & 4),
+            "cf_safe": rid == REFERENCE["id"] or bool(r.get("fixed_cam")),
+            **({"fixed_cam": r["fixed_cam"]} if r.get("fixed_cam") else {}),
             "vi_json": f"delta/vi_{rid}.json" if vi else None,
-            "source": REFERENCE["url"] if rid == REFERENCE["id"] else os.path.relpath(r["path"], VENTURI),
+            "source": REFERENCE["url"] if rid == REFERENCE["id"] else os.path.relpath(source, VENTURI),
             "regions": regions.get(r.get("file"), []),
         })
     out_pairs = []
@@ -500,7 +590,7 @@ def build_manifest(runs: dict, matrix: dict, aliases: dict, pairs: list, index_e
         "generated_at": now_iso(),
         "reference_id": REFERENCE["id"],
         "reference": {"name": REFERENCE["name"], "url": REFERENCE["url"]},
-        "matrix": {rom: {"frames": matrix[rom]["frames"], "vi": matrix[rom]["vi"]} for rom in ("us", "jp")},
+        "matrix": matrix,
         "aliases": aliases,
         "runs": out_runs,
         "pairs": out_pairs,
@@ -515,14 +605,15 @@ def generate_pairs(runs: dict, dry: bool, force: bool) -> list:
             "title": r["label"], "file": r["file"], "sha256": r["sha256"],
             "vi_json": str(r["vi_json_path"]) if r.get("vi") else None,
         })
+    # A boundary change invalidates pairs even if VI totals and spike counts are unchanged.
+    vi_hash = {k: hashlib.sha256(json.dumps(r.get("vi"), sort_keys=True).encode()).hexdigest()
+               for k, r in runs.items()}
     gen_sha = sha256_file(GENERATOR)[:16]
     spec_pairs = []
     for a, b in pair_list(runs):
         key_src = "|".join([runs[a]["sha256"], runs[b]["sha256"], runs[a]["short"], runs[b]["short"],
                             runs[a]["label"], runs[b]["label"], runs[a]["file"], runs[b]["file"],
-                            str(runs[a].get("vi", {}).get("total_vis")), str(runs[b].get("vi", {}).get("total_vis")),
-                            str(len(runs[a].get("vi", {}).get("lag", {}).get("f", []))),
-                            str(len(runs[b].get("vi", {}).get("lag", {}).get("f", []))), gen_sha])
+                            vi_hash[a], vi_hash[b], gen_sha])
         spec_pairs.append({"id": f"{a}-{b}", "left": a, "right": b, "out": str(DELTA / f"pair_{a}_vs_{b}.json"),
                            "cache_key": hashlib.sha256(key_src.encode()).hexdigest()[:24]})
     if not dry:
@@ -578,10 +669,10 @@ def update_index(runs: dict, matrix: dict, dry: bool) -> list:
                  f"[{stamp[:16].replace('T', ' ')} UTC]")
         desc = (f"Published {stamp[:16].replace('T', ' ')} UTC by `venturi_cli.py publish`. {r['label']}: Grand Star "
                 f"first_hit @f{fmt_int(v['grand_star_frame'])} ({fmt_signed(d_f, 'f')} vs TASVideos 7310M), 120th star "
-                f"@f{fmt_int(v['star_120_frame'])}, {fmt_int(vi.get('total_vis', 0))} deterministic real-N64 VIs "
+                f"@f{fmt_int(v['star_120_frame'])}, {fmt_int(vi.get('total_vis', 0))} deterministic libmupen64plus VIs "
                 f"(lag_vis={fmt_int(vi.get('total_lag_vis', 0))}, {fmt_signed(d_vi, ' VIs')} vs 7310M's "
                 f"{fmt_int((ref.get('vi') or {}).get('total_vis', 0))}). Frame-0 verified, zero RAM edits "
-                f"(rng={v.get('grand_rng')}, SaveFlags={v.get('save_flags')}, cf&4={'yes' if (v.get('cf') or 0) & 4 else 'no'}). "
+                f"(rng={v.get('grand_rng')}, SaveFlags={v.get('save_flags')}). {camera_label(r)}. "
                 f"Plays on the {r['rom'].upper()} ROM.")
         links = [
             {"label": "Compare side-by-side vs 7310M (Input Frames)", "url": compare_url(rid, "frames")},
@@ -610,6 +701,14 @@ def watch_url(run: dict, start: int = 0) -> str:
     return f"{SITE}?m64=replays/{run['file']}{s}&version={run['rom']}"
 
 
+def camera_label(run: dict) -> str:
+    if "console" in run["roles"]:
+        return CONSOLE_LABEL
+    if run["rom"] == "us" and (run["verify"].get("cf") or 0) & 4:
+        return EMULATOR_LABEL
+    return f"Grand Star cf&4={(run['verify'].get('cf') or 0) & 4:#x}"
+
+
 def readme_block(runs: dict, matrix: dict, stamp: str) -> str:
     ref = runs[REFERENCE["id"]]
     rv, rvi = ref["verify"], ref.get("vi") or {}
@@ -619,57 +718,76 @@ def readme_block(runs: dict, matrix: dict, stamp: str) -> str:
         "",
         f"## 120★ Benchmark (`{stamp[:16].replace('T', ' ')} UTC`)",
         "",
-        f"**Reference ([{REFERENCE['name']}]({REFERENCE['url']}), US {REFERENCE['timestamp']}):** "
+        f"**Reference ([{REFERENCE['name']}]({REFERENCE['url']}), US {REFERENCE['timestamp']})** · "
         f"**`{fmt_int(rv['frames'])}f`** (120★ `f{fmt_int(rv['star_120_frame'])}`, Grand Star `f{fmt_int(rv['grand_star_frame'])}`) · "
-        f"**`{fmt_int(rvi.get('total_vis', 0))} VIs`** (`{rvi.get('total_vis', 0) / FPS_VI / 60:.0f}:"
-        f"{rvi.get('total_vis', 0) / FPS_VI % 60:05.2f}` real-time on deterministic `libmupen64plus`) · "
+        f"**`{fmt_int(rvi.get('total_vis', 0))} VIs`** (`{int(rvi.get('total_vis', 0) // FPS_VI // 60)}:"
+        f"{rvi.get('total_vis', 0) / FPS_VI % 60:05.2f}` estimated on deterministic `libmupen64plus`) · "
         f"[Watch]({watch_url(ref)})",
         "",
-        "| ROM | Input Frames (vs. US `7310M`) | VI Estimate (vs. US `7310M`) |",
-        "|---|---|---|",
+        "| ROM | Input Frames (vs. US 7310M) | VI Estimate (vs. US 7310M) | Console-Safe Fixed-Cam (vs. US 7310M) |",
+        "|---|---|---|---|",
     ]
     for rom in ("us", "jp"):
         cells = []
-        for metric in ("frames", "vi"):
-            r = runs[matrix[rom][metric]]
-            v, vi = r["verify"], r.get("vi") or {}
-            if metric == "frames":
-                d = v["frames"] - rv["frames"]
-                val = f"**`{fmt_int(v['frames'])}f` (`{fmt_signed(d, 'f')}`)**"
+        for metric in ("frames", "vi", "console"):
+            rid = matrix[rom].get(metric)
+            if not rid:
+                cells.append("—")
+                continue
+            r = runs[rid]
+            frames = r["verify"]["frames"]
+            vis = (r.get("vi") or {}).get("total_vis", 0)
+            df, dv = frames - rv["frames"], vis - rvi.get("total_vis", 0)
+            frame_text = f"**`{fmt_int(frames)}f` (`{fmt_signed(df, 'f')}`)**"
+            vi_delta = f"`{fmt_signed(dv, ' VIs')}`"
+            if metric == "vi":
+                sign = "+" if dv > 0 else ("-" if dv < 0 else "±")
+                vi_delta += f" / `{sign}{abs(dv) / FPS_VI:.2f}s`"
+            vi_text = f"**`{fmt_int(vis)} VIs` ({vi_delta})**"
+            if metric == "vi":
+                val = vi_text
+            elif metric == "console":
+                val = f"{frame_text}<br>{vi_text}"
             else:
-                d = vi.get("total_vis", 0) - rvi.get("total_vis", 0)
-                val = (f"**`{fmt_int(vi.get('total_vis', 0))} VIs` (`{fmt_signed(d, ' VIs')}` / "
-                       f"`{'+' if d > 0 else ('-' if d < 0 else '±')}{abs(d) / FPS_VI:.2f}s`)**")
-            cells.append(f"{val}<br>[Watch]({watch_url(r)}) · [vs Ref]({SITE}{compare_url(r['id'], metric)})")
-        lines.append(f"| **{rom.upper()}** | {cells[0]} | {cells[1]} |")
+                val = frame_text
+            compare = compare_url(rid, "vi" if metric == "vi" else "frames")
+            cells.append(f"{val}<br>[Watch]({watch_url(r)}) · [vs Ref]({SITE}{compare})")
+        lines.append(f"| **{rom.upper()}** | " + " | ".join(cells) + " |")
     lines += [
         "",
-        "- **Input Frames** = Grand Star `first_hit` frame `+ 1` (the `7310M` convention: its `128,808`-frame movie "
-        "touches the Grand Star at `f128,807`), Frame-0 verified in `sm64-binds` WASM with zero RAM edits "
-        "(`venturi_cli.py verify --expect-stars 120 --expect-grand-star`); deltas are `first_hit` deltas, never "
-        "raw file lengths (trailing inputs after the Grand Star do not count).",
-        "- **VI Estimate** = deterministic `libmupen64plus` vertical interrupts over the whole movie (`vi_scorer.py`, "
-        "`RandomizeInterrupt=False`, HLE RSP + null GFX = main-CPU lag only, `+1f` boot poll, fresh EEPROM); 60 VIs = 1 s.",
-        "- **[vs Ref]** opens the universal side-by-side viewer (per-star frame deltas or per-visit VI deltas, "
-        "dual lockstep or VI-paced playback). All runs: "
-        f"[Watch timeline]({SITE}) · [Compare]({SITE}?compare=).",
-        "- **Direct `.m64` downloads (no webapp required):**",
+        "- **Input Frames** use the first Grand Star frame plus one. For 7310M, `first_hit` is "
+        "`f128,807` and the display count is `128,808f`. Deltas compare first hits and exclude trailing inputs. "
+        "All movies passed Frame-0 verification with 120 stars, the Grand Star and zero RAM edits.",
+        "- **VI Estimate** counts vertical interrupts at 60 VIs per second. Deterministic `libmupen64plus` "
+        "runs use `RandomizeInterrupt=False`, a fresh EEPROM and one neutral boot poll. "
+        "HLE RSP and null GFX model main-CPU lag only.",
+    ]
+    if "console" in matrix["us"]:
+        lines.append(f"- **{EMULATOR_LABEL}** applies to the US Input Frames and VI Estimate runs. "
+                     f"**{CONSOLE_LABEL}** reproduces the reference camera windows on every visit and star. "
+                     "Physical N64 playback remains untested.")
+    lines += [
+        "- **[vs Ref]** opens a side-by-side comparison with per-star frame deltas or per-visit VI deltas. "
+        f"[Watch timeline]({SITE}) · [Compare]({SITE}?compare=)",
+        "- **Direct `.m64` downloads**",
     ]
     seen = set()
     for rom in ("us", "jp"):
-        for metric in ("frames", "vi"):
-            rid = matrix[rom][metric]
-            if rid in seen:
+        for metric in ("frames", "vi", "console"):
+            rid = matrix[rom].get(metric)
+            if not rid or rid in seen:
                 continue
             seen.add(rid)
             r = runs[rid]
             v, vi = r["verify"], r.get("vi") or {}
-            cf = "Console/VI-Safe `cf=0x4`" if (v.get("cf") or 0) & 4 else "Input-Frame `cf=0x0`"
+            cf = camera_label(r)
             dl = f"[Mupen64-rr (`.m64`)]({SITE}replays/{r['file']}) (`sha256: {r['sha256'][:8]}...`)"
             if r.get("file_mupen64plus"):
                 dl += (f" · [Mupen64Plus `+1f` (`.m64`)]({SITE}replays/{r['file_mupen64plus']}) "
                        f"(`sha256: {r['sha256_mupen64plus'][:8]}...`)")
-            lines.append(f"  - **{r['label'].replace(' (', ' (`', 1).rstrip(')')}`, {cf}):** {dl}")
+            title = r["label"].split(" (", 1)[0] if metric != "console" else "US 120★"
+            lines.append(f"  - **{title}** · {cf} · `{fmt_int(v['frames'])}f · "
+                         f"{fmt_int(vi.get('total_vis', 0))} VIs` · {dl}")
     lines += ["", TABLE_END]
     return "\n".join(lines)
 
@@ -742,9 +860,10 @@ def commit_and_push(runs: dict, push: bool, stamp: str) -> None:
 def add_publish_args(sp: argparse.ArgumentParser) -> None:
     for role in ROLE_ORDER[::-1]:
         flag = "--" + role.replace("_", "-")
+        fallback = os.path.relpath(DEFAULTS[role], VENTURI) if role in DEFAULTS else "leave unlisted"
         sp.add_argument(flag, dest=role, metavar="PATH",
                         help=f"{role.replace('_', ' ').upper()} run (default: the run currently published in "
-                             f"runs_manifest.json, else {os.path.relpath(DEFAULTS[role], VENTURI)})")
+                             f"runs_manifest.json, else {fallback})")
     sp.add_argument("--dry-run", action="store_true", help="resolve, hash and report the plan; write nothing")
     sp.add_argument("--no-build", action="store_true", help="skip `npm test && npm run build` in sm64-viewer/frontend")
     sp.add_argument("--no-commit", action="store_true", help="leave published files uncommitted")
@@ -765,6 +884,8 @@ def cmd_publish(args) -> int:
                 r["verify"] = v
                 log(f"      PASS {r['id']:<10} Grand Star first_hit @f{fmt_int(v['grand_star_frame'])} "
                     f"(= {fmt_int(v['frames'])}f, {v['trailing']} trailing) 120★ @f{fmt_int(v['star_120_frame'])} cf={v['cf']}")
+
+        verify_console(runs, matrix)
 
         log("[2/8] Deterministic VI cache (public/delta/vi_<id>.json)")
         ensure_vi(runs, dry)

@@ -9,6 +9,20 @@ HDR_CANON = {"jp": (0x4EAA3D0E, 0x004A), "us": (0x635A2BFF, 0x0045)}
 HDR_ALT_CRC = {"jp": 0x0E3DAA4E, "us": 0xFF2B5A63}
 COUNTRY_TO_ROM = {0x4A: "jp", 0x45: "us"}
 M64_DATA_OFFSET = 0x400
+M64_MUPEN64RR_CRC_BYTES = {
+    "jp": b"\x4e\xaa\x3d\x0e",
+    "us": b"\x63\x5a\x2b\xff",
+}
+M64_SWAPPED_CRC_TO_MUPEN = {
+    b"\x0e\x3d\xaa\x4e": b"\x4e\xaa\x3d\x0e",
+    b"\xff\x2b\x5a\x63": b"\x63\x5a\x2b\xff",
+}
+M64_DEFAULT_PLUGINS = (
+    (0x122, b"TAS Video 1.4.0-5"),
+    (0x162, b"TAS Audio 1.4.0-5"),
+    (0x1A2, b"TAS Input 1.4.0-5"),
+    (0x1E2, b"TAS RSP 1.4.0-5"),
+)
 
 
 class CliError(Exception):
@@ -105,12 +119,75 @@ def build_header(old_hdr, n_inputs, rom):
     hdr = bytearray(old_hdr[:M64_DATA_OFFSET]) if old_hdr and len(old_hdr) >= M64_DATA_OFFSET else bytearray(M64_DATA_OFFSET)
     hdr[0:4] = b"M64\x1a"
     struct.pack_into("<I", hdr, 4, 3)
+    if struct.unpack_from("<I", hdr, 8)[0] == 0:
+        struct.pack_into("<I", hdr, 8, 0x56454E54)  # "VENT" non-zero movie UID
+    if hdr[0x14] == 0:
+        hdr[0x14] = 60  # NTSC vis_per_second (0 crashes Mupen64-rr / FFmpeg encoders)
     hdr[0x15] = 1
     hdr[0x1C] = 2
     struct.pack_into("<I", hdr, 0x20, 1)
     if not hdr[0xC4:0xC4 + 14].startswith(b"SUPER MARIO 64"):
         hdr[0xC4:0xC4 + 32] = b"SUPER MARIO 64".ljust(32, b"\0")
     return update_header(hdr, n_inputs, rom)
+
+
+def normalize_mupen64rr_header(hdr, *, start_type=None, n_inputs=None):
+    """Return a Mupen64-rr 1.4+ / TASCompbot-compliant 0x400-byte header, or None if already compliant."""
+    if not hdr or len(hdr) < M64_DATA_OFFSET or hdr[:4] != b"M64\x1a":
+        return None
+    rom_name = hdr[0xC4:0xC4 + 32].split(b"\x00", 1)[0]
+    crc_raw = hdr[0xE4:0xE8]
+    is_sm64 = (
+        rom_name.startswith(b"SUPER MARIO 64")
+        or crc_raw in M64_SWAPPED_CRC_TO_MUPEN
+        or crc_raw in M64_MUPEN64RR_CRC_BYTES.values()
+    )
+    if not is_sm64 and start_type is None:
+        return None
+
+    out = bytearray(hdr[:M64_DATA_OFFSET])
+    changed = False
+
+    # 1. Real Mupen64-rr / TASCompbot on-disk CRC1 bytes (matches ROM bytes 0x10..0x13 verbatim).
+    fixed_crc = M64_SWAPPED_CRC_TO_MUPEN.get(bytes(out[0xE4:0xE8]))
+    if fixed_crc is not None:
+        out[0xE4:0xE8] = fixed_crc
+        changed = True
+
+    # 2. NTSC vis_per_second = 60 (0 crashes Mupen64-rr / FFmpeg encoder).
+    if out[0x14] == 0:
+        out[0x14] = 60
+        changed = True
+
+    # 3. Non-zero movie UID.
+    if struct.unpack_from("<I", out, 0x08)[0] == 0:
+        struct.pack_into("<I", out, 0x08, 0x56454E54)
+        changed = True
+
+    # 4. Ensure length_vis has lag/boot headroom so older Mupen64-rr never stops early.
+    samples = n_inputs if n_inputs is not None else struct.unpack_from("<I", out, 0x18)[0]
+    if n_inputs is not None and struct.unpack_from("<I", out, 0x18)[0] != n_inputs:
+        struct.pack_into("<I", out, 0x18, n_inputs)
+        changed = True
+    cur_vis = struct.unpack_from("<I", out, 0x0C)[0]
+    if samples > 0 and cur_vis <= samples * 2:
+        padded_vis = max(samples * 2 + 600, int(samples * 2.15))
+        struct.pack_into("<I", out, 0x0C, padded_vis)
+        changed = True
+
+    # 5. Start type (1 = savestate, 2 = power-on).
+    if start_type is not None and struct.unpack_from("<H", out, 0x1C)[0] != start_type:
+        struct.pack_into("<H", out, 0x1C, start_type)
+        changed = True
+
+    # 6. Populate standard Mupen64-rr 1.4 plugin names when blank.
+    if is_sm64:
+        for off, name in M64_DEFAULT_PLUGINS:
+            if out[off] == 0:
+                out[off:off + 64] = name.ljust(64, b"\x00")
+                changed = True
+
+    return bytes(out) if changed else None
 
 
 def update_header(template, n_inputs, rom=None):

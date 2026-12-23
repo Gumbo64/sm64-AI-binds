@@ -506,17 +506,37 @@ def m64_header_info(hdr: bytes, data_len: int) -> dict:
 
 
 def write_trimmed_start_type1_m64(src_hdr: bytes, src_inputs: bytes, from_frame: int, out_path: str | Path) -> dict:
-    """Write a trimmed `start_type=1` (savestate-start) `.m64` starting at `from_frame`."""
+    """Write a trimmed `start_type=1` (savestate-start) Mupen64-rr compliant `.m64` starting at `from_frame`."""
     total = len(src_inputs) // 4
     if not 0 <= from_frame <= total:
         raise StToolsError(f"from_frame={from_frame} outside [0, {total}]")
     trimmed = src_inputs[from_frame * 4:]
     n_inputs = len(trimmed) // 4
-    hdr = bytearray(src_hdr)
-    # Offset 0x0C: vi_count (~2 VIs per 30fps logic input), 0x18: input_count, 0x1C: start_type = 1 (savestate)
-    struct.pack_into("<I", hdr, 0x0C, n_inputs * 2)
+    hdr = bytearray(src_hdr[:0x400])
+    # Fix swapped CRC1 bytes to authentic Mupen64-rr on-disk byte order (matches ROM 0x10..0x13).
+    swapped = {b"\x0e\x3d\xaa\x4e": b"\x4e\xaa\x3d\x0e", b"\xff\x2b\x5a\x63": b"\x63\x5a\x2b\xff"}
+    if bytes(hdr[0xE4:0xE8]) in swapped:
+        hdr[0xE4:0xE8] = swapped[bytes(hdr[0xE4:0xE8])]
+    if struct.unpack_from("<I", hdr, 0x08)[0] == 0:
+        struct.pack_into("<I", hdr, 0x08, 0x56454E54)
+    if hdr[0x14] == 0:
+        hdr[0x14] = 60  # NTSC vis_per_second
+    if hdr[0x15] == 0:
+        hdr[0x15] = 1
+    if struct.unpack_from("<I", hdr, 0x20)[0] == 0:
+        struct.pack_into("<I", hdr, 0x20, 1)
+    # Offset 0x0C: vi_count (~2.15 VIs/input + headroom), 0x18: input_count, 0x1C: start_type = 1 (savestate)
+    struct.pack_into("<I", hdr, 0x0C, max(n_inputs * 2 + 600, int(n_inputs * 2.15)))
     struct.pack_into("<I", hdr, 0x18, n_inputs)
     struct.pack_into("<H", hdr, 0x1C, 1)
+    for off, name in (
+        (0x122, b"TAS Video 1.4.0-5"),
+        (0x162, b"TAS Audio 1.4.0-5"),
+        (0x1A2, b"TAS Input 1.4.0-5"),
+        (0x1E2, b"TAS RSP 1.4.0-5"),
+    ):
+        if hdr[off] == 0:
+            hdr[off:off + 64] = name.ljust(64, b"\x00")
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
     Path(out_path).write_bytes(bytes(hdr) + trimmed)
     return {
@@ -525,6 +545,140 @@ def write_trimmed_start_type1_m64(src_hdr: bytes, src_inputs: bytes, from_frame:
         "trimmed_from_frame": from_frame,
         "num_inputs": n_inputs,
     }
+
+
+def patch_rdram_mario(
+    st_bytes: bytes,
+    rom: str,
+    *,
+    action: int | None = None,
+    yaw: int | None = None,
+    pos: tuple[float, float, float] | None = None,
+    vel: tuple[float, float, float] | None = None,
+    forward_vel: float | None = None,
+) -> bytes:
+    """Patch `gMarioStates` fields directly inside a Mupen64Plus or Mupen64-rr `.st` file."""
+    raw, container = decompress_savestate(st_bytes)
+    be_rdram, rdram_off, endian = extract_rdram(raw)
+    be = bytearray(be_rdram)
+    m = N64_ADDRS[rom]["gMarioStates"] & 0x7FFFFF
+    if action is not None:
+        struct.pack_into(">I", be, m + 0x0C, int(action) & 0xFFFFFFFF)
+    if yaw is not None:
+        # Wrap yaw into signed int16 range
+        y16 = ((int(yaw) + 32768) % 65536) - 32768
+        struct.pack_into(">h", be, m + 0x2E, y16)
+    if pos is not None:
+        struct.pack_into(">fff", be, m + 0x3C, *(float(v) for v in pos))
+    if vel is not None:
+        struct.pack_into(">fff", be, m + 0x48, *(float(v) for v in vel))
+    if forward_vel is not None:
+        struct.pack_into(">f", be, m + 0x54, float(forward_vel))
+
+    if endian == "le32":
+        stored = bytearray(len(be))
+        stored[0::4] = be[3::4]
+        stored[1::4] = be[2::4]
+        stored[2::4] = be[1::4]
+        stored[3::4] = be[0::4]
+    else:
+        stored = be
+    out_raw = bytearray(raw)
+    out_raw[rdram_off:rdram_off + len(stored)] = stored
+    if container == "gzip":
+        return gzip.compress(bytes(out_raw), compresslevel=6)
+    return bytes(out_raw)
+
+
+def convert_m64p_to_mupen64rr(m64p_bytes: bytes, *, compress: str = "gzip") -> bytes:
+    """Convert a Mupen64Plus (`M64+SAVE` v1.09) `.st` savestate into a Mupen64-rr-lua `.st` savestate.
+
+    Exact structural mapping verified against `mupen64plus-core/src/main/savestates.c` and
+    `mupen64/mupen64-rr-lua/src/Core/Memory/Savestates.cpp`:
+      - 32B ASCII ROM MD5 + 0x190B hardware registers (rdram..dps, bit-31 of rdram_device_manuf cleared)
+      - 8MB RDRAM + 4KB SP_DMEM + 4KB SP_IMEM + 64B PIF_RAM + 24B flashram
+      - 1MB tlb_LUT_r + 1MB tlb_LUT_w (first 0x100000 bytes of each 4MB M64+SAVE LUT)
+      - llbit(4) + reg[32](256) + zero-extended cp0[32](256) + lo(8) + hi(8) + fgr[32](256) + fcr0(4) + fcr31(4)
+      - tlb_e[32](1664) + PC(4) + next_interrupt(4) + next_vi(4 from VI_INT queue entry) + vi_field(4)
+      - variable-length event_queue up to 0xFFFFFFFF terminator (with SPECIAL_INT count normalized to 0)
+      - is_movie = 0 (4B)
+    """
+    raw, _ = decompress_savestate(m64p_bytes)
+    if not raw.startswith(M64P_SAVE_MAGIC) or len(raw) < 0x1002214 + 2352 + 1024:
+        raise StToolsError("input is not a full Mupen64Plus M64+SAVE savestate")
+
+    md5 = raw[12:44]
+    regs = bytearray(raw[0x2C:0x1BC])  # 0x190 bytes: rdram..dps
+    # Clear rdram_device_manuf_new_fix_bit (1 << 31) so Mupen64-rr does not skip SI DMA.
+    manuf = struct.unpack_from("<I", regs, 36)[0] & 0x7FFFFFFF
+    struct.pack_into("<I", regs, 36, manuf)
+
+    # Validate Mupen64-rr DMA/flashram invariants before emitting.
+    si_dram_addr = struct.unpack_from("<I", regs, 0xDC - 0x20)[0]
+    if si_dram_addr > RDRAM_SIZE_8MB - 64:
+        raise StToolsError(f"invalid si_dram_addr=0x{si_dram_addr:x} for Mupen64-rr")
+
+    rdram = raw[0x1BC:0x8001BC]
+    sp_and_pif = raw[0x8001BC:0x8021FC]  # SP_DMEM(4K) + SP_IMEM(4K) + PIF_RAM(64B)
+    flashram = raw[0x8021FC:0x802214]    # 24B
+    tlb_lut_r = raw[0x802214:0x902214]   # first 1MB (SM64 maps at 0x10000..0x1007f)
+    tlb_lut_w = raw[0xC02214:0xD02214]   # first 1MB
+
+    off = 0x1002214
+    llbit_and_reg = raw[off:off + 4 + 256]
+    off += 4 + 256
+    cp0_u32 = struct.unpack_from("<32I", raw, off)
+    off += 128
+    cp0_u64 = b"".join(struct.pack("<Q", v) for v in cp0_u32)
+    lo_hi_fgr_fcr_tlb = raw[off:off + 8 + 8 + 256 + 4 + 4 + 1664]
+    off += 8 + 8 + 256 + 4 + 4 + 1664
+    pc, next_int, next_vi, vi_field = struct.unpack_from("<IIII", raw, off)
+    off += 16
+    q_buf = raw[off:off + 1024]
+
+    # Parse event_queue up to 0xFFFFFFFF terminator; recover next_vi from VI_INT (0x01).
+    ev_out = bytearray()
+    found_end = False
+    for i in range(0, 1024, 8):
+        etype = struct.unpack_from("<I", q_buf, i)[0]
+        if etype == 0xFFFFFFFF:
+            ev_out.extend(struct.pack("<I", 0xFFFFFFFF))
+            found_end = True
+            break
+        ecount = struct.unpack_from("<I", q_buf, i + 4)[0]
+        if etype == 0x01 and next_vi == 0:
+            next_vi = ecount
+        # Mupen64-rr schedules SPECIAL_INT (0x20) at count 0.
+        if etype == 0x20:
+            ecount = 0
+        # Drop Mupen64Plus-only interrupt types (> 0x100) unknown to Mupen64-rr.
+        if etype <= 0x100:
+            ev_out.extend(struct.pack("<II", etype, ecount))
+    if not found_end:
+        ev_out.extend(struct.pack("<I", 0xFFFFFFFF))
+
+    first_block = (
+        md5
+        + bytes(regs)
+        + rdram
+        + sp_and_pif
+        + flashram
+        + tlb_lut_r
+        + tlb_lut_w
+        + llbit_and_reg
+        + cp0_u64
+        + lo_hi_fgr_fcr_tlb
+        + struct.pack("<IIII", pc, next_int, next_vi, vi_field)
+    )
+    if len(first_block) != 0xA02BB4:
+        raise StToolsError(f"internal layout error: first_block={len(first_block):#x} != 0xA02BB4")
+
+    rr_raw = first_block + bytes(ev_out) + struct.pack("<I", 0)  # is_movie = 0
+    if compress == "gzip":
+        return gzip.compress(rr_raw, compresslevel=6)
+    if compress == "raw":
+        return rr_raw
+    raise StToolsError(f"unsupported compression: {compress}")
 
 
 def align_and_verify_m64(
@@ -720,10 +874,13 @@ static int g_input_frame = 0;
 static int g_saved_frame = -1;
 static int g_save_requested = 0;
 static int g_save_done = 0;
+static int g_load_requested = 0;
+static int g_load_done = 0;
+static char g_load_st[1024];
 static char g_out_st[1024];
 static ptr_CoreDoCommand g_core_do_cmd = NULL;
 
-EXPORT void CALL headless_configure(const uint32_t *pads, int npads, int target_frame, int input_offset, const char *out_st, void *core_do_cmd) {
+EXPORT void CALL headless_configure(const uint32_t *pads, int npads, int target_frame, int input_offset, const char *load_st, const char *out_st, void *core_do_cmd) {
     free(g_pads);
     g_pads = (uint32_t *)malloc((size_t)(npads > 0 ? npads : 1) * sizeof(uint32_t));
     if (npads > 0) memcpy(g_pads, pads, (size_t)npads * sizeof(uint32_t));
@@ -734,6 +891,9 @@ EXPORT void CALL headless_configure(const uint32_t *pads, int npads, int target_
     g_saved_frame = -1;
     g_save_requested = 0;
     g_save_done = 0;
+    g_load_requested = 0;
+    g_load_done = (load_st && load_st[0]) ? 0 : 1;
+    snprintf(g_load_st, sizeof(g_load_st), "%s", load_st ? load_st : "");
     snprintf(g_out_st, sizeof(g_out_st), "%s", out_st);
     g_core_do_cmd = (ptr_CoreDoCommand)core_do_cmd;
 }
@@ -742,6 +902,11 @@ EXPORT int CALL headless_saved_frame(void) { return g_saved_frame >= 0 ? g_saved
 EXPORT int CALL headless_save_done(void) { return g_save_done; }
 EXPORT void CALL headless_state_cb(void *ctx, m64p_core_param param, int val) {
     (void)ctx;
+    if (param == M64CORE_STATE_LOADCOMPLETE) {
+        g_load_done = val ? 1 : -1;
+        g_input_frame = 0;
+        if (!val && g_core_do_cmd) g_core_do_cmd(M64CMD_STOP, 0, NULL);
+    }
     if (param == M64CORE_STATE_SAVECOMPLETE) {
         g_save_done = val ? 1 : -1;
         if (g_core_do_cmd) g_core_do_cmd(M64CMD_STOP, 0, NULL);
@@ -776,6 +941,14 @@ EXPORT void CALL ControllerCommand(int Control, unsigned char *Command) { (void)
 EXPORT void CALL ReadController(int Control, unsigned char *Command) { (void)Control; (void)Command; }
 EXPORT void CALL GetKeys(int Control, BUTTONS *Keys) {
     if (Control != 0) { Keys->Value = 0; return; }
+    if (!g_load_done) {
+        if (!g_load_requested) {
+            g_load_requested = 1;
+            if (g_core_do_cmd) g_core_do_cmd(M64CMD_STATE_LOAD, 0, g_load_st);
+        }
+        Keys->Value = 0;
+        return;
+    }
     if (!g_save_requested && g_input_frame >= g_target_frame) {
         g_save_requested = 1;
         g_saved_frame = g_input_frame;
@@ -827,31 +1000,24 @@ def resolve_rom_path(rom_spec: str) -> tuple[Path, str | None]:
     return p, KNOWN_ROM_MD5.get(md5)
 
 
-def make_st(
-    rom_spec: str,
-    m64_path: str | Path,
-    frame: int,
-    out_st: str | Path,
+def _run_headless_mupen(
+    rom_path: Path,
+    raw_inputs: bytes,
+    target_frame: int,
+    out_st_path: Path,
     *,
-    out_m64: str | Path | None = None,
+    load_st_path: Path | None = None,
     input_offset: int = 0,
-) -> dict:
-    """Replay `m64_path` on headless `libmupen64plus.so.2` to `frame` and write a real `.st` savestate."""
+) -> tuple[int, int]:
+    """Run headless libmupen64plus against a fresh blank-EEPROM directory and save `out_st_path`."""
     if not Path(LIBMUPEN64PLUS).exists():
         raise StToolsError(f"libmupen64plus not found at {LIBMUPEN64PLUS}")
     if not Path(RSP_HLE_PLUGIN).exists():
         raise StToolsError(f"mupen64plus-rsp-hle.so not found at {RSP_HLE_PLUGIN}")
-    rom_path, rom_hint = resolve_rom_path(rom_spec)
-    hdr, raw_inputs = read_m64_raw(m64_path)
     n_inputs = len(raw_inputs) // 4
-    if not 0 <= frame <= n_inputs:
-        raise StToolsError(f"--frame {frame} outside movie range [0, {n_inputs}]")
-
     gfx_so, aud_so, inp_so = _ensure_headless_plugins()
-    out_st_path = Path(out_st).resolve()
     out_st_path.parent.mkdir(parents=True, exist_ok=True)
 
-    # M64 input bytes [b0, b1, stick_x, stick_y] match Mupen64Plus uint32 BUTTONS.Value directly!
     pad_count = max(1, n_inputs)
     pads_buf = (ctypes.c_uint32 * pad_count)()
     if n_inputs > 0:
@@ -875,45 +1041,79 @@ def make_st(
         p.PluginStartup.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
 
     with tempfile.TemporaryDirectory(prefix="venturi_m64p_") as cfg_dir:
-        rc = core.CoreStartup(
-            0x020001, cfg_dir.encode(), MUPEN64PLUS_DATA_DIR.encode(),
-            None, inp.headless_debug_cb, None, inp.headless_state_cb,
-        )
-        if rc != 0:
-            raise StToolsError(f"CoreStartup failed (rc={rc})")
+        prev_xdg_data = os.environ.get("XDG_DATA_HOME")
+        os.environ["XDG_DATA_HOME"] = cfg_dir  # Always isolate EEPROM (.eep) to blank temp dir!
         try:
-            rc = core.CoreDoCommand(1, len(rom_bytes), ctypes.create_string_buffer(rom_bytes, len(rom_bytes)))
-            if rc != 0:
-                raise StToolsError(f"M64CMD_ROM_OPEN failed (rc={rc})")
-            for p in (gfx, aud, inp, rsp):
-                p.PluginStartup(ctypes.c_void_p(core._handle), None, inp.headless_debug_cb)
-            # Disable speed limiter (M64CORE_SPEED_LIMITER = 5 -> 0) and mute audio (M64CORE_AUDIO_MUTE = 8 -> 1)
-            # so headless replay runs at full CPU speed!
-            core.CoreDoCommand(17, 5, ctypes.byref(ctypes.c_int(0)))
-            core.CoreDoCommand(17, 8, ctypes.byref(ctypes.c_int(1)))
-            inp.headless_configure(
-                pads_buf, n_inputs, frame, int(input_offset), str(out_st_path).encode(),
-                ctypes.cast(core.CoreDoCommand, ctypes.c_void_p),
+            rc = core.CoreStartup(
+                0x020001, cfg_dir.encode(), MUPEN64PLUS_DATA_DIR.encode(),
+                None, inp.headless_debug_cb, None, inp.headless_state_cb,
             )
-            for ptype, handle in [(2, gfx._handle), (3, aud._handle), (4, inp._handle), (1, rsp._handle)]:
-                rc = core.CoreAttachPlugin(ptype, ctypes.c_void_p(handle))
-                if rc != 0:
-                    raise StToolsError(f"CoreAttachPlugin(type={ptype}) failed (rc={rc})")
+            if rc != 0:
+                raise StToolsError(f"CoreStartup failed (rc={rc})")
             try:
-                rc = core.CoreDoCommand(5, 0, None)  # M64CMD_EXECUTE
+                rc = core.CoreDoCommand(1, len(rom_bytes), ctypes.create_string_buffer(rom_bytes, len(rom_bytes)))
                 if rc != 0:
-                    raise StToolsError(f"M64CMD_EXECUTE failed (rc={rc})")
+                    raise StToolsError(f"M64CMD_ROM_OPEN failed (rc={rc})")
+                for p in (gfx, aud, inp, rsp):
+                    p.PluginStartup(ctypes.c_void_p(core._handle), None, inp.headless_debug_cb)
+                core.CoreDoCommand(17, 5, ctypes.byref(ctypes.c_int(0)))  # disable speed limiter
+                core.CoreDoCommand(17, 8, ctypes.byref(ctypes.c_int(1)))  # mute audio
+                load_arg = str(load_st_path.resolve()).encode() if load_st_path is not None else b""
+                inp.headless_configure(
+                    pads_buf, n_inputs, target_frame, int(input_offset), load_arg, str(out_st_path).encode(),
+                    ctypes.cast(core.CoreDoCommand, ctypes.c_void_p),
+                )
+                for ptype, handle in [(2, gfx._handle), (3, aud._handle), (4, inp._handle), (1, rsp._handle)]:
+                    rc = core.CoreAttachPlugin(ptype, ctypes.c_void_p(handle))
+                    if rc != 0:
+                        raise StToolsError(f"CoreAttachPlugin(type={ptype}) failed (rc={rc})")
+                try:
+                    rc = core.CoreDoCommand(5, 0, None)  # M64CMD_EXECUTE
+                    if rc != 0:
+                        raise StToolsError(f"M64CMD_EXECUTE failed (rc={rc})")
+                finally:
+                    for ptype in (1, 4, 3, 2):
+                        core.CoreDetachPlugin(ptype)
+                    core.CoreDoCommand(2, 0, None)  # M64CMD_ROM_CLOSE
             finally:
-                for ptype in (1, 4, 3, 2):
-                    core.CoreDetachPlugin(ptype)
-                core.CoreDoCommand(2, 0, None)  # M64CMD_ROM_CLOSE
+                core.CoreShutdown()
         finally:
-            core.CoreShutdown()
+            if prev_xdg_data is None:
+                os.environ.pop("XDG_DATA_HOME", None)
+            else:
+                os.environ["XDG_DATA_HOME"] = prev_xdg_data
 
-    save_done = inp.headless_save_done()
-    saved_frame = inp.headless_saved_frame()
+    return inp.headless_save_done(), inp.headless_saved_frame()
+
+
+def make_st(
+    rom_spec: str,
+    m64_path: str | Path,
+    frame: int,
+    out_st: str | Path,
+    *,
+    out_m64: str | Path | None = None,
+    out_rr_st: str | Path | None = None,
+    input_offset: int = 0,
+) -> dict:
+    """Replay `m64_path` on headless `libmupen64plus.so.2` to `frame` and write a real `.st` savestate."""
+    rom_path, rom_hint = resolve_rom_path(rom_spec)
+    hdr, raw_inputs = read_m64_raw(m64_path)
+    n_inputs = len(raw_inputs) // 4
+    if not 0 <= frame <= n_inputs:
+        raise StToolsError(f"--frame {frame} outside movie range [0, {n_inputs}]")
+
+    out_st_path = Path(out_st).resolve()
+    save_done, saved_frame = _run_headless_mupen(
+        rom_path, raw_inputs, frame, out_st_path, input_offset=input_offset,
+    )
     if save_done != 1 or not out_st_path.exists():
         raise StToolsError(f"savestate creation failed (save_done={save_done}, exists={out_st_path.exists()})")
+
+    if out_rr_st is not None:
+        rr_path = Path(out_rr_st).resolve()
+        rr_path.parent.mkdir(parents=True, exist_ok=True)
+        rr_path.write_bytes(convert_m64p_to_mupen64rr(out_st_path.read_bytes()))
 
     st_info = load_st_file(out_st_path, rom=rom_hint)
     trimmed = None
@@ -927,8 +1127,33 @@ def make_st(
         "requested_frame": frame,
         "saved_input_frame": saved_frame,
         "out_st": str(out_st_path),
+        "out_rr_st": str(Path(out_rr_st).resolve()) if out_rr_st is not None else None,
         "trimmed_m64": trimmed,
         "st": st_info,
+    }
+
+
+def replay_st(
+    rom_spec: str,
+    in_st: str | Path,
+    raw_inputs: bytes,
+    target_frame: int,
+    out_st: str | Path,
+) -> dict:
+    """Load an existing Mupen64Plus `.st` into headless `libmupen64plus`, step `target_frame` inputs, and inspect."""
+    rom_path, rom_hint = resolve_rom_path(rom_spec)
+    in_st_path = Path(in_st).resolve()
+    out_st_path = Path(out_st).resolve()
+    save_done, saved_frame = _run_headless_mupen(
+        rom_path, raw_inputs, target_frame, out_st_path, load_st_path=in_st_path,
+    )
+    if save_done != 1 or not out_st_path.exists():
+        raise StToolsError(f"replay_st failed (save_done={save_done}, exists={out_st_path.exists()})")
+    return {
+        "in_st": str(in_st_path),
+        "out_st": str(out_st_path),
+        "replayed_frames": saved_frame,
+        "st": load_st_file(out_st_path, rom=rom_hint),
     }
 
 
@@ -977,9 +1202,15 @@ def main(argv=None) -> int:
     p_make.add_argument("--frame", type=int, required=True, help="target controller input frame F to save at")
     p_make.add_argument("--out-st", required=True, help="output .st savestate path")
     p_make.add_argument("--out-m64", help="optional output trimmed start_type=1 .m64 path")
+    p_make.add_argument("--out-rr-st", help="optional output Mupen64-rr gzipped .st path converted from M64+SAVE")
     p_make.add_argument("--input-offset", type=int, default=0,
                         help="optional integer frame offset into .m64 inputs (default 0)")
     p_make.add_argument("--json", action="store_true", help="emit JSON on stdout")
+
+    p_rr = sub.add_parser("to-rr", help="Convert a Mupen64Plus M64+SAVE .st into a Mupen64-rr gzipped .st")
+    p_rr.add_argument("in_st", help="input Mupen64Plus .st path")
+    p_rr.add_argument("--out", required=True, help="output Mupen64-rr .st path")
+    p_rr.add_argument("--json", action="store_true", help="emit JSON on stdout")
 
     args = parser.parse_args(argv)
     try:
@@ -1000,15 +1231,29 @@ def main(argv=None) -> int:
             return 0
         if args.cmd == "make-st":
             res = make_st(args.rom, args.m64, args.frame, args.out_st,
-                          out_m64=args.out_m64, input_offset=args.input_offset)
+                          out_m64=args.out_m64, out_rr_st=args.out_rr_st, input_offset=args.input_offset)
             if args.json:
                 print(json.dumps(res, indent=2))
             else:
                 print(f"SAVED     {res['out_st']} at input_frame={res['saved_input_frame']} (requested {res['requested_frame']})")
+                if res.get("out_rr_st"):
+                    print(f"MUPEN-RR  {res['out_rr_st']}")
                 if res["trimmed_m64"]:
                     tm = res["trimmed_m64"]
                     print(f"TRIMMED   {tm['path']} (start_type=1, {tm['num_inputs']} inputs from frame {tm['trimmed_from_frame']})")
                 _print_st_summary(res["st"])
+            return 0
+        if args.cmd == "to-rr":
+            rr_bytes = convert_m64p_to_mupen64rr(Path(args.in_st).read_bytes())
+            out_p = Path(args.out)
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            out_p.write_bytes(rr_bytes)
+            info = load_st_file(out_p)
+            if args.json:
+                print(json.dumps({"in_st": args.in_st, "out_rr_st": str(out_p), "st": info}, indent=2))
+            else:
+                print(f"CONVERTED {args.in_st} -> {out_p} ({len(rr_bytes):,} B gzipped Mupen64-rr .st)")
+                _print_st_summary(info)
             return 0
     except StToolsError as exc:
         if getattr(args, "json", False):
