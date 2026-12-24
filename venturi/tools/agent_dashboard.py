@@ -32,6 +32,7 @@ import logging
 import mimetypes
 import os
 import re
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -41,6 +42,7 @@ import time
 import urllib.parse
 import zlib
 from collections import Counter
+from datetime import datetime
 from functools import lru_cache
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -49,6 +51,14 @@ from typing import Any, BinaryIO, NamedTuple
 
 VIEWER_DIST = Path("/workspaces/sm64-combined/sm64-viewer/frontend/dist")
 ST_CACHE_DIR = Path("/tmp/w6_savestates")
+# sm64-binds 2.6.0 portable tables, indexed by the source code at offset 12.
+PORT_IDS = tuple(bytes.fromhex(s) for s in (
+    "5e3b86e14bab07ee6c0e7b1d955bc8b259b7cb82", "32cc39058ba5101ebef0c67289ce819032ca8e60",
+    "57b747182120815bd99d32bdc708b12dc07e79dc", "52575a6d905cc3143d44624e0beb35401b6a9117",
+))
+HEADLESS = {"jp": 2, "us": 0}
+WASM_SHA256 = {"jp": "0069e36b0cf8e2d89911716f19b21db8cc12c5eae30ccf76e863477def04a1b9",
+               "us": "52108f78a630c00a2c338a8bd051e18267d0b0a7c1fba245f9201a967ca63155"}
 MUPEN_MAX_MOVIE = 16 << 20
 _mupen_lock = threading.Lock()
 MAX_START_FRAME = 200_000_000  # Also enforced by the viewer's URL parser.
@@ -62,6 +72,10 @@ AGY_BRAIN = Path("/home/vscode/.gemini/antigravity-cli/brain")
 RECENT_SECONDS = 6 * 3600
 ACTIVE_SECONDS = 120
 W6_ROOT = Path("/tmp/w6_out")
+W6_LOGS = Path("/tmp/w6_logs")
+QUEUE_STATUS = W6_ROOT / "micro_venturi_gpu/queue_status.json"
+ASTRA_PROGRESS = W6_ROOT / "astra_meta_reviews/PROGRESS.md"
+OPENCODE_DB = Path.home() / ".local/share/opencode/opencode.db"
 VIZ_ROOT = W6_ROOT / "astra_3d_viz" / "viz"
 PSS_ATLAS_ROOT = W6_ROOT / "astra_pss_viz_pack"
 BITFS_ATLAS_ROOT = W6_ROOT / "astra_bitfs_viz_pack"
@@ -800,7 +814,7 @@ def _label(worker: str, stem: str, model: str) -> str:
 
 def _agent(aid: str, worker: str, name: str, *, cwd: str = "", model: str = "", log: Path | None = None,
            transcript: Path | None = None, status: str = "running", mtime: float = 0) -> dict[str, Any]:
-    default_model, color = PROVIDERS[worker]
+    default_model, color = PROVIDERS.get(worker, (worker.upper(), "#38bdf8"))
     return {"id": aid, "worker": worker, "name": name, "model": model or default_model, "color": color,
             "worktree": cwd, "demo_folder": re.sub(r"^w\d+_", "", Path(cwd).name),
             "log": log, "transcript": transcript, "status": status, "mtime": mtime}
@@ -985,7 +999,7 @@ def _live_workers() -> list[dict[str, Any]]:
     return [workers[pid] for pid in sorted(workers, key=int) if pid not in wrappers]
 
 
-def _discover_agents() -> list[dict[str, Any]]:
+def _legacy_agents() -> list[dict[str, Any]]:
     now = time.time()
     agents = _live_workers()
     codex = [a for a in agents if a["worker"] == "codex"]
@@ -1062,6 +1076,149 @@ def _discover_agents() -> list[dict[str, Any]]:
     return agents
 
 
+def _timestamp(value) -> float:
+    try:
+        return datetime.fromisoformat(value).timestamp()
+    except (ValueError, TypeError, OverflowError):
+        return 0
+
+
+def _opencode_sessions(now):
+    # Only session metadata for this workspace, never prompts, parts or tools.
+    workspace = str(Path(__file__).resolve().parents[3])
+    try:
+        db = sqlite3.connect(OPENCODE_DB.as_uri() + "?mode=ro", uri=True, timeout=.1)
+        try:
+            rows = db.execute("""
+                SELECT id, title, json_extract(model,'$.id'), time_busy, time_idle,
+                       idle_outcome, time_updated
+                FROM session_v2 WHERE (directory=? OR directory LIKE ?)
+                  AND time_archived IS NULL AND time_updated >= ?
+                ORDER BY time_updated DESC LIMIT 20
+            """, (workspace, workspace + "/%", (now - RECENT_SECONDS) * 1000)).fetchall()
+        finally:
+            db.close()
+    except sqlite3.Error:
+        return
+    for sid, title, model, busy, idle, outcome, updated in rows:
+        running = (busy or 0) > (idle or 0)
+        status = "running" if running else ("failed" if outcome in ("failed", "error") else "done")
+        stamp = (updated if running else idle or updated) / 1000
+        a = _agent("oc-" + sid, "opencode", _brief(title or sid, 120), model=model,
+                   status=status, mtime=stamp)
+        a.update(summary=f"{model or 'OpenCode'} · {status} · {a['name']}",
+                 elapsed_s=max(0, (now if running else stamp) - busy / 1000) if busy else None)
+        yield a
+
+
+def _queue_activity(now):
+    try:
+        q = json.loads(QUEUE_STATUS.read_text())
+    except (OSError, ValueError):
+        return
+    if not isinstance(q, dict):
+        return
+    updated = _timestamp(q.get("updated_at"))
+    for key in ("current_job", "completed", "failed", "queued"):
+        jobs = [q.get(key)] if key == "current_job" else q.get(key)
+        if not isinstance(jobs, list):
+            continue
+        for job in reversed(jobs):
+            if isinstance(job, str):
+                job = {"name": Path(job).stem}
+            if not isinstance(job, dict) or not job.get("name"):
+                continue
+            start = _timestamp(job.get("started_at"))
+            finish = _timestamp(job.get("finished_at"))
+            stamp = finish or updated or start
+            if now - stamp > RECENT_SECONDS:
+                continue
+            rc = job.get("exit_code", job.get("returncode"))
+            if key == "queued":
+                status = "queued"
+            elif key == "current_job" and not finish:
+                status = "running" if (q.get("state") not in ("drained", "stopped")
+                                       and (now - stamp < ACTIVE_SECONDS or
+                                            (PROC_ROOT / str(job.get("pid")) / "cmdline").is_file())) else "stopped"
+            else:
+                status = "failed" if key == "failed" or rc else "done"
+            log = Path(str(job.get("log") or ""))
+            if log.parent != W6_LOGS or log.is_symlink() or not log.is_file():
+                log = None
+            name = str(job["name"])
+            a = _agent("gpu-" + name, "gpu", name, status=status, mtime=stamp, log=log)
+            a.update(summary=f"{name} · {status}" + (f" · exit {rc}" if rc is not None else ""),
+                     elapsed_s=max(0, now-start) if status == "running" and start else job.get("elapsed_s"),
+                     pid=job.get("pid"))
+            yield a
+
+
+def _progress_ticks(now):
+    try:
+        with ASTRA_PROGRESS.open("rb") as f:
+            f.seek(max(0, os.fstat(f.fileno()).st_size - 128_000))
+            text = f.read().decode(errors="replace")
+    except OSError:
+        return
+    for section in re.split(r"(?m)^## ", text)[1:]:
+        header, _, body = section.partition("\n")
+        m = re.match(r"(\d{4}-\d\d-\d\d \d\d:\d\d) UTC — (tick \d+.*)", header, re.I)
+        if m and (stamp := _timestamp(m[1] + "+00:00")) >= now - RECENT_SECONDS:
+            a = _agent(f"tick-{int(stamp)}", "codex", "Astra · " + m[2], model="Astra",
+                       status="done", mtime=stamp)
+            a["summary"] = _brief(body.strip() or header, 400)
+            yield a
+
+
+def _process_activity(now):
+    for proc in PROC_ROOT.glob("[0-9]*"):
+        try:
+            argv = (proc / "cmdline").read_bytes().decode(errors="replace").split("\0")
+            exe = Path(argv[0]).name
+            if exe.startswith("python"):
+                exe = next((Path(s).name for s in argv[1:] if not s.startswith("-")), "")
+            if exe not in ("atlas_search", "venturi_cli.py", "gpu_queue_runner.py",
+                            "agent_dashboard.py", "oss2_gpu_sidecar.py", "oss2_gpu_sidecar"):
+                continue
+            stat = (proc / "stat").read_text().rsplit(")", 1)[1].split()
+            elapsed = time.clock_gettime(time.CLOCK_BOOTTIME) - int(stat[19]) / os.sysconf("SC_CLK_TCK")
+        except (OSError, ValueError, IndexError):
+            continue
+        log = _stdout_log(proc)
+        if log and (log.parent != W6_LOGS or log.stem == "agent_dashboard"):
+            log = None
+        a = _agent("pid-" + proc.name, "venturi", exe, log=log, mtime=now - elapsed)
+        a.update(pid=int(proc.name), elapsed_s=elapsed, summary=f"{exe} · PID {proc.name}")
+        yield a
+
+
+def _discover_agents() -> list[dict[str, Any]]:
+    now = time.time()
+    legacy = _legacy_agents()
+    recent = []
+    logs = {a["log"] for a in legacy if a.get("log")}
+    ids, pids = set(), set()
+    for source in (_queue_activity, _process_activity, _opencode_sessions, _progress_ticks):
+        for a in source(now):
+            if a["id"] in ids or a.get("log") in logs or a.get("pid") in pids:
+                continue
+            ids.add(a["id"])
+            if a.get("log"):
+                logs.add(a["log"])
+            if a.get("pid") and a["status"] == "running":
+                pids.add(a["pid"])
+            recent.append(a)
+    for stamp, log in _recent_files(W6_LOGS, "*.log", now):
+        if log in logs or log.stem == "agent_dashboard":
+            continue
+        a = _agent("log-" + log.stem, "venturi", log.stem, log=log, status="done", mtime=stamp)
+        a["summary"] = log.stem
+        recent.append(a)
+    if not recent:
+        return legacy
+    return sorted(recent + legacy, key=lambda a: (a["status"] != "running", -a["mtime"]))
+
+
 def _agent_log(agent: dict[str, Any], limit: int) -> tuple[list[str], int, float, str]:
     lines, size, mtime = [], 0, 0.0
     if agent.get("transcript"):
@@ -1069,6 +1226,8 @@ def _agent_log(agent: dict[str, Any], limit: int) -> tuple[list[str], int, float
     if not lines and agent.get("log"):
         lines, size, mtime = _tail_text_file(Path(agent["log"]), limit)
     status = agent.get("status") or ("done" if size else "idle")
+    if agent.get("summary"):
+        return lines or [agent["summary"]], size, agent["mtime"], status
     if not agent.get("completed") and status == "done":
         if lines and re.search(r"usage limit reached|limit is used up|balance is empty", lines[-1], re.I):
             status = "limited"
@@ -1115,6 +1274,7 @@ def _read_agents() -> list[dict[str, Any]]:
         card["_role"] = a.get("role", "")
         card["_log_stem"] = a["log"].stem if a.get("log") else ""
         card.update(git_info, branch=git_info.get("branch") or Path(wt).name, status=status,
+                    elapsed_s=a.get("elapsed_s"),
                     flagged=status == "flagged", log_bytes=size, tail=tail,
                     age_s=max(0, round(now - mtime, 1)) if mtime else None)
         out.append(card)
@@ -1278,7 +1438,8 @@ def _portable_st_path(m64_path: Path, frame: int, rom: str, *, safe: bool = Fals
     st_stat = m64_path.stat()
     key = hashlib.sha1(f"{m64_path.resolve()}:{st_stat.st_mtime_ns}:{st_stat.st_size}:{frame}:{rom}".encode()).hexdigest()[:12]
     suffix = "_safe" if safe else ""
-    return ST_CACHE_DIR / f"{_cache_stem(m64_path)}_{key}_f{frame}{suffix}.st"
+    build = PORT_IDS[HEADLESS[rom]].hex()[:12]
+    return ST_CACHE_DIR / f"{_cache_stem(m64_path)}_{build}_{key}_f{frame}{suffix}.st"
 
 
 def _cached_state_frame(st_path: Path, requested_frame: int) -> int:
@@ -1307,28 +1468,98 @@ def _snapshot_status(data: bytes) -> str | None:
         return None
     version, build = struct.unpack_from("<II", data, 8)
     tables, variables, blocks = struct.unpack_from("<III", data, 36)
-    if version != 1 or build > 3 or not variables:
+    if version not in (1, 2) or build > 3 or not variables:
+        return None
+    if version == 2 and (len(data) < 52 or struct.unpack_from("<I", data, 48)[0] > blocks):
         return None
     status = "playable"
-    offset = 48
+    offset = 52 if version == 2 else 48
+    area_index = {0x5E5362C9: 392, 0x9AA3634B: 396, 0x30B5EFD8: 397}.get(tables)
     for index in range(variables + blocks):
         if offset + 8 > len(data):
             return None
         size, relocations = struct.unpack_from("<II", data, offset)
-        # In this JP table only, VARS[392] is gCurrentArea (tables_jp.rs).
         # A null area during the warp is safe to download but hangs on step.
-        if tables == 0x5E5362C9 and index == 392 and data[offset + 8:offset + 12] == bytes(4):
+        if index == area_index and data[offset + 8:offset + 12] == bytes(4):
             status = "transition"
         offset += 8 + size + 4 * relocations
     return status if offset == len(data) else None
 
 
-def _cached_portable(path: Path) -> bool:
+def _current_portable(data: bytes, rom: str | None = None) -> bool:
+    if len(data) < 48 or not data.startswith(b"SM64PORT"):
+        return False
+    code = struct.unpack_from("<I", data, 12)[0]
+    return (code < len(PORT_IDS) and (rom is None or code == HEADLESS[rom])
+            and data[16:36] == PORT_IDS[code])
+
+
+def _cached_portable(path: Path, rom: str) -> bool:
     try:
         data = path.read_bytes()
     except FileNotFoundError:
         return False
-    return data.startswith(b"SM64PORT") and _snapshot_status(data) is not None
+    return _current_portable(data, rom) and _snapshot_status(data) is not None
+
+
+def _refresh_wasm_cache() -> None:
+    # export_portable_st.mjs otherwise uses this unversioned file indefinitely.
+    for rom, digest in WASM_SHA256.items():
+        path = ST_CACHE_DIR / f"sm64_headless.{rom}.wasm"
+        if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+            path.unlink(missing_ok=True)
+
+
+def _upgrade_pair(data: bytes, movie: Path) -> bytes:
+    """Migrate 2.4 headless clips. Their pads start *after* the snapshot."""
+    if not data.startswith(b"SM64PORT") or _current_portable(data):
+        return data
+    if not _snapshot_status(data) or not movie.is_file():
+        raise ValueError("Invalid or unpaired portable state")
+    code = struct.unpack_from("<I", data, 12)[0]
+    rom = "jp" if code >= 2 else "us"
+    old_id, table, count, pool = {
+        "jp": ("4691edd2797d6d962fbf0d958eebdfe9af6511f5", 0x5E5362C9, 744, 381),
+        "us": ("897378b4ea1065e645be067fd130483837aa72a1", 0xAE297C08, 753, 386),
+    }[rom]
+    if (data[8:44] != struct.pack("<II20sII", 1, HEADLESS[rom], bytes.fromhex(old_id), table, count)):
+        # Only a genuine power-on movie can be regenerated without its start state.
+        if _parse_m64_header(movie)["provenance"] == "frame0":
+            return _ensure_portable_st(movie, 0, rom).read_bytes()
+        raise ValueError("Unsupported starting state build")
+
+    def buffers(raw, offset, number):
+        for _ in range(number):
+            size, refs = struct.unpack_from("<II", raw, offset)
+            end = offset + 8 + size + 4 * refs
+            yield raw[offset:end]
+            offset = end
+
+    blocks = struct.unpack_from("<I", data, 44)[0]
+    items = list(buffers(data, 48, count + blocks))
+    variables, chunks = items[:count], items[count:]
+    # Both builds use the same canonical functions, globals and 16-byte
+    # heap offsets. Keep the old collision lists and their backing chunks.
+    # Allocate separate contiguous pools for subsequent v2.6 surface loads.
+    base = 0x40000000 + sum((int.from_bytes(c[:4], "little") + 15) & ~15 for c in chunks)
+    pointers, ends = [], []
+    # Legacy BitFS snapshots can already have 15,504 nodes / 4,888 surfaces,
+    # beyond the new boot defaults. Reserve room for the dynamic geometry.
+    for size in (32768 * 8, 8192 * 48):
+        pointers.append(struct.pack("<IIII", 4, 1, base, 0))
+        ends.append(struct.pack("<IIII", 4, 1, base + size, 0))
+        # Leave room for the end pointer before the next canonical allocation.
+        chunks.append(struct.pack("<II", size + 16, 0) + bytes(size + 16))
+        base += size + 16
+    variables[pool:pool+6] = [struct.pack("<IIH", 2, 0, 2300), *pointers, *ends, variables[pool+4]]
+    boot = _ensure_portable_st(movie, 0, rom).read_bytes()
+    if rom == "jp":
+        # JP now saves gVec3fOne, script stack top, area index and sine table.
+        defaults = list(buffers(boot, 52, 4))
+        if variables[370][8:12] != bytes(4):  # sStackBase of the current level script
+            defaults[1] = variables[370]
+        variables[:0] = defaults
+    return boot[:44] + struct.pack("<II", len(chunks), 0) + b"".join(variables + chunks)
 
 
 def _file_token(path: Path) -> str:
@@ -1472,7 +1703,7 @@ def _find_prefix_st(m64_path: Path, frame: int, rom: str) -> tuple[Path, int] | 
     # Many long branches can share the same early inputs but diverge near EOF.
     sha_cache = _m64_prefix_hashes(m64_path, {f for f, _, _ in candidates})
     for bframe, psha, st_path in candidates:
-        if sha_cache.get(bframe) == psha and _cached_portable(st_path):
+        if sha_cache.get(bframe) == psha and _cached_portable(st_path, rom):
             return st_path, bframe
     return None
 
@@ -1505,11 +1736,11 @@ def _stderr_tail(exc: subprocess.CalledProcessError) -> str:
 def _ensure_portable_st(m64_path: Path, frame: int, rom: str, *, safe: bool = False) -> Path:
     ST_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     out_path = _portable_st_path(m64_path, frame, rom, safe=safe)
-    if _cached_portable(out_path):
+    if _cached_portable(out_path, rom):
         return out_path
     lock = _long_st_gen_lock if frame >= 1_000_000 else _short_st_gen_lock
     with lock:
-        if _cached_portable(out_path):
+        if _cached_portable(out_path, rom):
             return out_path
         env = dict(os.environ)
         env["NODE_PATH"] = NODE_MODULES
@@ -1538,7 +1769,7 @@ def _ensure_portable_st(m64_path: Path, frame: int, rom: str, *, safe: bool = Fa
                         stderr=subprocess.PIPE,
                     )
                     state_frame = _parse_exporter_state_frame(getattr(proc, "stdout", None), frame)
-                    if not _cached_portable(tmp):
+                    if not _cached_portable(tmp, rom):
                         raise ValueError("Exporter returned an invalid SM64PORT snapshot")
                 except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError) as exc:
                     if not used_prefix:
@@ -1565,7 +1796,7 @@ def _ensure_portable_st(m64_path: Path, frame: int, rom: str, *, safe: bool = Fa
                         retry_detail = _stderr_tail(retry_exc)
                         raise RuntimeError(f"{retry_exc}{f' ({retry_detail})' if retry_detail else ''}") from retry_exc
                     state_frame = _parse_exporter_state_frame(getattr(proc, "stdout", None), frame)
-            if not _cached_portable(tmp):
+            if not _cached_portable(tmp, rom):
                 raise ValueError("Exporter returned an invalid SM64PORT snapshot")
             psha = _m64_prefix_sha(m64_path, state_frame)
             # Don't associate a long-running export with a newer movie's prefix.
@@ -3042,7 +3273,7 @@ function createCard(a) {
 function updateAge() {
   for (const card of cards.values()) {
     const n = Math.max(0,Math.floor((Date.now()-card.last)/1000));
-    card.age.toggleAttribute('data-elapsed',!!card.last && n>=5);
+    card.age.toggleAttribute('data-elapsed',!!card.last && n>=5 && !card.timing);
     put(card.age,!card.last?'—':n<5?'now':n<60?n+'s':n<3600?Math.floor(n/60)+'m':Math.floor(n/3600)+'h');
   }
 }
@@ -3060,7 +3291,7 @@ function renderAgents() {
   put($('agent-summary'),running+' ACTIVE · '+agents.length+' TOTAL');
   inactiveToggle.hidden = !running || !inactive;
   put(inactiveToggle,'Inactive ('+inactive+')');
-  inactiveToggle.title = ['idle','done','stopped','limited','flagged','starting'].map(status => {
+  inactiveToggle.title = ['idle','done','failed','queued','stopped','limited','flagged','starting'].map(status => {
     const n = agents.filter(a => a.status === status).length;
     return n ? n+' '+status : '';
   }).filter(Boolean).join(' · ');
@@ -3083,7 +3314,7 @@ function renderAgents() {
       else grid.insertBefore(card.el,grid.children[i]);
     }
     card.agent = a;
-    card.el.hidden = !isActive(a) && !showInactive;
+    card.el.hidden = !isActive(a) && !showInactive && i >= running + 6;
     card.el.setAttribute('aria-label',a.name);
     card.el.dataset.provider = a.worker;
     card.el.style.setProperty('--model',a.color);
@@ -3094,10 +3325,12 @@ function renderAgents() {
       : a.name.startsWith('Astra-') ? a.model.replace(/-astra$/i,'') : a.model);
     put(card.el.querySelector('h3'),a.name);
     card.el.querySelector('.card-head').title = [a.name,a.worker+' · '+a.model,a.worktree,a.branch].filter(Boolean).join('\n');
-    card.last = a.age_s == null ? null : Date.now()-1000*a.age_s;
+    card.timing = isActive(a) && a.elapsed_s != null;
+    const seconds = card.timing ? a.elapsed_s : a.age_s;
+    card.last = seconds == null ? null : Date.now()-1000*seconds;
     card.age.title = (a.log_bytes/1024).toFixed(1)+' KB · '+a.worktree;
     put(card.status,a.status);
-    card.status.className = 'status '+(isActive(a)?'good':a.status==='limited'?'warn':a.flagged?'bad':'sub');
+    card.status.className = 'status '+(isActive(a)?'good':a.status==='limited'?'warn':a.flagged||a.status==='failed'?'bad':'sub');
     put(card.commits,a.new_commit_count ? '+'+a.new_commit_count : '');
     card.commits.title = a.commits.join('\n');
     card.updateLog(a.tail.join('\n') || 'Waiting for output…');
@@ -3425,9 +3658,15 @@ class DashboardHandler(BaseHTTPRequestHandler):
             "Content-Disposition": f'inline; filename="{path.name}"',
         }
         cached = path.parent == ST_CACHE_DIR
+        if state_frame is None and data.startswith(b"SM64PORT"):
+            try:
+                data = _upgrade_pair(data, path.with_suffix(".m64"))
+            except (ValueError, RuntimeError, subprocess.SubprocessError, OSError) as exc:
+                self._send_bytes(str(exc).encode(), "text/plain", status=422)
+                return
         if cached or data.startswith((b"SM64PORT", b"SM64VISU")):
             status = _snapshot_status(data)
-            if status is None or (cached and not data.startswith(b"SM64PORT")):
+            if status is None or (cached and not _current_portable(data)):
                 self._send_bytes(b"Invalid savestate", "text/plain", status=422)
                 return
             headers["X-SM64-State"] = status
@@ -3748,6 +3987,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send_bytes(b"Not Found", "text/plain", status=404)
                 return
             ctype, _ = mimetypes.guess_type(str(target))
+            if data.startswith(b"SM64PORT"):
+                try:
+                    data = _upgrade_pair(data, target.with_suffix(".m64"))
+                except (ValueError, RuntimeError, subprocess.SubprocessError, OSError) as exc:
+                    self._send_bytes(str(exc).encode(), "text/plain", status=422)
+                    return
             if target.suffix == ".html":
                 ctype = "text/html; charset=utf-8"
             elif target.suffix == ".wasm":
@@ -3769,6 +4014,7 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=8098)
     args = ap.parse_args()
 
+    _refresh_wasm_cache()
     t = threading.Thread(target=_poll_gcp_loop, daemon=True)
     t.start()
     t_rl = threading.Thread(target=_route_lab_sync_loop, daemon=True)

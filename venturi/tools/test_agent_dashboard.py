@@ -21,10 +21,10 @@ else:
     import agent_dashboard as dashboard
 
 
-def portable():
+def portable(code=2):
     # One variable and one heap block with a relocation. A short write can
     # retain the magic and exceed the old 1 KiB cache threshold.
-    header = struct.pack("<8sII20xIII", b"SM64PORT", 1, 2, 0, 1, 1)
+    header = struct.pack("<8sII20sIII", b"SM64PORT", 1, code, dashboard.PORT_IDS[code], 0, 1, 1)
     return header + struct.pack("<II", 1024, 0) + bytes(1024) + struct.pack("<IIII", 4, 1, 0, 0)
 
 
@@ -46,7 +46,8 @@ class DashboardTests(unittest.TestCase):
         self.enterContext(patch.object(dashboard, "_m64_registry", {}))
         self.enterContext(patch.object(dashboard, "_st_registry", {}))
         self.enterContext(patch.object(dashboard, "_native_pairs", set()))
-        for key in ("PROC_ROOT", "CLAUDE_PROJECTS", "CODEX_SESSIONS", "AGY_BRAIN"):
+        for key in ("PROC_ROOT", "CLAUDE_PROJECTS", "CODEX_SESSIONS", "AGY_BRAIN", "W6_LOGS",
+                    "OPENCODE_DB", "QUEUE_STATUS", "ASTRA_PROGRESS"):
             self.enterContext(patch.object(dashboard, key, self.root / key))
         self.enterContext(patch.object(dashboard, "_git_worktree_info",
                                        return_value={"commits": [], "dirty": [], "new_commit_count": 0}))
@@ -101,6 +102,80 @@ class DashboardTests(unittest.TestCase):
         sources = [(group, pattern.replace("/tmp/w6_out", str(self.root)))
                    for group, pattern in dashboard.DEMO_SCAN_SOURCES if pattern.startswith("/tmp/w6_out/")]
         self.enterContext(patch.object(dashboard, "DEMO_SCAN_SOURCES", sources))
+
+    def test_queue_ticks_logs_and_live_sessions(self):
+        now = 1798108200  # 10:30 UTC
+        log = dashboard.W6_LOGS / "astra72.log"
+        log.parent.mkdir()
+        log.write_text("GPU finish\n")
+        other = log.with_name("astra73.log")
+        other.write_text("Latest probe\n")
+        os.utime(other, (now-20, now-20))
+        dashboard.QUEUE_STATUS.write_text(json.dumps({
+            "state": "running", "updated_at": "2026-12-24T10:30:00+00:00",
+            "current_job": {"name": "bitfs", "started_at": "2026-12-24T10:28:00+00:00"},
+            "queued": ["next.json"],
+            "completed": [{"name": "pss", "log": str(log), "elapsed_s": 25,
+                           "finished_at": "2026-12-24T10:12:00+00:00", "returncode": 0}],
+            "failed": [{"name": "timeout", "finished_at": "2026-12-24T10:10:00+00:00", "returncode": 1}],
+        }))
+        dashboard.ASTRA_PROGRESS.write_text("## 2026-12-24 10:26 UTC — tick 73: PSS\nProbe passed\n")
+        db = dashboard.sqlite3.connect(dashboard.OPENCODE_DB)
+        db.execute("CREATE TABLE session_v2(id,title,model,time_busy,time_idle,idle_outcome,time_updated,directory,time_archived)")
+        db.execute("INSERT INTO session_v2 VALUES ('s','Astra review','{}',?,NULL,NULL,?,?,NULL)",
+                   ((now-61)*1000, (now-1)*1000, str(Path(dashboard.__file__).resolve().parents[3])))
+        db.commit()
+        db.close()
+        with patch.object(dashboard.time, "time", return_value=now), patch.object(dashboard, "WAVE6_WINNERS", ()):
+            cards = dashboard._read_agents()
+        self.assertEqual([a["status"] for a in cards], ["running", "running", "queued", "done", "done", "done", "failed"])
+        self.assertEqual([a["elapsed_s"] for a in cards[:2]], [120, 61])
+        self.assertEqual([a["age_s"] for a in cards[3:6]], [20, 240, 1080])
+        self.assertEqual([a["tail"] for a in cards[3:6]], [["Latest probe"], ["Probe passed"], ["GPU finish"]])
+
+    def test_st_for_replaces_stale_build_and_skips_stale_prefix(self):
+        movie = self.root / "demo.m64"
+        write_movie(movie, 7100)
+        dashboard._m64_registry["demo"] = movie
+        stale = portable()[:16] + bytes.fromhex("4691edd2797d6d962fbf0d958eebdfe9af6511f5") + portable()[36:]
+        out = dashboard._portable_st_path(movie, 6000, "jp")
+        self.assertIn("57b74718", out.name)
+        out.write_bytes(stale)
+        out.with_suffix(".meta.json").write_text(json.dumps({
+            "rom": "jp", "frame": 6000, "prefix_sha256": dashboard._m64_prefix_sha(movie, 6000)}))
+        fresh = portable()[:8] + struct.pack("<I", 2) + portable()[12:48] + bytes(4) + portable()[48:]
+        def export(cmd, **kwargs):
+            Path(cmd[5]).write_bytes(fresh)
+            return Mock(stdout=b"")
+        conn = HTTPConnection(*self.serve().server_address, timeout=5)
+        self.addCleanup(conn.close)
+        with patch.object(dashboard.subprocess, "run", side_effect=export) as run:
+            for _ in range(2):
+                conn.request("GET", "/api/st-for/demo?frame=6000")
+                res = conn.getresponse()
+                self.assertEqual(res.status, 200)
+                self.assertEqual(res.read(), fresh)
+            run.assert_called_once()
+            self.assertEqual(len(run.call_args.args[0]), 6)
+        self.assertFalse(dashboard._cached_portable(out, "us"))
+        self.assertEqual(out.read_bytes(), fresh)
+
+    def test_stale_sibling_and_static_routes_never_serve_old_id(self):
+        movie = self.root / "demo.m64"
+        write_movie(movie, 100)
+        state = movie.with_suffix(".st")
+        state.write_bytes(portable()[:16] + bytes(20) + portable()[36:])
+        dashboard._st_registry["pair"] = state
+        fresh = self.root / "fresh.st"
+        fresh.write_bytes(portable())
+        conn = HTTPConnection(*self.serve().server_address, timeout=5)
+        self.addCleanup(conn.close)
+        with patch.object(dashboard, "_ensure_portable_st", return_value=fresh):
+            for route in ("/st/pair", "/sm64-viewer/demo.st"):
+                conn.request("GET", route)
+                res = conn.getresponse()
+                self.assertEqual(res.status, 200)
+                self.assertEqual(res.read(), portable())
 
     def test_gpu_meter_uses_utilization(self):
         sample = "NVIDIA GeForce RTX 4080, 48, 42, 4198, 16376, 125.5"
@@ -1459,7 +1534,7 @@ class DashboardTests(unittest.TestCase):
         movie = self.root / "meadow.m64"
         write_movie(movie, 7000)
         base = self.root / "base.st"
-        base.write_bytes(portable())
+        base.write_bytes(portable(0))
         base.with_suffix(".meta.json").write_text(json.dumps({
             "frame": 5000,
             "state_frame": 5000,
@@ -1472,7 +1547,7 @@ class DashboardTests(unittest.TestCase):
             calls.append(cmd)
             if len(cmd) > 6:
                 raise dashboard.subprocess.CalledProcessError(1, cmd, stderr=b"Error: corrupt chunk at 0xcca9e0\n")
-            Path(cmd[5]).write_bytes(portable())
+            Path(cmd[5]).write_bytes(portable(0))
             return Mock(stdout=json.dumps({"ok": True, "frame": 6500, "state_frame": 6500}).encode())
 
         with patch.object(dashboard.subprocess, "run", side_effect=export), self.assertLogs(level="WARNING") as logs:
