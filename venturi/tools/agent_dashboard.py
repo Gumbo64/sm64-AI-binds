@@ -11,6 +11,8 @@ Serves:
   /m64/<token>      -> Direct download / stream of discovered .m64 demo files
   /st/<token>       -> Download a replay's paired savestate
   /api/st-for/<token>?frame=N -> Cached portable state for a replay
+  /api/mupen-{st,m64}/<token>?frame=N -> Mupen64-rr downloads
+  /api/mupen-export -> GET capability probe; POST raw movie with frame, rom, format
   /api/pads-for/<token>?frame=N -> Raw controller samples following that state
 
 Run:
@@ -20,6 +22,9 @@ Run:
 from __future__ import annotations
 
 import argparse
+import base64
+import gzip
+import io
 import glob
 import hashlib
 import json
@@ -30,9 +35,11 @@ import re
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
+import zlib
 from collections import Counter
 from functools import lru_cache
 from http import HTTPStatus
@@ -42,6 +49,8 @@ from typing import Any, BinaryIO, NamedTuple
 
 VIEWER_DIST = Path("/workspaces/sm64-combined/sm64-viewer/frontend/dist")
 ST_CACHE_DIR = Path("/tmp/w6_savestates")
+MUPEN_MAX_MOVIE = 16 << 20
+_mupen_lock = threading.Lock()
 MAX_START_FRAME = 200_000_000  # Also enforced by the viewer's URL parser.
 EXPORT_ST_SCRIPT = Path("/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/export_portable_st.mjs")
 NODE_MODULES = "/workspaces/sm64-combined/sm64-viewer/frontend/node_modules"
@@ -308,6 +317,7 @@ DEMO_TITLES = {
 }
 
 _st_registry: dict[str, Path] = {}
+_native_pairs: set[Path] = set()
 # A multi-million-frame export must not stall every short tile in the grid.
 # Equal requests always take the same lock, with at most two exporters total.
 _short_st_gen_lock = threading.Lock()
@@ -1326,6 +1336,95 @@ def _file_token(path: Path) -> str:
     return digest + "_" + re.sub(r"[^A-Za-z0-9_.-]", "_", path.name)
 
 
+def _mupen_read(path: Path, limit: int) -> bytes:
+    if path.is_symlink() or not path.is_file():
+        raise FileNotFoundError
+    with path.open("rb") as stream:
+        data = stream.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("Export file too large")
+    return data
+
+
+def _mupen_kind(data: bytes) -> str:
+    """Inspect native state headers with a bounded inflate, including gzip CRC."""
+    raw = data
+    if data.startswith(b"\x1f\x8b"):
+        try:
+            with gzip.GzipFile(fileobj=io.BytesIO(data)) as stream:
+                raw = stream.read((24 << 20) + 1)
+        except (OSError, EOFError, zlib.error):
+            return ""
+    if len(raw) > 24 << 20:
+        return ""
+    if raw.startswith(b"M64+SAVE"):
+        return "plus"
+    if len(raw) >= 0xA02BB4 + 8 and re.fullmatch(rb"[0-9a-fA-F]{32}", raw[:32]):
+        return "rr"
+    return ""
+
+
+def _mupen_export(movie: bytes, frame: int, rom: str, paired: bytes | None, source_sha: str) -> tuple[bytes, bytes]:
+    """Publish a complete native pair in one rename. Never cache portable snapshots."""
+    key = f"{source_sha}_{rom}_f{frame}"
+    if paired is not None:
+        key += "_" + hashlib.sha256(paired).hexdigest()
+    root = ST_CACHE_DIR / "mupen-rr-v1"
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    dest = root / key
+    if ST_CACHE_DIR.is_symlink() or root.is_symlink() or dest.is_symlink():
+        raise RuntimeError("Invalid cache path")
+    if not _mupen_lock.acquire(timeout=180):
+        raise TimeoutError
+    try:
+        if dest.is_dir():
+            return _mupen_read(dest / "clip.st", 24 << 20), _mupen_read(dest / "clip.m64", MUPEN_MAX_MOVIE)
+        with tempfile.TemporaryDirectory(dir=root) as tmp:
+            work = Path(tmp)
+            output = work / "pair"
+            output.mkdir()
+            state, clip = output / "clip.st", output / "clip.m64"
+            plus = work / "plus.st"
+            tool = [sys.executable, str(Path(__file__).with_name("st_tools.py").resolve())]
+
+            def run(*args):
+                subprocess.run([*tool, *map(str, args)], check=True, timeout=180,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                               env={**os.environ, "HOME": tmp})
+
+            if paired is None:
+                # Plus polls one extra time at boot. Keep this neutral sample
+                # private: the trimmed RR movie must begin at original pad F.
+                source = work / "boot.m64"
+                boot = bytearray(movie)
+                boot[1024:1024] = bytes(4)
+                struct.pack_into("<I", boot, 0x18, (len(boot) - 1024) // 4)
+                source.write_bytes(boot)
+                run("make-st", "--rom", rom, "--m64", source, "--frame", frame + 1,
+                    "--out-st", plus, "--out-m64", clip, "--out-rr-st", state)
+            else:
+                kind = _mupen_kind(paired)
+                if kind == "plus":
+                    plus.write_bytes(paired)
+                    run("to-rr", plus, "--out", state)
+                elif kind == "rr":
+                    state.write_bytes(paired if paired.startswith(b"\x1f\x8b") else gzip.compress(paired))
+                else:
+                    raise ValueError("A native Mupen state or the original power-on movie is required")
+                clip.write_bytes(movie)
+            st = _mupen_read(state, 24 << 20)
+            m64 = _mupen_read(clip, MUPEN_MAX_MOVIE)
+            if (not st.startswith(b"\x1f\x8b") or _mupen_kind(st) != "rr"
+                    or m64[:8] != b"M64\x1a\x03\0\0\0" or len(m64) < 1024
+                    or struct.unpack_from("<IH", m64, 0x18) != ((len(movie) - 1024) // 4 - frame, 1)
+                    or m64[1024:] != movie[1024 + frame * 4:]):
+                raise RuntimeError("Invalid Mupen export")
+            output.rename(dest)
+            return st, m64
+    finally:
+        _mupen_lock.release()
+
+
 def _m64_prefix_hashes(m64_path: Path, frames: set[int]) -> dict[int, str]:
     """Hash all requested input prefixes in one pass, excluding the M64 header."""
     result = {}
@@ -1633,6 +1732,7 @@ def _scan_m64_demos(agents: list[dict[str, Any]] | None = None) -> list[dict[str
     unique: dict[bytes, dict[str, Any]] = {}
     new_reg: dict[str, Path] = {}
     paired_states: dict[str, Path] = {}
+    native_pairs: set[Path] = set()
     scopes = [_replay_scope(a) for a in agents or ()]
     copies: list[_ReplayCopy] = []
     stable_before = time.time() - 2
@@ -1681,7 +1781,11 @@ def _scan_m64_demos(agents: list[dict[str, Any]] | None = None) -> list[dict[str
             if not verification and sibling.is_file() and not sibling.is_symlink():
                 # A state may still be writing. Do not advertise its pads as Frame-0.
                 info.update(_provenance(p, power_on=False), start=0)
-                if info["has_inputs"] and _snapshot_status(sibling.read_bytes()) == "playable":
+                snapshot = sibling.read_bytes()
+                if snapshot.startswith((b"\x1f\x8b", b"M64+SAVE")) or re.fullmatch(rb"[0-9a-fA-F]{32}", snapshot[:32]):
+                    native_pairs.add(sibling)
+                    info["native_pair"] = True
+                if info["has_inputs"] and _snapshot_status(snapshot) == "playable":
                     state_token = _file_token(sibling)
                     # Either half of a newly exported pair invalidates its watched badge.
                     mtime = max(info["mtime"], sibling.stat().st_mtime)
@@ -1690,7 +1794,7 @@ def _scan_m64_demos(agents: list[dict[str, Any]] | None = None) -> list[dict[str
         except OSError:
             pass
         info["playable"] = info["provenance"] == "frame0" or "paired_st" in info
-        if group in (FUNNEL_GROUP, SCRATCH_GROUP) and not info["playable"]:
+        if group in (FUNNEL_GROUP, SCRATCH_GROUP) and not info["playable"] and not info.get("native_pair"):
             continue
         if ((group == OPUS_GROUP and info["playable"])
                 or (group == HEART_GROUP and p.name == HEART_SEED and info["provenance"] == "frame0")):
@@ -1709,6 +1813,8 @@ def _scan_m64_demos(agents: list[dict[str, Any]] | None = None) -> list[dict[str
         _m64_registry.update(new_reg)
         _st_registry.clear()
         _st_registry.update(paired_states)
+        _native_pairs.clear()
+        _native_pairs.update(native_pairs)
     # Deduplicate monotonic/incremental replay series (e.g. rolling-horizon speed steps,
     # v17slbb cell sweeps c00001..c00179, round r01..r39 exports) by keeping only the single
     # highest-metric / latest representative in the main gallery and demoting superseded
@@ -3022,10 +3128,9 @@ function playDemo(d,start=d.start) {
   put(sub,d.funnel_what || d.desc+' · f'+number(start)+' · '+url.speed+'×');
   $('open-tab-btn').href = url.full;
   $('jump').hidden = !!d.paired_st;
-  $('dl-btn').href = fileUrl(d);
-  $('dl-btn').download = d.name;
-  $('dl-st-btn').hidden = !url.state;
-  $('dl-st-btn').href = url.state;
+  const download = encodeURIComponent(d.token)+'?frame='+(d.paired_st ? 0 : start);
+  $('dl-btn').href = '/api/mupen-m64/'+download;
+  $('dl-st-btn').href = '/api/mupen-st/'+download;
   $('jump-frame').value = start;
   $('jump-frame').max = Math.min(d.inputs-1, __MAX_START_FRAME__);
   frame.title = d.title;
@@ -3097,7 +3202,8 @@ function demoRow(d) {
     '<div class="demo-title demo-name">'+esc(d.title)+(funnel?fresh:'')+'</div>'+
     '<div class="row sub demo-info">'+provenance(d)+(funnel?'':fresh)+info+credit+'</div></div>'+
     (playable(d)?'<button class="primary" data-token="'+esc(d.token)+'">▶ Watch</button>':'<span class="sub">Download only</span>')+
-    '<a title="Download" download="'+esc(d.name)+'" href="'+fileUrl(d)+'">↓</a>'+
+    '<a title="Download Mupen64-rr movie" download href="/api/mupen-m64/'+encodeURIComponent(d.token)+'?frame=0">↓</a>'+
+    (d.native_pair?'<a download href="/api/mupen-st/'+encodeURIComponent(d.token)+'?frame=0">↓ .st</a>':'')+
     (d.funnel_what?'<p class="funnel-what clip" title="'+esc(d.funnel_what)+'">'+esc(d.funnel_what)+'</p>':'')+'</div>';
 }
 function renderDemos() {
@@ -3388,6 +3494,107 @@ class DashboardHandler(BaseHTTPRequestHandler):
         with stream:
             self._send_bytes(stream, mime, extra_headers={"X-Content-Type-Options": "nosniff"})
 
+    def _export_error(self, status: int, message: str) -> None:
+        if self.command == "POST":
+            self.close_connection = True  # May still have unread body bytes.
+        self._send_bytes(json.dumps({"error": message}).encode(), "application/json", status)
+
+    def _send_mupen(self, query: str, token: str | None = None, fmt: str = "st") -> None:
+        try:
+            qs = urllib.parse.parse_qs(query, keep_blank_values=True, max_num_fields=8)
+            if any(len(v) != 1 for v in qs.values()):
+                raise ValueError("Duplicate parameter")
+            number = qs.get("frame", ["0"])[0]
+            if not re.fullmatch("[0-9]{1,9}", number):
+                raise ValueError("Invalid frame")
+            frame = int(number)
+            paired = None
+            if token is None:
+                rom = qs.get("rom", ["jp"])[0]
+                fmt = qs.get("format", ["st"])[0]
+                if rom not in ("jp", "us") or fmt not in ("st", "m64", "json"):
+                    raise ValueError("Invalid rom or format")
+                stem = f"sm64_{rom}"
+                lengths = self.headers.get_all("Content-Length", [])
+                if "Transfer-Encoding" in self.headers or len(lengths) != 1 or not re.fullmatch("[0-9]{1,18}", lengths[0]):
+                    raise ValueError("Expected a single Content-Length")
+                size = int(lengths[0])
+                if size > MUPEN_MAX_MOVIE:
+                    return self._export_error(413, "Movie exceeds 16 MiB")
+                raw = self.rfile.read(size)
+                if len(raw) != size:
+                    raise ValueError("Incomplete movie upload")
+            else:
+                if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*", token):
+                    raise ValueError("Invalid movie token")
+                with _m64_lock:
+                    fp = _m64_registry.get(token)
+                if not fp:
+                    _scan_m64_demos(_discover_agents())
+                    with _m64_lock:
+                        fp = _m64_registry.get(token)
+                if not fp:
+                    return self._export_error(404, "Movie not found")
+                raw = _mupen_read(fp, MUPEN_MAX_MOVIE)
+                stem = re.sub(r"[^A-Za-z0-9_.-]", "_", fp.stem).lstrip(".")[:160] or "movie"
+                crc = raw[0xE4:0xE8]
+                crc = self._M64_SWAPPED_CRC_TO_MUPEN.get(crc, crc)
+                if crc in self._M64_MUPEN_CRCS:
+                    rom = "us" if crc == b"\x63\x5a\x2b\xff" else "jp"
+                else:
+                    rom = _parse_m64_header(fp)["rom"]
+                sibling = fp.with_suffix(".st")
+                with _m64_lock:
+                    has_pair = sibling in _native_pairs or sibling in _st_registry.values()
+                if has_pair or (raw[28:30] == b"\x01\0" and sibling.is_file()):
+                    paired = _mupen_read(sibling, 24 << 20)
+
+            if len(raw) < 1028 or raw[:4] != b"M64\x1a" or len(raw) % 4:
+                raise ValueError("Invalid M64 movie")
+            count, start = struct.unpack_from("<IH", raw, 0x18)
+            if not 0 < count <= (len(raw) - 1024) // 4 or frame > count:
+                raise ValueError("Invalid frame or input count")
+            if (start != 2 and paired is None) or (paired is not None and frame):
+                raise ValueError("Replay requires the original power-on movie")
+            header = bytearray(raw[:1024])
+            struct.pack_into("<I", header, 4, 3)
+            header[0x15] = 1
+            struct.pack_into("<I", header, 0x20, 1)
+            header[0xC4:0xE4] = b"SUPER MARIO 64".ljust(32, b"\0")
+            header[0xE4:0xEA] = bytes.fromhex("635a2bff4500" if rom == "us" else "4eaa3d0e4a00")
+            fixed = self._normalize_m64_header(bytes(header), start_type=1 if paired is not None else 2)
+            movie = (fixed or bytes(header)) + raw[1024:1024 + count * 4]
+            st = b""
+            if token is None or frame or fmt == "st":
+                st, movie = _mupen_export(movie, frame, rom, paired, hashlib.sha256(raw).hexdigest())
+        except ValueError as exc:
+            return self._export_error(400, str(exc))
+        except (subprocess.TimeoutExpired, TimeoutError):
+            return self._export_error(504, "Mupen export timed out")
+        except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
+            logging.exception("Mupen export failed: %s", _stderr_tail(exc) if isinstance(exc, subprocess.CalledProcessError) else exc)
+            return self._export_error(500, "Mupen export failed; check dashboard logs")
+
+        name = f"{stem}_f{frame}"
+        if fmt == "json":
+            payload = {"format": "mupen64-rr", "frame": frame, "rom": rom,
+                       "st_name": name + ".st", "m64_name": name + ".m64",
+                       "st_b64": base64.b64encode(st).decode("ascii"),
+                       "m64_b64": base64.b64encode(movie).decode("ascii")}
+            self._send_bytes(json.dumps(payload).encode(), "application/json")
+        else:
+            self._send_bytes(st if fmt == "st" else movie, "application/octet-stream", extra_headers={
+                "Content-Disposition": f'attachment; filename="{name}.{fmt}"',
+                "X-State-Format": "mupen64-rr",
+                "X-Content-Type-Options": "nosniff",
+            })
+
+    def do_POST(self) -> None:
+        parsed = urllib.parse.urlsplit(self.path)
+        if parsed.path != "/api/mupen-export":
+            return self._export_error(405, "Method not allowed")
+        self._send_mupen(parsed.query)
+
     def do_HEAD(self) -> None:
         # Only static resources. Probing a header must never generate a savestate.
         path = urllib.parse.urlparse(self.path).path
@@ -3399,6 +3606,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
+
+        if path == "/api/mupen-export":
+            self._send_bytes(b'{"available": true}', "application/json")
+            return
+        if path.startswith(("/api/mupen-st/", "/api/mupen-m64/")):
+            fmt, token = path[len("/api/mupen-"):].split("/", 1)
+            self._send_mupen(parsed.query, urllib.parse.unquote(token), fmt)
+            return
 
         if path == "/" or path == "/index.html":
             self._send_bytes(INDEX_HTML.encode("utf-8"), "text/html; charset=utf-8")

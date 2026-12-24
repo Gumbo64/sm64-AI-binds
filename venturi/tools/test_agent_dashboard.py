@@ -1,5 +1,7 @@
 """Dashboard regressions. No ROM, browser, or live dashboard required."""
 
+import base64
+import gzip
 import hashlib
 import json
 import os
@@ -43,6 +45,7 @@ class DashboardTests(unittest.TestCase):
         self.enterContext(patch.object(dashboard, "VIEWER_DIST", self.root))
         self.enterContext(patch.object(dashboard, "_m64_registry", {}))
         self.enterContext(patch.object(dashboard, "_st_registry", {}))
+        self.enterContext(patch.object(dashboard, "_native_pairs", set()))
         for key in ("PROC_ROOT", "CLAUDE_PROJECTS", "CODEX_SESSIONS", "AGY_BRAIN"):
             self.enterContext(patch.object(dashboard, key, self.root / key))
         self.enterContext(patch.object(dashboard, "_git_worktree_info",
@@ -216,6 +219,138 @@ class DashboardTests(unittest.TestCase):
         conn.request("POST", "/viz/new.json", body=b"{}")
         self.assertIn(conn.getresponse().status, (405, 501))
         self.assertFalse((viz / "new.json").exists())
+
+    def mupen_client(self):
+        movie = self.root / "demo.m64"
+        write_movie(movie, 80, last_input=123)
+        dashboard._m64_registry["demo"] = movie
+        server = self.serve()
+
+        def request(url, body=None, headers=None):
+            conn = HTTPConnection(*server.server_address, timeout=15)
+            try:
+                conn.request("GET" if body is None else "POST", url, body, headers or {})
+                response = conn.getresponse()
+                return response.status, response.headers, response.read()
+            finally:
+                conn.close()
+
+        return movie, request
+
+    def test_mupen_downloads_and_content_cache(self):
+        movie, request = self.mupen_client()
+        rr = gzip.compress(b"0" * 32 + bytes(0xA02BB4))
+
+        def generate(cmd, **kwargs):
+            self.assertEqual(cmd[2], "make-st")
+            self.assertLessEqual(kwargs["timeout"], 180)
+            source = Path(cmd[cmd.index("--m64") + 1]).read_bytes()
+            self.assertEqual(source[1024:1028], bytes(4))
+            frame = int(cmd[cmd.index("--frame") + 1])
+            clip = bytearray(source[:1024] + source[1024 + frame * 4:])
+            struct.pack_into("<IH", clip, 0x18, (len(clip) - 1024) // 4, 1)
+            Path(cmd[cmd.index("--out-m64") + 1]).write_bytes(clip)
+            Path(cmd[cmd.index("--out-rr-st") + 1]).write_bytes(rr)
+
+        run = self.enterContext(patch.object(dashboard.subprocess, "run", side_effect=generate))
+        self.assertEqual(json.loads(request("/api/mupen-export")[2]), {"available": True})
+        status, headers, full = request("/api/mupen-m64/demo?frame=0")
+        self.assertEqual(status, 200)
+        self.assertEqual(full[:8], b"M64\x1a\x03\0\0\0")
+        self.assertEqual(struct.unpack_from("<IH", full, 0x18), (80, 2))
+        self.assertEqual(full[1024:], movie.read_bytes()[1024:])
+        run.assert_not_called()
+        with ThreadPoolExecutor(2) as pool:
+            state, clip = pool.map(request, [f"/api/mupen-{ext}/demo?frame=40" for ext in ("st", "m64")])
+        self.assertEqual((state[0], state[2]), (200, rr))
+        self.assertEqual(state[1]["X-State-Format"], "mupen64-rr")
+        for result, ext in ((state, "st"), (clip, "m64")):
+            self.assertEqual(result[1]["Content-Disposition"], f'attachment; filename="demo_f40.{ext}"')
+        self.assertEqual(clip[2][1024:], full[1024 + 160:])
+        self.assertEqual(struct.unpack_from("<IH", clip[2], 0x18), (40, 1))
+        url = "/api/mupen-export?frame=40&rom=jp"
+        for suffix, expected in (("", rr), ("&format=st", rr), ("&format=m64", clip[2])):
+            self.assertEqual(request(url + suffix, movie.read_bytes())[2], expected)
+        payload = json.loads(request(url + "&format=json", movie.read_bytes())[2])
+        self.assertEqual(base64.b64decode(payload.pop("st_b64")), rr)
+        self.assertEqual(base64.b64decode(payload.pop("m64_b64")), clip[2])
+        self.assertEqual(payload, {"format": "mupen64-rr", "frame": 40, "rom": "jp",
+                                   "st_name": "sm64_jp_f40.st", "m64_name": "sm64_jp_f40.m64"})
+        run.assert_called_once()
+        self.assertEqual(request(url.replace("jp", "us"), movie.read_bytes())[0], 200)
+        self.assertEqual(request("/api/mupen-st/demo?frame=80")[0], 200)
+        write_movie(movie, 80, last_input=55)
+        self.assertEqual(request(url, movie.read_bytes())[0], 200)
+        self.assertEqual(run.call_count, 4)
+
+    def test_mupen_native_pair_and_portable_separation(self):
+        movie, request = self.mupen_client()
+        write_movie(movie, 80, power_on=False)
+        sibling = movie.with_suffix(".st")
+        rr = gzip.compress(b"a" * 32 + bytes(0xA02BB4))
+        sibling.write_bytes(rr)
+        with patch.object(dashboard.subprocess, "run") as run:
+            self.assertEqual(request("/api/mupen-st/demo")[2], rr)
+            self.assertEqual(request("/api/mupen-m64/demo")[2][28:30], b"\x01\0")
+            self.assertEqual(request("/api/mupen-st/demo?frame=1")[0], 400)
+            sibling.write_bytes(portable())
+            self.assertEqual(request("/api/mupen-st/demo")[0], 400)
+            run.assert_not_called()
+        plus = bytearray(b"M64+SAVE" + bytes(4) + b"a" * 32 + bytes(0x1004000))
+        struct.pack_into("<I", plus, 0x1BC + 0x308, 0xB0000000)
+        sibling.write_bytes(gzip.compress(plus))
+        status, _, data = request("/api/mupen-st/demo")
+        self.assertEqual(status, 200, data[:200])
+        self.assertEqual(gzip.decompress(data)[:32], b"a" * 32)
+        # Native pairs with misleading power-on headers belong to downloads
+        # only; they must never become WASM viewer launch states.
+        write_movie(movie, 80)
+        sibling.write_bytes(rr)
+        with patch.object(dashboard, "DEMO_SCAN_SOURCES", [("W6", str(self.root / "*.m64"))]):
+            demo, = dashboard._scan_m64_demos()
+        self.assertTrue(demo["native_pair"])
+        self.assertFalse(demo["playable"])
+        self.assertNotIn("paired_st", demo)
+        self.assertEqual(request("/api/mupen-m64/" + demo["token"])[2][28:30], b"\x01\0")
+        self.assertEqual(request("/api/mupen-st/" + demo["token"])[2], rr)
+
+    def test_mupen_invalid_requests_and_failed_exports(self):
+        movie, request = self.mupen_client()
+        raw = movie.read_bytes()
+        url = "/api/mupen-export"
+        run = self.enterContext(patch.object(dashboard.subprocess, "run"))
+        self.enterContext(patch.object(dashboard, "_scan_m64_demos"))
+        self.enterContext(patch.object(dashboard, "_discover_agents"))
+        for route, body, status in (
+            ("/api/mupen-st/%2e%2e%2fdemo", None, 400),
+            ("/api/mupen-m64/unknown", None, 404),
+            ("/api/mupen-m64/demo?frame=81", None, 400),
+            (url + "?rom=../../jp", raw, 400), (url + "?format=bad", raw, 400),
+            (url + "?frame=-1", raw, 400), (url + "?frame=1&frame=2", raw, 400),
+            (url, b"fake", 400), (url, raw[:-4], 400), (url, raw[:-1], 400),
+        ):
+            with self.subTest(route=route):
+                code, _, data = request(route, body)
+                self.assertEqual(code, status)
+                self.assertIn("error", json.loads(data))
+        self.assertEqual(request(url, b"", {"Content-Length": str(16 * 1024**2 + 1)})[0], 413)
+        self.assertEqual(request(url, b"", {"Transfer-Encoding": "chunked"})[0], 400)
+        run.assert_not_called()
+        for error, status in ((dashboard.subprocess.TimeoutExpired("make-st", 180), 504),
+                              (dashboard.subprocess.CalledProcessError(1, "private path"), 500)):
+            run.side_effect = error
+            code, _, data = request(url, raw)
+            self.assertEqual(code, status)
+            self.assertIn("error", json.loads(data))
+            self.assertNotIn(b"private path", data)
+            self.assertFalse(list((self.root / "mupen-rr-v1").iterdir()))
+
+    def test_mupen_links_leave_instant_watch_portable(self):
+        html = dashboard.INDEX_HTML
+        for button, ext in (("dl-btn", "m64"), ("dl-st-btn", "st")):
+            self.assertIn(f"$('{button}').href = '/api/mupen-{ext}/'+download", html)
+        self.assertIn("encodeURIComponent(d.token)+'?frame='+(d.paired_st ? 0 : start)", html)
+        self.assertIn("'/api/st-for/'+encodeURIComponent(d.token)", html)
 
     def test_reused_socket_and_close_serve_exact_live_bytes(self):
         movie = self.root / "demo.m64"
