@@ -2565,10 +2565,10 @@ section {container-type:inline-size}
 #screens {height:54%;min-height:0;display:flex;flex-direction:column}
 #viewer-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:minmax(0,1fr);gap:7px;min-height:0;flex:1}
 #viewer-grid:has(.screen:only-child) {grid-template-columns:1fr}
-#tile-cap {gap:2px;background:#101b2d;border:1px solid #304059;border-radius:8px;padding:2px}
-#tile-cap button {padding:2px 10px;background:none;border:1px solid transparent;font-size:12px}
-#tile-cap button:hover {background:#223451}
-#tile-cap [aria-pressed=true] {background:#103a3b;border-color:#277065;color:var(--accent)}
+#tile-cap, #speed-ctl {gap:2px;background:#101b2d;border:1px solid #304059;border-radius:8px;padding:2px}
+#tile-cap button, #speed-ctl button {padding:2px 8px;background:none;border:1px solid transparent;font-size:12px}
+#tile-cap button:hover, #speed-ctl button:hover {background:#223451}
+#tile-cap [aria-pressed=true], #speed-ctl [aria-pressed=true] {background:#103a3b;border-color:#277065;color:var(--accent)}
 #viewer-grid:empty:before {content:'Select Watch on an agent to open a viewer.';grid-column:1/-1;align-self:center;text-align:center;color:var(--muted)}
 /* Keep eight 54px funnel rows and both toolbars in view on 900px-tall desktops. */
 #screens:has(#viewer-grid:not([hidden]) .screen:nth-child(2):last-child) {
@@ -2778,6 +2778,9 @@ input[type=checkbox] {accent-color:var(--mint)}
     <div id="screens">
       <div class="row section-head"><h2 id="screen-title">Mario viewers</h2><span id="viewer-count" class="count"></span>
         <span class="grow sub">Muted · Loop</span><button id="back" hidden>← Back to Grid</button>
+        <div id="speed-ctl" class="row" role="group" aria-label="Replay playback speed">
+          <button data-speed="auto" aria-pressed="true" title="Automatic speed by clip length">Auto</button><button data-speed="0.25" aria-pressed="false">0.25×</button><button data-speed="0.5" aria-pressed="false">0.5×</button><button data-speed="1" aria-pressed="false">1×</button><button data-speed="2" aria-pressed="false">2×</button><button data-speed="4" aria-pressed="false">4×</button>
+        </div>
         <div id="tile-cap" class="row" role="group" aria-label="Live tile limit">
           <button aria-pressed="false">1</button><button aria-pressed="true">2</button><button aria-pressed="false">4</button>
         </div>
@@ -3038,6 +3041,63 @@ const LATEST = 'latest';
 
 // One version per token. Retain sub-second precision for quick re-exports.
 const watchedKey = 'venturi.dashboard.watched.v1';
+const speedKey = 'venturi.dashboard.speed.v1';
+const validSpeeds = new Set([0.25, 0.5, 1, 2, 4]);
+function readSpeedPref() {
+  try {
+    const raw = localStorage.getItem(speedKey);
+    if (raw === 'auto' || raw === null) return 'auto';
+    const n = Number(raw);
+    if (validSpeeds.has(n)) return n;
+  } catch { /* Storage may be blocked. */ }
+  return 'auto';
+}
+let speedPref = readSpeedPref();
+function autoSpeedFor(d, start) {
+  return d.group === 'Funnel Mouths' || d.inputs - start <= 600 ? 1 : d.inputs - start <= 3000 ? 2 : 4;
+}
+function resolvedSpeedFor(d, start) {
+  return speedPref === 'auto' ? autoSpeedFor(d, start) : speedPref;
+}
+function syncSpeedButtons() {
+  const cur = String(speedPref);
+  for (const b of $('speed-ctl').querySelectorAll('button')) {
+    b.setAttribute('aria-pressed', String(b.dataset.speed === cur));
+  }
+}
+function applySpeedPref(next, persist = true) {
+  speedPref = next === 'auto' ? 'auto' : (validSpeeds.has(Number(next)) ? Number(next) : 'auto');
+  if (persist) {
+    try { localStorage.setItem(speedKey, String(speedPref)); } catch {}
+  }
+  syncSpeedButtons();
+  // Push live speed immediately to every loaded tile & player iframe (zero reload!).
+  if (activeDemo) {
+    const start = activeDemo.paired_st ? 0 : ($('jump-frame').valueAsNumber || activeDemo.start || 0);
+    const sp = resolvedSpeedFor(activeDemo, start);
+    $('viewer-frame').contentWindow?.postMessage({type:'sm64-tile-speed', speed:sp}, location.origin);
+    const sub = $('now-playing-sub');
+    if (!activeDemo.funnel_what) put(sub, activeDemo.desc+' · f'+number(start)+' · '+sp+'×');
+  }
+  for (const tile of screens.values()) {
+    const d = tile._demo;
+    const sp = d ? resolvedSpeedFor(d, d.paired_st ? 0 : d.start) : (speedPref === 'auto' ? 1 : speedPref);
+    tile.querySelector('iframe')?.contentWindow?.postMessage({type:'sm64-tile-speed', speed:sp}, location.origin);
+    if (tile.dataset.src) {
+      const u = new URL(tile.dataset.src, location.href);
+      u.searchParams.set('speed', String(sp));
+      tile.dataset.src = u.pathname + u.search;
+    }
+    const meta = tile.querySelector('.sub');
+    if (d && meta && !(d.group === 'Funnel Mouths' && d.paired_st)) {
+      put(meta, jumpLabel(d)+' · '+sp+'×');
+    }
+  }
+}
+syncSpeedButtons();
+for (const b of $('speed-ctl').querySelectorAll('button')) {
+  b.onclick = () => applySpeedPref(b.dataset.speed, true);
+}
 function readWatched() {
   try {
     const saved = JSON.parse(localStorage.getItem(watchedKey));
@@ -3056,6 +3116,9 @@ function markWatched(items) {
   } catch { /* Keep the current session usable without persistent storage. */ }
 }
 window.addEventListener('storage',event => {
+  if (event.key === speedKey || event.key === null) {
+    applySpeedPref(readSpeedPref(), false);
+  }
   if (event.key !== watchedKey && event.key !== null) return;
   watched = readWatched();
   renderReplays();
@@ -3067,7 +3130,7 @@ const provenance = d => '<span class="provenance '+esc(d.provenance)+'">'+esc(d.
 const jumpLabel = d => d.paired_st ? '⚡ .st + pads' : d.start ? '⚡ .st f'+number(d.start) : 'f0';
 function urls(d, start = d.start) {
   if (d.paired_st) start = 0;
-  const speed = d.group === 'Funnel Mouths' || d.inputs-start <= 600 ? 1 : d.inputs-start <= 3000 ? 2 : 4;
+  const speed = resolvedSpeedFor(d, start);
   const q = new URLSearchParams(d.viewer_params || {title:d.title,version:d.rom,m64:fileUrl(d)});
   q.set('start',start);
   if (d.track === 'bitfs') q.set('obj','27');
@@ -3251,6 +3314,7 @@ function bindViewer(card,d,inline = false) {
     frame.title = tile.title;
     loadClip(frame,url.embed);
   } else tile.dataset.src = url.embed;
+  tile._demo = d;
   screens.set(id,tile);
 }
 function refreshViewers(reset = false) {
