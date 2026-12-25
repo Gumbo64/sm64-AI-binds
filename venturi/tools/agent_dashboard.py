@@ -230,14 +230,62 @@ CURATED_TODAY_DEMOS = (
     ),
     (
         "demo_c7_288_80_star9_EDITED_SAVE_STATE_jp.m64",
-        "PSS 0.5×A — C7 Lowered Band-3 Pin (288.80 → 311.5 u/f → STAR 9 @ f363!)",
-        "EDITED SAVE STATE · PSS JP · 0.5×A (0 A-presses) · Lowest verified C7 Band-3 Star-9 entry (-7.0 u/f vs 295.8) · Yaw −24320 · hi=501.1u → Ground Pound Star 9",
+        "PIN · C7_Arch1_W · fv 288.80 → 311.5 u/f · yaw −24320 → ★ STAR 9 @ f363",
+        "EDITED SAVE STATE · PSS JP · 0.5×A · Lowest verified C7 Band-3 Star-9 entry (−7.0 u/f vs 295.8) · Yaw −24320 · hi=501.1u → Ground Pound Star 9 (PSS:0x01)",
         0,
     ),
     (
         "demo_c7_281_760_to_418_550_EDITED_SAVE_STATE_jp.m64",
-        "PSS Pure 0×A — C7 Minimum Band-3 Pin Charge Only (281.760 → 418.550 u/f, Yaw −24544)",
-        "EDITED SAVE STATE · PSS JP · Pure 0×A C-Up · Lowest Band-3 lock (281.760 → 418.550 u/f) · B-release caps at 297.2 u/f (hi=491.6u, 8.4u shy of Star 9)",
+        "PIN · C7_Arch1_W · fv 281.760 → 418.55 u/f · yaw −24544 (Charge Only)",
+        "EDITED SAVE STATE · PSS JP · Pure 0×A C-Up · Global min C7 Band-3 lock (281.760 → 418.55 u/f, 1,084f) · B-release caps at 297.4 u/f (hi=492.4u, charge-only)",
+        0,
+    ),
+    (
+        "demo_pin_arch1e_fv281_405_yaw_p24624_to_417_EDITED_SAVE_STATE_jp.m64",
+        "PIN · Arch 1 East · fv 281.405 → 417.06 u/f · yaw +24624 (Solid Floor · Charge Only)",
+        "EDITED SAVE STATE · PSS JP · Pure 0×A C-Up · (2251, −1942.6, −2786.1) · 100% solid Band-3 floor (W556 +0.57° tilt) · Charges 1,075f to 417.06 u/f",
+        0,
+    ),
+    (
+        "demo_pin_w318_fv206_25_yaw_m25600_to_372_EDITED_SAVE_STATE_jp.m64",
+        "PIN · W318/W341 South Curve · fv 206.25 → 371.63 u/f · yaw −25600 (+1.32/f · Charge Only)",
+        "EDITED SAVE STATE · PSS JP · Pure 0×A C-Up · (−1908.7, −3095.7, −4097.5) · Lowest-entry Band-3 pin on PSS (206.25 u/f, 67.4 u/f below Arch 2 W!) · 223f",
+        0,
+    ),
+    (
+        "demo_pin_w318_negfv305_yaw_p7216_to_396_EDITED_SAVE_STATE_jp.m64",
+        "PIN · W318/W341 South Curve (−fv) · fv −305.0 → −396.22 u/f · yaw +7216 (Charge Only)",
+        "EDITED SAVE STATE · PSS JP · Pure 0×A C-Up · (−1908.7, −3095.7, −4097.5) · Peak negative-fv charge at W318/W341 to −396.22 u/f in 123f",
+        0,
+    ),
+    (
+        "demo_pin_upper2_negfv250_yaw_m32768_to_340_EDITED_SAVE_STATE_jp.m64",
+        "PIN · Upper Slide #2 · fv −250.0 → −340.45 u/f · yaw −32768 (Charge Only)",
+        "EDITED SAVE STATE · PSS JP · Pure 0×A C-Up · (−900.0, +2732.1, +2678.0) · RTX 4080 catalog discovery · Charges +90.5 u/f in 99f (peaks 379.9 from −305)",
+        0,
+    ),
+    (
+        "demo_pin_upper3_f106_negfv305_yaw_m25600_to_395_EDITED_SAVE_STATE_jp.m64",
+        "PIN · Upper Hairpin F106 #3 · fv −305.0 → −395.53 u/f · yaw −25600 (Charge Only)",
+        "EDITED SAVE STATE · PSS JP · Pure 0×A C-Up · (−5122.1, +4306.5, −4728.2) · Upper hairpin F106 corner · Charges +90.5 u/f in 184f",
+        0,
+    ),
+    (
+        "demo_pin_upper4_floor_fv305_yaw_m512_to_405_EDITED_SAVE_STATE_jp.m64",
+        "PIN · Upper Playable Floor #4 · fv +305.0 → +405.40 u/f · yaw −512 (Charge Only)",
+        "EDITED SAVE STATE · PSS JP · Pure 0×A C-Up · (−4105.7, +3019.1, +2659.2) · RTX 4080 catalog discovery on playable upper floor · +100.4 u/f in 226f",
+        0,
+    ),
+    (
+        "demo_pin_arch2w_fv200_yaw_m24576_to_273_EDITED_SAVE_STATE_jp.m64",
+        "PIN · Arch 2 West Leg · fv 200.0 → 272.82 u/f · yaw −24576 (Frame-0 Reachable Baseline)",
+        "EDITED SAVE STATE · PSS JP · Pure 0×A C-Up · (1480.0, −1828.7, −1644.0) · Classic Arch 2 West leg pin cap (272.82 pin / 273.69 release) · 577f",
+        0,
+    ),
+    (
+        "demo_pin_f695_roof_fv30_yaw_m587_to_358_EDITED_SAVE_STATE_jp.m64",
+        "PIN · Upper Roof Tangent F695 · fv 30.0 → 357.74 u/f · yaw −587 (+4.89/f · Charge Only)",
+        "EDITED SAVE STATE · PSS JP · Pure 0×A C-Up · (−3972.3, +3926.4, +2015.0) · ny=0.0563 steep roof face above upper tunnel · 30 → 357.74 u/f in 67f",
         0,
     ),
     (
@@ -1964,6 +2012,78 @@ def _w6_group(path: Path) -> str | None:
     return "W6"
 
 
+def _demo_tags(demo: dict[str, Any]) -> list[str]:
+    """Classify a demo into course/category/goal tags for dashboard filtering."""
+    name = (demo.get("name") or "").lower()
+    title = (demo.get("title") or "").lower()
+    desc = (demo.get("desc") or "").lower()
+    path = (demo.get("path") or "").lower()
+    group = (demo.get("group") or "")
+    blob = f"{name} {title} {desc} {path}"
+    tags: list[str] = []
+
+    is_120 = group.startswith("120★") or "120star" in name or "120★" in title
+    is_0star = "key1_to_basement" in name or "0-star" in title or "0star" in name
+
+    is_pin = (
+        name.startswith("demo_pin_")
+        or name.startswith("demo_c7_288_80")
+        or name.startswith("demo_c7_281_760")
+        or "demo_c7_arch1w_upper_pin" in name
+        or "c7_5sec" in name
+        or "c7_upper_pin" in name
+        or title.startswith("pin ·")
+    )
+
+    bitfs_tokens = (
+        "bitfs", "b27", "p84", "sublava", "puspeed", "heart", "squish",
+        "candidate_c5", "candidate_sw80", "candidate_ne23", "bowser2",
+        "seam1", "mouth_0", "mouth_01", "mouth_07", "upper_pipe", "kb_bridge",
+    )
+    pss_tokens = (
+        "pss", "c7_", "c7 ", "w318", "w201", "seam201", "cavne", "liproll",
+        "ledge118", "diagonal79", "bsa80", "flight108", "arch82", "arch1e",
+        "arch2w", "purebreak", "held111", "drop113", "guide111", "westff",
+        "ev_chute", "ev_arch", "ev_butt", "ev_held", "parallel_w201",
+        "f695", "f106", "curbsling", "curbtop", "sb400", "vbounce", "pillar1",
+    )
+    is_bitfs = (
+        not is_120 and not is_0star and (
+            group in (FUNNEL_GROUP, HEART_GROUP, "BitFS 0xA Frame-0")
+            or any(t in blob for t in bitfs_tokens)
+        )
+    )
+    is_pss = (
+        not is_120 and not is_0star and not is_bitfs and (
+            is_pin or any(t in blob for t in pss_tokens)
+        )
+    )
+
+    if is_pss:
+        tags.append("PSS")
+    if is_bitfs:
+        tags.append("BitFS")
+    if is_pin:
+        tags.append("Pin Catalog")
+
+    # Target Star Collected (explicitly excludes PSS 21s speed star / 8-star prefixes!).
+    is_speed_star_only = ("speed star" in blob or "21s" in blob or "21.0" in blob) and "star9" not in name and "star 9" not in title
+    target_star = False
+    if is_pss and not is_speed_star_only:
+        if ("star9" in name or "star 9" in title or "pss:0x01" in blob or "pss=1" in blob) and "no star 9" not in desc:
+            target_star = True
+    elif is_bitfs:
+        if any(t in name for t in ("bowser2", "upper_pipe", "pu_return", "puspeed_to_bowser2", "mouth_07")):
+            target_star = True
+    elif is_120:
+        if "grand star" in blob:
+            target_star = True
+    if target_star:
+        tags.append("Star Collected")
+
+    return tags
+
+
 def _copy_priority(demo: dict[str, Any]) -> tuple:
     """Prefer a published, playable copy independent of glob order and copy time."""
     rank = {FUNNEL_GROUP: 0, MILESTONE_GROUP: 1, HEART_GROUP: 1, "W6": 3, SCRATCH_GROUP: 4}
@@ -2140,6 +2260,7 @@ def _scan_m64_demos(agents: list[dict[str, Any]] | None = None) -> list[dict[str
         except OSError:
             pass
         info["playable"] = info["provenance"] == "frame0" or "paired_st" in info
+        info["tags"] = _demo_tags(info)
         if group in (FUNNEL_GROUP, SCRATCH_GROUP) and not info["playable"] and not info.get("native_pair"):
             continue
         if ((group == OPUS_GROUP and info["playable"])
@@ -2605,6 +2726,11 @@ section {container-type:inline-size}
 .provenance {flex:none;white-space:nowrap;border-radius:999px;padding:1px 7px;font:800 10px/14px system-ui,sans-serif;letter-spacing:.3px}
 .provenance.frame0 {background:#064e3b;color:#34d399;border:1px solid #10b98188}
 .provenance.edited {background:#78350f;color:#fbbf24;border:1px solid #f59e0b99}
+.tag-pill {flex:none;white-space:nowrap;border-radius:999px;padding:1px 6px;font:700 10px/14px system-ui,sans-serif;letter-spacing:.2px;border:1px solid #334155;color:#cbd5e1;background:#1e293b}
+.tag-pill.pss {background:#1e1b4b;color:#a5b4fc;border-color:#6366f188}
+.tag-pill.bitfs {background:#451a03;color:#fdba74;border-color:#f9731688}
+.tag-pill.pin {background:#164e63;color:#67e8f9;border-color:#06b6d488}
+.tag-pill.star {background:#422006;color:#fde047;border-color:#eab30899}
 [data-phase=before] {--phase:#94a3b8}
 [data-phase=inside] {--phase:#38bdf8}
 [data-phase=after] {--phase:#10b981}
@@ -3553,6 +3679,10 @@ $('jump').onsubmit = e => {e.preventDefault();playDemo(activeDemo,$('jump-frame'
 const filters = {
   'Latest': () => true,
   'ALL': () => true,
+  'PSS': d => (d.tags || []).includes('PSS'),
+  'BitFS': d => (d.tags || []).includes('BitFS'),
+  'Pin Catalog': d => (d.tags || []).includes('Pin Catalog'),
+  '★ Star Collected': d => (d.tags || []).includes('Star Collected'),
   'Unwatched': isNew,
   'Funnels': d => d.group === 'Funnel Mouths',
   'W6': d => ['W6','Opus','Spinning Heart','Frame-0'].includes(d.group),
@@ -3601,6 +3731,11 @@ function ageLabel(mtime) {
   if (s < 86400) return Math.floor(s/3600)+'h ago';
   return Math.floor(s/86400)+'d ago';
 }
+function tagPills(d) {
+  const cls = {'PSS':'pss','BitFS':'bitfs','Pin Catalog':'pin','Star Collected':'star'};
+  const lbl = {'Star Collected':'★ Star Collected'};
+  return (d.tags || []).map(t => '<span class="tag-pill '+(cls[t]||'')+'">'+esc(lbl[t]||t)+'</span>').join('');
+}
 function demoRow(d) {
   const funnel = d.funnel_what || d.phases;
   const credit = d.credit ? '<span class="credit">'+esc(d.credit)+' · '+Math.round(d.inputs/30)+'s</span>' : '';
@@ -3612,7 +3747,7 @@ function demoRow(d) {
   return '<div class="row demo-row '+(funnel?'funnel ':'')+(activeDemo?.token===d.token?'active':'')+'">'+
     '<div class="grow" title="'+esc(d.desc)+'">'+
     '<div class="demo-title demo-name">'+esc(d.title)+(funnel?fresh:'')+'</div>'+
-    '<div class="row sub demo-info">'+provenance(d)+(funnel?'':fresh)+info+credit+'</div></div>'+
+    '<div class="row sub demo-info">'+provenance(d)+tagPills(d)+(funnel?'':fresh)+info+credit+'</div></div>'+
     (playable(d)?'<button class="primary" data-token="'+esc(d.token)+'">▶ Watch</button>':'<span class="sub">Download only</span>')+
     '<a title="Download Mupen64-rr movie" download href="/api/mupen-m64/'+encodeURIComponent(d.token)+'?frame=0">↓</a>'+
     (d.native_pair?'<a download href="/api/mupen-st/'+encodeURIComponent(d.token)+'?frame=0">↓ .st</a>':'')+
@@ -3648,7 +3783,7 @@ function renderDemos() {
     return;
   }
   const results = demos.filter(d => (d.group !== 'Scratch' || group === 'Scratch') && filters[group](d)
-    && [d.name,d.title,d.desc,d.rom,d.group,d.provenance_label].join(' ').toLowerCase().includes(term));
+    && [d.name,d.title,d.desc,d.rom,d.group,d.provenance_label,...(d.tags||[])].join(' ').toLowerCase().includes(term));
   if (group === 'Latest') results.sort((a,b) => (b.mtime||0) - (a.mtime||0));
   put($('demo-count'),String(results.length));
   markup($('demo-list'),results.map(demoRow).join('') ||
