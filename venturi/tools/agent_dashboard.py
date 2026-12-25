@@ -2012,6 +2012,56 @@ def _w6_group(path: Path) -> str | None:
     return "W6"
 
 
+_TAG_CACHE_PATH = Path("/tmp/w6_savestates/replay_tags_cache.json")
+_tag_cache_lock = threading.Lock()
+_tag_cache_mtime: float = 0.0
+_tag_cache_data: dict[str, Any] = {}
+
+
+def _load_verified_tag_cache() -> dict[str, Any]:
+    global _tag_cache_mtime, _tag_cache_data
+    try:
+        st = _TAG_CACHE_PATH.stat()
+    except OSError:
+        return {}
+    with _tag_cache_lock:
+        if st.st_mtime != _tag_cache_mtime:
+            try:
+                raw = json.loads(_TAG_CACHE_PATH.read_text(encoding="utf-8"))
+                _tag_cache_data = raw if isinstance(raw, dict) else {}
+                _tag_cache_mtime = st.st_mtime
+            except Exception:
+                return _tag_cache_data
+        return _tag_cache_data
+
+
+_st_sha_cache: dict[tuple[str, int, int], str] = {}
+
+
+def _st_sha256(path: Path) -> str:
+    st = path.stat()
+    k = (str(path), st.st_mtime_ns, st.st_size)
+    hit = _st_sha_cache.get(k)
+    if hit is not None:
+        return hit
+    val = hashlib.sha256(path.read_bytes()).hexdigest()
+    _st_sha_cache[k] = val
+    return val
+
+
+def _verified_tags_for(path: Path, digest: Any, rom: str, paired_st: Path | None) -> dict[str, Any] | None:
+    cache = _load_verified_tag_cache()
+    if not cache:
+        return None
+    try:
+        m_sha = _st_sha256(path)
+        s_sha = _st_sha256(paired_st) if (paired_st is not None and paired_st.is_file()) else "frame0"
+    except OSError:
+        return None
+    entry = cache.get(f"{rom}:{m_sha}:{s_sha}")
+    return entry if (isinstance(entry, dict) and entry.get("ok")) else None
+
+
 def _demo_tags(demo: dict[str, Any]) -> list[str]:
     """Classify a demo into course/category/goal tags for dashboard filtering."""
     name = (demo.get("name") or "").lower()
@@ -2260,7 +2310,17 @@ def _scan_m64_demos(agents: list[dict[str, Any]] | None = None) -> list[dict[str
         except OSError:
             pass
         info["playable"] = info["provenance"] == "frame0" or "paired_st" in info
-        info["tags"] = _demo_tags(info)
+        verified_entry = _verified_tags_for(p, digest, info["rom"], sibling if "paired_st" in info else None)
+        if verified_entry is not None:
+            info["tags"] = list(verified_entry.get("tags") or [])
+            info["tags_verified"] = True
+            if verified_entry.get("a_mode"):
+                info["a_mode"] = verified_entry["a_mode"]
+            if verified_entry.get("pin"):
+                info["pin_meta"] = verified_entry["pin"]
+        else:
+            info["tags"] = _demo_tags(info)
+            info["tags_verified"] = False
         if group in (FUNNEL_GROUP, SCRATCH_GROUP) and not info["playable"] and not info.get("native_pair"):
             continue
         if ((group == OPUS_GROUP and info["playable"])
@@ -3734,7 +3794,9 @@ function ageLabel(mtime) {
 function tagPills(d) {
   const cls = {'PSS':'pss','BitFS':'bitfs','Pin Catalog':'pin','Star Collected':'star'};
   const lbl = {'Star Collected':'★ Star Collected'};
-  return (d.tags || []).map(t => '<span class="tag-pill '+(cls[t]||'')+'">'+esc(lbl[t]||t)+'</span>').join('');
+  const check = d.tags_verified ? ' ✓' : '';
+  const tip = d.tags_verified ? ' title="RAM-verified by verify_replay_tags.py"' : ' title="Heuristic tag (run verify_replay_tags.py --scan-dashboard)"';
+  return (d.tags || []).map(t => '<span class="tag-pill '+(cls[t]||'')+'"'+tip+'>'+esc((lbl[t]||t)+check)+'</span>').join('');
 }
 function demoRow(d) {
   const funnel = d.funnel_what || d.phases;
