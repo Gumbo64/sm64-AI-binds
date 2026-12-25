@@ -673,6 +673,9 @@ class TritonComputeSidecar:
             return pool
         if len(self._ts_pools) >= 4:
             self._ts_pools.popitem(last=False)
+            import gc
+            gc.collect()
+            torch.cuda.empty_cache()
         cap, n_lanes, n_groups = key
         s = OP10_STAGE_ROWS
         size = s * 8 + 3 * n_lanes + 1
@@ -701,8 +704,14 @@ class TritonComputeSidecar:
         graphs = pool["graphs"]
         if signature not in graphs:
             # Transient signatures (ramping lane count) stay eager-only.
+            evicted = False
             while len(graphs) >= 4:
                 graphs.popitem(last=False)
+                evicted = True
+            if evicted:
+                import gc
+                gc.collect()
+                torch.cuda.empty_cache()
             graphs[signature] = None
             _ts_step(pool, *signature)
             return
