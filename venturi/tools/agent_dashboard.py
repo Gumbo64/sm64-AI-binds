@@ -2185,6 +2185,13 @@ def _demo_tags(demo: dict[str, Any]) -> list[str]:
     if target_star:
         tags.append("Star Collected")
 
+    # Heuristic 0xA / 0.5xA tags (overridden by RAM-verified a_mode when cached).
+    if not is_120 and not is_0star:
+        if any(t in blob for t in ("0.5xa", "0.5×a", "05xa", "held a", "a-held")):
+            tags.append("0.5xA")
+        elif any(t in blob for t in ("0xa", "0×a", "pure0xa", "pure 0×a", "pure-0×a")):
+            tags.append("0xA")
+
     return tags
 
 
@@ -2366,10 +2373,14 @@ def _scan_m64_demos(agents: list[dict[str, Any]] | None = None) -> list[dict[str
         info["playable"] = info["provenance"] == "frame0" or "paired_st" in info
         verified_entry = _verified_tags_for(p, digest, info["rom"], sibling if "paired_st" in info else None)
         if verified_entry is not None:
-            info["tags"] = list(verified_entry.get("tags") or [])
+            vtags = list(verified_entry.get("tags") or [])
+            amode = verified_entry.get("a_mode")
+            if amode:
+                info["a_mode"] = amode
+                if amode in ("0xA", "0.5xA") and amode not in vtags and not (verified_entry.get("stars_end", 0) >= 16 or verified_entry.get("grand_star_frame")):
+                    vtags.append(amode)
+            info["tags"] = vtags
             info["tags_verified"] = True
-            if verified_entry.get("a_mode"):
-                info["a_mode"] = verified_entry["a_mode"]
             if verified_entry.get("pin"):
                 info["pin_meta"] = verified_entry["pin"]
         else:
@@ -2840,11 +2851,26 @@ section {container-type:inline-size}
 .provenance {flex:none;white-space:nowrap;border-radius:999px;padding:1px 7px;font:800 10px/14px system-ui,sans-serif;letter-spacing:.3px}
 .provenance.frame0 {background:#064e3b;color:#34d399;border:1px solid #10b98188}
 .provenance.edited {background:#78350f;color:#fbbf24;border:1px solid #f59e0b99}
-.tag-pill {flex:none;white-space:nowrap;border-radius:999px;padding:1px 6px;font:700 10px/14px system-ui,sans-serif;letter-spacing:.2px;border:1px solid #334155;color:#cbd5e1;background:#1e293b}
+.tag-pill {flex:none;white-space:nowrap;border-radius:999px;padding:1px 6px;font:700 10px/14px system-ui,sans-serif;letter-spacing:.2px;border:1px solid #334155;color:#cbd5e1;background:#1e293b;cursor:pointer}
 .tag-pill.pss {background:#1e1b4b;color:#a5b4fc;border-color:#6366f188}
 .tag-pill.bitfs {background:#451a03;color:#fdba74;border-color:#f9731688}
 .tag-pill.pin {background:#164e63;color:#67e8f9;border-color:#06b6d488}
 .tag-pill.star {background:#422006;color:#fde047;border-color:#eab30899}
+.tag-pill.zxa {background:#052e16;color:#4ade80;border-color:#22c55e88}
+.tag-pill.hxa {background:#0c4a6e;color:#38bdf8;border-color:#0ea5e988}
+#demo-tag-bar {display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:4px}
+#demo-tag-bar .tag-label {font:700 10px/16px system-ui,sans-serif;color:var(--muted);margin-right:2px}
+.tag-chip {border-radius:999px;padding:2px 8px;font:700 11px/15px system-ui,sans-serif;border:1px solid #334155;background:#0f172a;color:#94a3b8;cursor:pointer;transition:all .12s}
+.tag-chip:hover {border-color:#64748b;color:#e2e8f0}
+.tag-chip.active {box-shadow:0 0 0 1px currentColor inset}
+.tag-chip.pss.active {background:#1e1b4b;color:#a5b4fc;border-color:#818cf8}
+.tag-chip.bitfs.active {background:#451a03;color:#fdba74;border-color:#fb923c}
+.tag-chip.pin.active {background:#164e63;color:#67e8f9;border-color:#22d3ee}
+.tag-chip.star.active {background:#422006;color:#fde047;border-color:#facc15}
+.tag-chip.zxa.active {background:#052e16;color:#4ade80;border-color:#4ade80}
+.tag-chip.hxa.active {background:#0c4a6e;color:#38bdf8;border-color:#38bdf8}
+.tag-chip.clear {background:transparent;border-style:dashed;color:#94a3b8;font-weight:600}
+.tag-chip.clear:hover {color:#f8fafc;border-color:#94a3b8}
 [data-phase=before] {--phase:#94a3b8}
 [data-phase=inside] {--phase:#38bdf8}
 [data-phase=after] {--phase:#10b981}
@@ -3070,6 +3096,7 @@ input[type=checkbox] {accent-color:var(--mint)}
           <input id="demo-search" type="search" aria-label="Search demos" placeholder="Search titles, ROMs, files…">
         </div>
         <div id="demo-tabs" class="row" role="group" aria-label="Filter demos"></div>
+        <div id="demo-tag-bar" role="group" aria-label="Filter by tags (multi-select)"></div>
       </div>
       <div id="charts-strip" hidden aria-label="Trajectory and heatmap charts"></div>
       <div id="demo-list"></div>
@@ -3793,10 +3820,6 @@ $('jump').onsubmit = e => {e.preventDefault();playDemo(activeDemo,$('jump-frame'
 const filters = {
   'Latest': () => true,
   'ALL': () => true,
-  'PSS': d => (d.tags || []).includes('PSS'),
-  'BitFS': d => (d.tags || []).includes('BitFS'),
-  'Pin Catalog': d => (d.tags || []).includes('Pin Catalog'),
-  '★ Star Collected': d => (d.tags || []).includes('Star Collected'),
   'Unwatched': isNew,
   'Funnels': d => d.group === 'Funnel Mouths',
   'W6': d => ['W6','Opus','Spinning Heart','Frame-0'].includes(d.group),
@@ -3806,6 +3829,48 @@ const filters = {
   'Scratch': d => d.group === 'Scratch',
   'Charts': () => false
 };
+const TAG_DEFS = [
+  {id: 'PSS', label: 'PSS', cls: 'pss'},
+  {id: 'BitFS', label: 'BitFS', cls: 'bitfs'},
+  {id: 'Pin Catalog', label: 'Pin Catalog', cls: 'pin'},
+  {id: 'Star Collected', label: '★ Star Collected', cls: 'star'},
+  {id: '0xA', label: '0×A', cls: 'zxa'},
+  {id: '0.5xA', label: '0.5×A', cls: 'hxa'},
+];
+const selectedTags = new Set();
+function toggleTag(tagId) {
+  if (selectedTags.has(tagId)) selectedTags.delete(tagId);
+  else selectedTags.add(tagId);
+  if (group === 'Charts') group = 'ALL';
+  renderDemos();
+  $('demo-list').scrollTop = 0;
+}
+function buildTagBar() {
+  const bar = $('demo-tag-bar');
+  bar.innerHTML = '';
+  const lbl = document.createElement('span');
+  lbl.className = 'tag-label';
+  lbl.textContent = 'Tags (AND):';
+  bar.append(lbl);
+  for (const t of TAG_DEFS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'tag-chip ' + t.cls;
+    b.dataset.tag = t.id;
+    b.textContent = t.label;
+    b.onclick = () => toggleTag(t.id);
+    bar.append(b);
+  }
+  const clr = document.createElement('button');
+  clr.type = 'button';
+  clr.id = 'clear-tags';
+  clr.className = 'tag-chip clear';
+  clr.textContent = '✕ Clear';
+  clr.hidden = true;
+  clr.onclick = () => { selectedTags.clear(); renderDemos(); $('demo-list').scrollTop = 0; };
+  bar.append(clr);
+}
+buildTagBar();
 for (const label of Object.keys(filters)) {
   const tab = document.createElement('button');
   tab.className = label === 'Funnels' ? 'tab funnels' : 'tab';
@@ -3823,6 +3888,8 @@ $('charts-strip').onclick = e => {
   if (file) openChart(charts.find(c => c.file === file));
 };
 $('demo-list').onclick = e => {
+  const pill = e.target.closest('.tag-pill[data-tag]');
+  if (pill) { e.stopPropagation(); toggleTag(pill.dataset.tag); return; }
   const btn = e.target.closest('button');
   if (!btn) return;
   if (btn.dataset.chart) openChart(charts.find(c => c.file === btn.dataset.chart));
@@ -3846,11 +3913,11 @@ function ageLabel(mtime) {
   return Math.floor(s/86400)+'d ago';
 }
 function tagPills(d) {
-  const cls = {'PSS':'pss','BitFS':'bitfs','Pin Catalog':'pin','Star Collected':'star'};
-  const lbl = {'Star Collected':'★ Star Collected'};
+  const cls = {'PSS':'pss','BitFS':'bitfs','Pin Catalog':'pin','Star Collected':'star','0xA':'zxa','0.5xA':'hxa'};
+  const lbl = {'Star Collected':'★ Star Collected','0xA':'0×A','0.5xA':'0.5×A'};
   const check = d.tags_verified ? ' ✓' : '';
-  const tip = d.tags_verified ? ' title="RAM-verified by verify_replay_tags.py"' : ' title="Heuristic tag (run verify_replay_tags.py --scan-dashboard)"';
-  return (d.tags || []).map(t => '<span class="tag-pill '+(cls[t]||'')+'"'+tip+'>'+esc((lbl[t]||t)+check)+'</span>').join('');
+  const tip = d.tags_verified ? ' title="RAM-verified (click to toggle filter)"' : ' title="Heuristic tag (click to toggle filter)"';
+  return (d.tags || []).map(t => '<span class="tag-pill '+(cls[t]||'')+'" data-tag="'+esc(t)+'"'+tip+'>'+esc((lbl[t]||t)+check)+'</span>').join('');
 }
 function demoRow(d) {
   const funnel = d.funnel_what || d.phases;
@@ -3875,11 +3942,17 @@ function renderDemos() {
     tab.classList.toggle('active',active);
     tab.setAttribute('aria-pressed',String(active));
   }
+  for (const chip of $('demo-tag-bar').querySelectorAll('.tag-chip[data-tag]')) {
+    const active = selectedTags.has(chip.dataset.tag);
+    chip.classList.toggle('active', active);
+    chip.setAttribute('aria-pressed', String(active));
+  }
+  $('clear-tags').hidden = selectedTags.size === 0;
   $('mark-all').disabled = !demos.some(isNew);
   const term = $('demo-search').value.trim().toLowerCase();
   const matchedCharts = charts.filter(c =>
     !term || [c.title,c.caption,c.file].join(' ').toLowerCase().includes(term));
-  const showStrip = matchedCharts.length > 0 && ['ALL','Latest','W6'].includes(group) && !term;
+  const showStrip = matchedCharts.length > 0 && ['ALL','Latest','W6'].includes(group) && !term && selectedTags.size === 0;
   const strip = $('charts-strip');
   strip.hidden = !showStrip;
   if (showStrip) {
@@ -3899,11 +3972,12 @@ function renderDemos() {
     return;
   }
   const results = demos.filter(d => (d.group !== 'Scratch' || group === 'Scratch') && filters[group](d)
+    && Array.from(selectedTags).every(t => (d.tags || []).includes(t))
     && [d.name,d.title,d.desc,d.rom,d.group,d.provenance_label,...(d.tags||[])].join(' ').toLowerCase().includes(term));
   if (group === 'Latest') results.sort((a,b) => (b.mtime||0) - (a.mtime||0));
   put($('demo-count'),String(results.length));
   markup($('demo-list'),results.map(demoRow).join('') ||
-    '<p class="sub">'+(group==='Unwatched' && !term ? 'All caught up.' : 'No demos match this filter.')+'</p>');
+    '<p class="sub">'+(group==='Unwatched' && !term && selectedTags.size === 0 ? 'All caught up.' : 'No demos match this filter.')+'</p>');
 }
 
 let polling = false;

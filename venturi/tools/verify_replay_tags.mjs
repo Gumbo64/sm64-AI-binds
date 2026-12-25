@@ -159,13 +159,13 @@ async function verifyJob(job) {
     }
 
     // Track A-button inside PSS (course 19 / level 27) or BitFS (level 21)
+    const curA = (btn & 0x8000) ? 1 : 0;
     if (course === 19 || sawBitfs) {
       targetCourseFrames++;
-      const curA = (btn & 0x8000) ? 1 : 0;
       if (curA) aDown++;
       if (prevA === 0 && curA === 1) aRising++;
-      prevA = curA;
     }
+    prevA = curA;
 
     // Check PSS save bits directly from RAM!
     if (sb >= 0 && (sawPss || course === 19)) {
@@ -275,6 +275,9 @@ async function verifyJob(job) {
     : (aRising === 0 && aDown === 0) ? '0xA'
     : (aRising === 0 && aDown > 0) ? '0.5xA'
     : `${aRising}xA`;
+  if (!isMultiStarRun && (aMode === '0xA' || aMode === '0.5xA')) {
+    tags.push(aMode);
+  }
 
   return {
     id: job.id,
