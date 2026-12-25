@@ -229,9 +229,15 @@ CURATED_TODAY_DEMOS = (
         3580,
     ),
     (
+        "demo_c7_288_80_star9_EDITED_SAVE_STATE_jp.m64",
+        "PSS 0.5×A — C7 Lowered Band-3 Pin (288.80 → 311.5 u/f → STAR 9 @ f363!)",
+        "EDITED SAVE STATE · PSS JP · 0.5×A (0 A-presses) · Lowest verified C7 Band-3 Star-9 entry (-7.0 u/f vs 295.8) · Yaw −24320 · hi=501.1u → Ground Pound Star 9",
+        0,
+    ),
+    (
         "demo_c7_281_760_to_418_550_EDITED_SAVE_STATE_jp.m64",
-        "PSS Pure 0×A — C7 Lowered Band-3 Pin (281.760 → 418.550 u/f, Yaw −24544)",
-        "EDITED SAVE STATE · PSS JP · Pure 0×A C-Up · Band-3 entry lowered from 295.8 → 281.760 u/f, charges 1,084f to 418.550 u/f",
+        "PSS Pure 0×A — C7 Minimum Band-3 Pin Charge Only (281.760 → 418.550 u/f, Yaw −24544)",
+        "EDITED SAVE STATE · PSS JP · Pure 0×A C-Up · Lowest Band-3 lock (281.760 → 418.550 u/f) · B-release caps at 297.2 u/f (hi=491.6u, 8.4u shy of Star 9)",
         0,
     ),
     (
