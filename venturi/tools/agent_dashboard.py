@@ -223,6 +223,24 @@ CURATED_TODAY_DEMOS = (
         40581380,
     ),
     (
+        "key1_to_basement_verified_us.m64",
+        "0-Star US — Key 1 → Castle Basement Bridge (f3,955 Arrival · 0f vs Ref)",
+        "Frame-0 US · 0★ · 1 Key · Zero RAM edits · Byte-identical 3,605f seed → L6A3 arrival f3,955 (0f tied vs 2016M ref) · Controllable f3,995",
+        3580,
+    ),
+    (
+        "demo_c7_281_760_to_418_550_EDITED_SAVE_STATE_jp.m64",
+        "PSS Pure 0×A — C7 Lowered Band-3 Pin (281.760 → 418.550 u/f, Yaw −24544)",
+        "EDITED SAVE STATE · PSS JP · Pure 0×A C-Up · Band-3 entry lowered from 295.8 → 281.760 u/f, charges 1,084f to 418.550 u/f",
+        0,
+    ),
+    (
+        "parallel_w201_pure0xa_air_mouth_jp.m64",
+        "PSS Pure 0×A — W201 Parallel Seam Clip → Airborne Tunnel Mouth (−266.6 u/f, cmf=0)",
+        "Frame-0 JP · Pure 0×A · W201 seam clip clears cmf=0 → airborne into tunnel mouth (−6424, −3878, −1724) at −266.56 u/f",
+        13575,
+    ),
+    (
         "liproll118_jp.m64",
         "PSS Pure 0×A — Early Plate Dive-Slide → Forward Rollout (Apex Y=−1355.5)",
         "PSS JP · Pure 0×A · Early BSA turn off bank drop lands flat plate (Z=−812) → B Forward Rollout (+26 vy)",
@@ -1933,7 +1951,7 @@ def _w6_group(path: Path) -> str | None:
     # In worker folders only named exports (or explicit wins/ exports, or Astra's top-level *_jp.m64 checkpoints) belong in the gallery.
     if (any(part.startswith(("astra_", "opus_")) for part in folders)
             and "wins" not in folders
-            and not (publisher == "astra_meta_reviews" and name.endswith("_jp.m64"))
+            and not (publisher == "astra_meta_reviews" and name.endswith(("_jp.m64", "_us.m64")))
             and not name.startswith(("frame0_", "demo_", "chain_frame0_", *SCRATCH_PREFIXES))
             and path.name not in DEMO_TITLES):
         return None
