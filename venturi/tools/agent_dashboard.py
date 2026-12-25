@@ -208,8 +208,98 @@ DEMO_SCAN_SOURCES = [
 # Human-readable titles & descriptions for notable replays
 BITFS_LINK4D_SW_GOLDEN = "demo_bitfs_link4d_p84_sw_golden_0xa_jp.m64"
 FRESH_SHOWCASE_PREFIXES = ("demo_", "frame0_", "chain_frame0_")
-FRESH_SHOWCASE_FOLDERS = frozenset(("neon_bitfs_link6", "neon_bitfs_link4", "neon_pss_05xa_closer"))
+FRESH_SHOWCASE_FOLDERS = frozenset(("neon_bitfs_link6", "neon_bitfs_link4", "neon_pss_05xa_closer", "astra_meta_reviews"))
 CURATED_TODAY_DEMOS = (
+    (
+        "candidate_sw80_jp.m64",
+        "BitFS 0×A — Frame-0 Stable SW B27 Checkpoint (V=460,734 u/f, 313+ Returns, HP=640)",
+        "BitFS JP · Frame-0 · Zero RAM edits · A=0 · B27 stabilized in SW home (-2225, -2918, -450) for 313+ local returns while Mario holds HP=640 on P84",
+        40581380,
+    ),
+    (
+        "candidate_ne23_jp.m64",
+        "BitFS 0×A — Frame-0 NE23 Dry Retention Baseline (V=458,710 u/f, Odd Yaw 6253)",
+        "BitFS JP · Frame-0 · Zero RAM edits · A=0 · 600f dry retention on P84 with odd B27 yaw 6253",
+        40581380,
+    ),
+    (
+        "liproll118_jp.m64",
+        "PSS Pure 0×A — Early Plate Dive-Slide → Forward Rollout (Apex Y=−1355.5)",
+        "PSS JP · Pure 0×A · Early BSA turn off bank drop lands flat plate (Z=−812) → B Forward Rollout (+26 vy)",
+        11845,
+    ),
+    (
+        "ledge118_jp.m64",
+        "PSS Pure 0×A — Direct C7 Guard-Rail Ledge Grab (X=1428, Y=−1843, Z=−2820)",
+        "PSS JP · Pure 0×A · Bank drop grabs the C7 guard-rail corner ledge directly without A presses",
+        11845,
+    ),
+    (
+        "pureBreak111_jp.m64",
+        "PSS Pure 0×A — Wall Sign-Flip → Forward Rollout Box Break (f14,013)",
+        "PSS JP · Pure 0×A · Diagonal-79 braking pin → wall flip → Forward Rollout breaks ! Box (slot 40)",
+        13825,
+    ),
+    (
+        "flight108_jp.m64",
+        "PSS Pure 0×A — Uphill C-Up DECEL Return → Freefall Unlock (Y=−1859)",
+        "PSS JP · Pure 0×A · Finish-room negative walk → C-Up uphill DECEL climb → unlocks Freefall at Y=−1859",
+        13505,
+    ),
+    (
+        "climb107_jp.m64",
+        "PSS Pure 0×A — C-Up Uphill Return Loop (Peaks Y=−2405, +2180u Above Box)",
+        "PSS JP · Pure 0×A · Negative walking exit → C-Up DECEL rockets back up the slide to Y=−2405",
+        13505,
+    ),
+    (
+        "dive83_jp.m64",
+        "PSS Pure 0×A — Break Box → Uphill Ramp Escape Climb (Z=2473, Y=−4435.8)",
+        "PSS JP · Pure 0×A · Breaks ! Box first, then dives/climbs back up the ramp to Z=2473 (Y=−4435.8) before sliding back",
+        12550,
+    ),
+    (
+        "diagonal79_jp.m64",
+        "PSS Pure 0×A — Upstream Braking Pin (Zero-A Replacement for Held-A Pin)",
+        "PSS JP · Pure 0×A · Rest-to-rest diagonal walk into C-Up braking pin at (1480, −1829, −1644), holds to fv=273.0",
+        12170,
+    ),
+    (
+        "bsa80_jp.m64",
+        "PSS Pure 0×A — Post-Pin BSA Launch (fv=273.56, Zero A from f11,490)",
+        "PSS JP · Pure 0×A · Launches straight from diagonal79 braking pin into ACT_BSA at 273.56 u/f",
+        13800,
+    ),
+    (
+        "roll79_jp.m64",
+        "PSS Pure 0×A — Double Forward Rollout Box Break (f14,029)",
+        "PSS JP · Pure 0×A · Diagonal-79 launch → dive-slide → double Forward Rollout breaks ! Box",
+        13825,
+    ),
+    (
+        "arch82_jp.m64",
+        "PSS Pure 0×A — Upstream Z+B Slide-Kick Bounce Over Arch (vy=+21)",
+        "PSS JP · Pure 0×A · Z+B Slide-Kick bounce before pin clears arch at Y=−1744 into negative slide",
+        12175,
+    ),
+    (
+        "gate76_cup_speed_preserve_jp.m64",
+        "PSS Pure 0×A — 1f C-Up Uphill Speed Preservation (fv=362 → 332 u/f)",
+        "PSS JP · Pure 0×A · Single-frame C-Up locks DECEL on the slide, climbing +1,272u uphill instead of clamping to 38",
+        13500,
+    ),
+    (
+        "slide75_jp.m64",
+        "PSS Pure 0×A — Bank-Slide Dive → Under Timer Star → Forward Rollout Box Break",
+        "PSS JP · Pure 0×A · Adapted from pss_24-53: ducks under timer star in DIVE_SLIDE, B Forward Rollout breaks ! Box",
+        12195,
+    ),
+    (
+        "pss_24_53_frame0_jp.m64",
+        "PSS Pure 0×A — Timer Star Clear Reference (pss_24-53, 9★ PSS:0x02, f12,221)",
+        "PSS JP · Pure 0×A · User-provided 0×A reference: bank braking + DIVE_SLIDE + B Forward Rollout collects <21s star",
+        11870,
+    ),
     (
         "chain_frame0_real_full_C3_v115618.m64",
         "BitFS 0×A Frame-0 Chain C3 — V=115,619 u/f (×3.000, dr600=0, A=0)",
@@ -1840,9 +1930,10 @@ def _w6_group(path: Path) -> str | None:
         return MILESTONE_FOLDERS[publisher]
     if publisher in ("gpu_drypocket", "opus_neon31_stitch"):
         return OPUS_GROUP
-    # In worker folders only named exports (or explicit wins/ exports) belong in the catch-all feed.
+    # In worker folders only named exports (or explicit wins/ exports, or Astra's top-level *_jp.m64 checkpoints) belong in the gallery.
     if (any(part.startswith(("astra_", "opus_")) for part in folders)
             and "wins" not in folders
+            and not (publisher == "astra_meta_reviews" and name.endswith("_jp.m64"))
             and not name.startswith(("frame0_", "demo_", "chain_frame0_", *SCRATCH_PREFIXES))
             and path.name not in DEMO_TITLES):
         return None
