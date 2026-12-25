@@ -2362,7 +2362,7 @@ def _scan_m64_demos(agents: list[dict[str, Any]] | None = None) -> list[dict[str
                 if snapshot.startswith((b"\x1f\x8b", b"M64+SAVE")) or re.fullmatch(rb"[0-9a-fA-F]{32}", snapshot[:32]):
                     native_pairs.add(sibling)
                     info["native_pair"] = True
-                if info["has_inputs"] and _snapshot_status(snapshot) == "playable":
+                if info["has_inputs"] and (_snapshot_status(snapshot) == "playable" or (info.get("native_pair") and _mupen_kind(snapshot) in ("rr", "plus"))):
                     state_token = _file_token(sibling)
                     # Either half of a newly exported pair invalidates its watched badge.
                     mtime = max(info["mtime"], sibling.stat().st_mtime)

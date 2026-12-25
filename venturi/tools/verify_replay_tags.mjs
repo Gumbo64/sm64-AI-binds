@@ -16,7 +16,7 @@ import path from 'node:path';
 const FRONTEND = '/workspaces/sm64-combined/sm64-viewer/frontend';
 const PKG = `${FRONTEND}/node_modules/sm64-binds-frontend/src`;
 const { decodeHeadlessWasm } = await import(`${PKG}/scripts/headlessDecode.js`);
-const { Sm64HeadlessEngine } = await import(`${PKG}/scripts/sm64/Sm64Headless.js`);
+const { Sm64HeadlessEngine, mupenToPortable } = await import(`${PKG}/scripts/sm64/Sm64Headless.js`);
 const { hasMupenHeader } = await import(`${PKG}/replay/m64.js`);
 
 const wasmCacheMap = new Map();
@@ -68,9 +68,13 @@ async function verifyJob(job) {
   let startIdx = 0;
   let mode = 'frame0';
   if (job.st && fs.existsSync(job.st)) {
-    const stBytes = fs.readFileSync(job.st);
+    let stBytes = fs.readFileSync(job.st);
     if (!stBytes.subarray(0, 8).equals(Buffer.from('SM64PORT'))) {
-      return { id: job.id, ok: false, error: 'non-SM64PORT savestate' };
+      try {
+        stBytes = Buffer.from(await mupenToPortable(stBytes, engine));
+      } catch (err) {
+        return { id: job.id, ok: false, error: `mupenToPortable failed: ${err?.message || err}` };
+      }
     }
     engine.load_portable_state(stBytes);
     mode = 'paired_st';

@@ -234,9 +234,13 @@ def main() -> int:
     elif args.files:
         for f in args.files:
             p = Path(f).resolve()
-            st = Path(args.st).resolve() if (args.st and len(args.files) == 1) else (
-                p.with_suffix(".st") if p.with_suffix(".st").is_file() and p.with_suffix(".st").read_bytes()[:8] == b"SM64PORT" else None
-            )
+            sib = p.with_suffix(".st")
+            sib_ok = False
+            if sib.is_file():
+                hdr = sib.read_bytes()[:32]
+                sib_ok = (hdr.startswith((b"SM64PORT", b"\x1f\x8b", b"M64+SAVE"))
+                          or (len(hdr) == 32 and all(c in b"0123456789abcdefABCDEF" for c in hdr)))
+            st = Path(args.st).resolve() if (args.st and len(args.files) == 1) else (sib if sib_ok else None)
             rom = args.rom or _detect_rom(p)
             items.append((p, st, rom))
     else:
