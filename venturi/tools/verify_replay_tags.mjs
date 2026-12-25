@@ -189,7 +189,7 @@ async function verifyJob(job) {
         } else {
           // Commit previous pin if qualified, start new anchor
           const gain = pinFvPeak - Math.abs(pinFvIn);
-          if (pinStay >= 25 && gain >= 10.0) {
+          if (pinStay >= 15 && gain >= 8.0) {
             if (!bestPin || pinFvPeak > bestPin.fv_peak) {
               bestPin = {
                 fv_in: Number(pinFvIn.toFixed(3)),

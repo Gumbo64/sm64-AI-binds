@@ -283,6 +283,36 @@ CURATED_TODAY_DEMOS = (
         0,
     ),
     (
+        "demo_pin_w318_206_alt_early_relfv340_se_corner_EDITED_SAVE_STATE_jp.m64",
+        "PIN ALT (Early) · W318/W341 · fv 206.25 → rel 339.7 u/f · yaw −25600 → Finish Room (Z=+4548)",
+        "EDITED SAVE STATE · PSS JP · 0.5×A · Earlier W318 release (f180, 339.7 vs 365.7) tightens banana into tunnel & reaches finish room Z=+4548",
+        0,
+    ),
+    (
+        "demo_pin_arch1e_281_alt_early_relfv302_mouth_tight_EDITED_SAVE_STATE_jp.m64",
+        "PIN ALT (Right Banana) · Arch 1 East · fv 281.405 → rel 302.2 u/f · yaw +24624 → South Curve",
+        "EDITED SAVE STATE · PSS JP · 0.5×A · Earlier Arch 1 East release turning right (+16384) cuts mouth distance in half (8,693 → 4,092u)",
+        0,
+    ),
+    (
+        "demo_pin_f695_roof_alt_early_relfv103_mouth_tight_EDITED_SAVE_STATE_jp.m64",
+        "PIN ALT (Early) · Upper Roof F695 · fv 30.0 → rel 103.4 u/f · yaw −587 → Roof Throat (Z=+4070)",
+        "EDITED SAVE STATE · PSS JP · 0.5×A · Early f15 F695 release (103.4 vs 348 u/f) drops onto finish-room roof throat (-6077, -2027, 4070)",
+        0,
+    ),
+    (
+        "demo_pin_upper3_f106_alt_early_relfv315_pillar1_bounce_EDITED_SAVE_STATE_jp.m64",
+        "PIN ALT (Early) · Upper Hairpin F106 #3 · fv −305.0 → rel −314.8 u/f · yaw −25600 (83u over mouth)",
+        "EDITED SAVE STATE · PSS JP · 0.5×A · Early f20 release arcs 83u XZ over tunnel mouth",
+        0,
+    ),
+    (
+        "demo_pin_upper4_flr_alt_early_relfv318_mouth_tight_EDITED_SAVE_STATE_jp.m64",
+        "PIN ALT (Early) · Upper Playable Floor #4 · fv +305.0 → rel +318.3 u/f · yaw −512",
+        "EDITED SAVE STATE · PSS JP · 0.5×A · Early f30 release off playable upper floor curving toward mouth",
+        0,
+    ),
+    (
         "demo_pin_f695_roof_fv30_yaw_m587_to_358_EDITED_SAVE_STATE_jp.m64",
         "PIN · Upper Roof Tangent F695 · fv 30.0 → 357.74 u/f · yaw −587 (+4.89/f · Charge Only)",
         "EDITED SAVE STATE · PSS JP · Pure 0×A C-Up · (−3972.3, +3926.4, +2015.0) · ny=0.0563 steep roof face above upper tunnel · 30 → 357.74 u/f in 67f",
