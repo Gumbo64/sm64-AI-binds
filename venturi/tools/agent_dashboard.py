@@ -229,6 +229,30 @@ CURATED_TODAY_DEMOS = (
         3580,
     ),
     (
+        "demo_se_corner_minfv304_wallclip_EDITED_SAVE_STATE_jp.m64",
+        "SE Corner · Lowered Wall-Clip · fv 304.0 u/f · yaw −8192 → One-Sided W575 → Finish Room (Z=+6193)",
+        "EDITED SAVE STATE · PSS JP · 0.5×A · Lowered SE-corner (−5026, −1778) clip floor from 357 → 304 u/f, flies through one-sided W575 to Z=+6193",
+        0,
+    ),
+    (
+        "demo_se_corner_seam_w37_clip_tunnel_EDITED_SAVE_STATE_jp.m64",
+        "SE Corner · SEAM W[37] · fv 311.0 u/f · yaw −8997 → SE Cavity Clip → Z=+5209",
+        "EDITED SAVE STATE · PSS JP · 0.5×A · Westbound SEAM W[37] exit clips straight into SE corner cavity and flies to (−5178, −4216, +5209)",
+        0,
+    ),
+    (
+        "demo_se_corner_w201_posfv315_mouth278_pinball_EDITED_SAVE_STATE_jp.m64",
+        "SE Corner / W[201] · Pinball fv0 −364.6 → SEAM W[201] +315.6 u/f POSITIVE → Tunnel Mouth (+318.6 u/f)",
+        "EDITED SAVE STATE · PSS JP · 0.5×A · Real tunnel-exit speed pinball clips SEAM W[201] at +315.6 u/f POSITIVE and enters tunnel mouth at (−6070, −3576, −1661)",
+        0,
+    ),
+    (
+        "demo_se_corner_w429_posfv343_pinball_EDITED_SAVE_STATE_jp.m64",
+        "SE Corner / W[429] · Pinball fv0 −359.0 → W429/W431 +343.0 u/f POSITIVE → Toward SE Corner",
+        "EDITED SAVE STATE · PSS JP · 0.5×A · Real tunnel-exit speed pinball clips W429/W431 at +343.0 u/f POSITIVE aimed right at SE Corner (−5026, −1778)",
+        0,
+    ),
+    (
         "demo_c7_288_80_star9_EDITED_SAVE_STATE_jp.m64",
         "PIN · C7_Arch1_W · fv 288.80 → 311.5 u/f · yaw −24320 → ★ STAR 9 @ f363",
         "EDITED SAVE STATE · PSS JP · 0.5×A · Lowest verified C7 Band-3 Star-9 entry (−7.0 u/f vs 295.8) · Yaw −24320 · hi=501.1u → Ground Pound Star 9 (PSS:0x01)",
