@@ -2,6 +2,40 @@
 
 **A TAS toolkit for Mario 64 optimising/splicing/speedrunning/solving**
 
+
+Current Venturi capabilities (ask AI to do these things with Venturi):
+
+Good:
+
+* Automatically splicing replays together (usually works, except for heavy RNG parts like moneybag cloning and the SSL 100 coin route). Includes manipulating RNG and/or reordering stars so that the global game time lines up
+* Automatically compensating for camera angle/mode differences
+* Brute forcing forward in time (ask it to explain the atlas, lenses, directives and which of them already exist)
+* Creating modified save states (recreating them can be hard though of course, but inverse)
+* Understanding .m64 replay files (ask it to explain or pinpoint nearly any strategy! its good at referencing the relevant source code too)
+* Understanding how mario states work (eg the TAS lakitu skip where it cycles between diving and jumping and touching slopes etc)
+* A lot of frame perfect tricks and setups like BLJs, TAS lakitu skip, edge grinds, parallel universes. Especially the ones that rely on a lot of numbers, code paths and simple geometry conditions
+
+
+Decent:
+
+* Certain forms of brute forcing backwards from a desired save state (you are forced to make assumptions, it doesn't have 100% coverage)
+* Using a GPU to brute force specific mechanics and RNG setups
+* Analysing map geometry (I think its pretty good at finding eligible BLJ spots, but it doesn't always know how to use them  effectively in a route unless you give it an example replay or you describe the route etc)
+
+
+Bad:
+
+* It can get distracted by a bad path etc
+* Like all brute forcers, it can quickly get within a few seconds of the world record but actually matching or beating the world record is very difficult, unless you have a new strategy that is successful.
+
+ 
+Recommended model:
+* Gemini Neon or Claude Opus. I have tried a little bit with Deepseek 1017 and other cheaper models, but I think they might need a lot more oversight than neon or opus. Astra 6.3 seems good too but it gets blocked a lot because my project mentions reading/editing RAM which triggers the cybersecurity blocks
+
+
+
+
+
 ## 🏆 US 120★ Emulator WR · `-94f` / `-161 VIs` vs [TASVideos 7310M](https://tasvideos.org/7310M) · 2026-12-16
 
 | Watch | Time and direct downloads |
